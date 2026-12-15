@@ -361,6 +361,53 @@ and a built-in default has `"builtin": true` instead of a layer.
 curdle explain prod/database --json | jq '.settings[] | select(.replaced) | .path'
 ```
 
+## console
+
+```text
+curdle console [instance]
+```
+
+Reads [expressions](/reference/expressions/) from standard input, one per
+line, and prints the value of each as HCL, the way `tofu console` does. With
+a stack instance, expressions see what that instance's own configuration
+sees: `env`, `stack`, `stacks`, `params`, `needs`, `secret` and the global
+names. Without one, they see only the global names: `local`, `data`, `envs`,
+`provider`, `required_provider` and `secret_source`.
+
+```text
+$ curdle console prod/api
+> params.domain
+"example.com"
+> [for tenant in data.json.tenants.tenants : tenant.id]
+[
+  "acme",
+  "globex",
+]
+> "Bearer ${secret.api_token}"
+"Bearer ${secret.api_token}"
+> needs.dns.zone
+"${needs["global/dns"].zone}"
+```
+
+- The configuration is loaded once, and must be valid.
+- Lists, sets and maps are shown wrapped in `tolist`, `toset` and `tomap`,
+  and strings with several lines as heredocs.
+- Secrets and outputs of needed stacks are only known when OpenTofu runs, so
+  they are shown as the references they stand for, such as
+  `${secret.api_token}`. No secret source runs and no state is read.
+- A mistake shows the same [diagnostic](#diagnostics) that it would in the
+  configuration, pointing at `<console-input>`. Every line is evaluated, and
+  the exit status is 1 if any of them failed.
+- The prompt is only shown on a terminal, and goes to standard error. Type
+  `exit` or press Ctrl-D to leave.
+
+Scripts and agents can pipe expressions in. Wrapping a value in `jsonencode`
+prints it on one line:
+
+```bash
+echo 'params.domain' | curdle console prod/api
+```
+
 ## inspect
 
 ```text

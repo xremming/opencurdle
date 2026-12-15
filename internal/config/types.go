@@ -23,6 +23,10 @@ type Config struct {
 	// Instances holds one entry per stack and env combination, ordered by
 	// stack declaration and then by the order of the stack's envs.
 	Instances []*Instance
+
+	// console holds the evaluation contexts that Console evaluates
+	// expressions in.
+	console consoleContext
 }
 
 // The tools that can run the stacks. The generated files work with both.

@@ -5,6 +5,9 @@ description: The names and functions available in OpenCurdle expressions, and wh
 
 OpenCurdle uses HCL expressions, the same syntax as OpenTofu: string
 templates, conditionals, `for` expressions, splats and function calls.
+[`curdle console`](/reference/cli/#console) evaluates expressions in the
+context of a stack instance, to try one before writing it into the
+configuration.
 
 ## Names
 

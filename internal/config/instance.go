@@ -37,6 +37,17 @@ func (st *state) evaluate() *Config {
 	}
 
 	cfg := &Config{StacksDir: st.stacksDir, Tool: st.tool}
+	secrets, secretSources := st.secretsValue(), st.secretSourcesValue()
+	cfg.console = consoleContext{
+		funcs: st.funcs,
+		global: st.globalContext(map[string]cty.Value{
+			"envs":              base["envs"],
+			"provider":          base["provider"],
+			"required_provider": base["required_provider"],
+			"secret_source":     secretSources,
+		}).Variables,
+		instances: map[string]map[string]cty.Value{},
+	}
 	// The cache lives in the stacks folder by default, where the .gitignore
 	// entry for OpenTofu's .terraform folders already covers it.
 	cfg.Tool.PluginCacheDir = filepath.Join(st.stacksDir, ".terraform", "plugin-cache")
@@ -104,6 +115,10 @@ func (st *state) evaluate() *Config {
 		f.instances = append(f.instances, inst.ID)
 
 		cfg.Instances = append(cfg.Instances, inst)
+		cfg.console.instances[inst.ID] = ev.ctx(map[string]cty.Value{
+			"secret":        secrets,
+			"secret_source": secretSources,
+		}).Variables
 	}
 	st.diags = append(st.diags, collected.result()...)
 

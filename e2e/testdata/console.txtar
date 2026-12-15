@@ -1,0 +1,128 @@
+# console evaluates expressions from standard input in the context of a
+# stack instance, or in the global context without one. Secrets and outputs
+# of needed stacks are shown as references: no secret source runs.
+
+stdin instance.txt
+curdle console prod/api
+cmp stdout want/instance.txt
+! stderr .
+
+stdin global.txt
+curdle console
+cmp stdout want/global.txt
+! stderr .
+
+# A failed expression shows the same diagnostic as in the configuration,
+# the other lines are still evaluated, and the exit status is 1.
+stdin errors.txt
+! curdle console prod/api
+status 1
+cmp stdout want/errors.txt
+stderr 'Error: Stack not in needs'
+stderr '1: needs.database.url'
+stderr 'Error: Invalid use of a secret or output'
+! stderr 'should-never-run'
+
+stdin global-errors.txt
+! curdle console
+stderr 'Error: Reference needs a stack instance'
+stderr 'params is only available in the context of a stack instance'
+stderr 'as in "curdle console global/dns"'
+
+! curdle console prod/missing
+status 1
+stderr 'No stack instance "prod/missing" exists\.'
+
+-- curdle.hcl --
+env "global" {}
+
+env "prod" {
+  params {
+    domain = "example.com"
+  }
+}
+
+defaults {
+  labels {
+    env = env.id
+  }
+}
+
+data "json" "tenants" {
+  path = "tenants.json"
+}
+
+locals {
+  tenant_ids = [for tenant in data.json.tenants.tenants : tenant.id]
+}
+
+secret_source "script" {
+  command = ["sh", "-c", "echo should-never-run >&2; exit 1"]
+}
+
+secret "token" {
+  source = secret_source.script
+  key    = "token"
+}
+
+stack "dns" {
+  envs = [envs.global]
+}
+
+stack "api" {
+  envs  = [envs.prod]
+  needs = [envs.global.stacks.dns]
+
+  params {
+    tenant = local.tenant_ids[0]
+  }
+}
+-- tenants.json --
+{"tenants": [{"id": "acme"}, {"id": "globex"}]}
+-- instance.txt --
+"api.${params.domain}"
+stack
+"Bearer ${secret.token}"
+needs.dns.zone
+local.tenant_ids
+"line one\nline two\n"
+-- global.txt --
+local.tenant_ids
+keys(envs)
+-- errors.txt --
+"api.${params.domain}"
+needs.database.url
+upper(secret.token)
+-- global-errors.txt --
+"api.${params.domain}"
+-- want/instance.txt --
+"api.example.com"
+{
+  "env" = "prod"
+  "id" = "prod/api"
+  "labels" = tomap({
+    "env" = "prod"
+  })
+  "name" = "api"
+}
+"Bearer ${secret.token}"
+"${needs["global/dns"].zone}"
+[
+  "acme",
+  "globex",
+]
+<<EOT
+line one
+line two
+EOT
+-- want/global.txt --
+[
+  "acme",
+  "globex",
+]
+[
+  "global",
+  "prod",
+]
+-- want/errors.txt --
+"api.example.com"

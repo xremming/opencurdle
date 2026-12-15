@@ -196,6 +196,28 @@ shown as written.`,
 		list)
 	listCmd.Flags().Bool("json", false, "print the instances as JSON")
 
+	consoleCmd := plain("console [instance]",
+		"Evaluate expressions in the context of a stack instance",
+		`Read expressions from standard input, one per line, and print the value of
+each as HCL, the way "tofu console" does. With a stack instance, expressions
+see what the instance's own configuration sees: env, stack, stacks, params,
+needs, secret and the global names. Without one, they see the global names
+only: local, data, envs, provider, required_provider and secret_source.
+
+Secrets and outputs of needed stacks are shown as the references they stand
+for, such as "${secret.token}": no secret source runs and no state is read.
+The exit status is 1 if any expression failed.
+
+  echo 'params.domain' | curdle console prod/api`,
+		console)
+	consoleCmd.Args = consoleArgs
+	consoleCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return completeFilters(&dir)(cmd, args, toComplete)
+	}
+
 	validateCmd := plain("validate",
 		"Check the configuration for errors",
 		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
@@ -229,6 +251,7 @@ applied.
 			runAction(runner.Plan)),
 		apply,
 		explainCmd,
+		consoleCmd,
 		plain("inspect",
 			"Print the evaluated stack instances as JSON",
 			"Print the evaluated configuration and its stack instances as JSON.",
