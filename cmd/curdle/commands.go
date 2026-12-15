@@ -29,6 +29,7 @@ type options struct {
 	withDeps    bool
 	autoApprove bool
 	check       bool
+	json        bool
 	filters     []string
 
 	stdin          io.Reader
@@ -45,6 +46,13 @@ func (opts *options) diagnosticWriter(files func() map[string]*hcl.File) *diagno
 // when the configuration has errors. The returned function prints later
 // diagnostics with the configuration's source.
 func load(opts *options) (*config.Config, func(hcl.Diagnostics)) {
+	cfg, _, printDiags := loadWithSource(opts)
+	return cfg, printDiags
+}
+
+// loadWithSource is load that also returns the loader, whose files hold the
+// configuration's source.
+func loadWithSource(opts *options) (*config.Config, *config.Loader, func(hcl.Diagnostics)) {
 	loader := config.NewLoader()
 	writer := opts.diagnosticWriter(loader.Files)
 	printDiags := func(diags hcl.Diagnostics) {
@@ -56,16 +64,16 @@ func load(opts *options) (*config.Config, func(hcl.Diagnostics)) {
 	dir, diags := configDir(loader, opts.dir)
 	if diags.HasErrors() {
 		printDiags(diags)
-		return nil, printDiags
+		return nil, loader, printDiags
 	}
 	cfg, loadDiags := loader.LoadDir(dir)
 	diags = append(diags, loadDiags...)
 	printDiags(diags)
 	if diags.HasErrors() {
-		return nil, printDiags
+		return nil, loader, printDiags
 	}
 
-	return cfg, printDiags
+	return cfg, loader, printDiags
 }
 
 // configDir returns the configuration folder: the --dir flag, then the

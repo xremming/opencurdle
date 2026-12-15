@@ -250,6 +250,56 @@ each stack still downloads the provider to record its checksums, so commit
 the lock files. The cache never changes what a stack does: running the
 folder with plain `tofu` and no cache gives the same result.
 
+## explain
+
+```text
+curdle explain <instance> [path] [--json]
+```
+
+Prints every setting of one stack instance with its value, the layer that set
+it and the lower layers it replaced, following the
+[merge rules](/concepts/layers/#merge-rules):
+
+```text
+prod/database
+
+dir                     = "prod_database"        defaults (curdle.hcl:11)
+parallelism             = false                  override "prod" (stacks.hcl:17), replaces defaults (curdle.hcl:12)
+include_with_dependents = false                  built-in default
+labels
+  criticality           = "high"                 env "prod" (envs.hcl:5)
+  managed-by            = "opencurdle"           defaults (curdle.hcl:15)
+  team                  = "data"                 stack "database" (stacks.hcl:5), replaces defaults (curdle.hcl:16)
+environment
+  API_TOKEN             = "${secret.api_token}"  stack "database" (stacks.hcl:9)
+backend "s3"                                     stack "database" (stacks.hcl:12), replaces backend "local" in defaults (curdle.hcl:19)
+  bucket                = "acme-state"           stack "database" (stacks.hcl:13)
+```
+
+- Blocks such as `params`, `labels`, `variables`, `app` and `backend` list one
+  line per argument, so that a partial override is visible. A block that
+  replaced lower blocks instead of merging with them, such as a backend of
+  another type, has its own line.
+- `dir`, `parallelism` and `include_with_dependents` are listed even when no
+  layer sets them, as built-in defaults.
+- Values from secrets appear as `${secret.<name>}`. A setting whose value the
+  instance does not keep, such as the source of an app, appears as written. A
+  variable's type appears as in the generated files, with its defaults.
+
+A path limits the output to one block or setting, with block labels as
+separate parts: `labels`, `labels.team`, `variable.region.type` or
+`backend.s3.bucket`.
+
+`--json` prints the same settings for scripts and agents. Each has its `path`,
+its `value` when the instance keeps one, a `definition` with the `layer`, the
+source `range` and the `expression` as written, and the `replaced`
+definitions from the highest layer down. A whole block has `"block": true`,
+and a built-in default has `"builtin": true` instead of a layer.
+
+```bash
+curdle explain prod/database --json | jq '.settings[] | select(.replaced) | .path'
+```
+
 ## inspect
 
 ```text

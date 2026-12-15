@@ -1,0 +1,169 @@
+# explain shows where each setting of a stack instance comes from: the
+# layer that set it, the layers it replaced, partial merges of blocks, a
+# backend that replaces another type, and secrets as references.
+
+curdle explain prod/database
+cmp stdout want/prod-database.txt
+! stderr .
+
+# A path limits the output to one block or setting.
+curdle explain prod/database labels
+cmp stdout want/prod-database-labels.txt
+
+curdle explain dev/web backend.s3.bucket --json
+cmp stdout want/dev-web-bucket.json
+
+curdle explain dev/web backend --json
+stdout '"block": true'
+
+! curdle explain prod/database labels.missing
+status 1
+stderr 'The stack instance prod/database has no setting "labels.missing"\.'
+
+! curdle explain prod/web
+status 1
+stderr 'No stack instance "prod/web" exists\.'
+
+! curdle explain
+status 2
+stderr '^Explain takes a stack instance and an optional path'
+
+-- curdle.hcl --
+env "dev" {}
+
+env "prod" {
+  labels {
+    criticality = "high"
+  }
+
+  variables {
+    replicas = 3
+  }
+}
+
+defaults {
+  dir         = "${env.id}_${stack.name}"
+  parallelism = true
+
+  labels {
+    managed-by = "opencurdle"
+    team       = "platform"
+  }
+
+  backend "local" {
+    path = "state/${env.id}_${stack.name}.tfstate"
+  }
+}
+
+secret_source "script" {
+  command = ["echo", "$KEY"]
+}
+
+secret "token" {
+  source = secret_source.script
+  key    = "token"
+}
+
+stack "database" {
+  envs = [envs.dev, envs.prod]
+
+  labels {
+    team = "data"
+  }
+
+  environment {
+    API_TOKEN = secret.token
+  }
+
+  app {
+    source = "./apps/database"
+    tier   = "small"
+
+    outputs {
+      address = "The address of the database."
+    }
+  }
+
+  override "prod" {
+    parallelism = false
+
+    app {
+      tier = "large"
+    }
+  }
+}
+
+stack "web" {
+  envs = [envs.dev]
+
+  backend "s3" {
+    bucket = "acme-state"
+    key    = "web.tfstate"
+  }
+}
+-- apps/database/main.tf --
+variable "tier" {
+  type = string
+}
+
+output "address" {
+  value = "db.example.com"
+}
+-- want/prod-database.txt --
+prod/database
+
+dir                     = "prod_database"                 defaults (curdle.hcl:14)
+parallelism             = false                           override "prod" (curdle.hcl:57), replaces defaults (curdle.hcl:15)
+include_with_dependents = false                           built-in default
+labels
+  criticality           = "high"                          env "prod" (curdle.hcl:5)
+  managed-by            = "opencurdle"                    defaults (curdle.hcl:18)
+  team                  = "data"                          stack "database" (curdle.hcl:40), replaces defaults (curdle.hcl:19)
+environment
+  API_TOKEN             = "${secret.token}"               stack "database" (curdle.hcl:44)
+variables
+  replicas              = 3                               env "prod" (curdle.hcl:9)
+backend "local"
+  path                  = "state/prod_database.tfstate"   defaults (curdle.hcl:23)
+app
+  source                = "./apps/database"               stack "database" (curdle.hcl:48)
+  tier                  = "large"                         override "prod" (curdle.hcl:60), replaces stack "database" (curdle.hcl:49)
+  outputs
+    address             = "The address of the database."  stack "database" (curdle.hcl:52)
+-- want/prod-database-labels.txt --
+prod/database
+
+labels
+  criticality = "high"        env "prod" (curdle.hcl:5)
+  managed-by  = "opencurdle"  defaults (curdle.hcl:18)
+  team        = "data"        stack "database" (curdle.hcl:40), replaces defaults (curdle.hcl:19)
+-- want/dev-web-bucket.json --
+{
+  "instance": "dev/web",
+  "settings": [
+    {
+      "path": [
+        "backend \"s3\"",
+        "bucket"
+      ],
+      "value": "acme-state",
+      "definition": {
+        "layer": "stack \"web\"",
+        "range": {
+          "filename": "curdle.hcl",
+          "start": {
+            "line": 69,
+            "column": 5,
+            "byte": 874
+          },
+          "end": {
+            "line": 69,
+            "column": 26,
+            "byte": 895
+          }
+        },
+        "expression": "\"acme-state\""
+      }
+    }
+  ]
+}

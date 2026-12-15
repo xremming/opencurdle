@@ -154,6 +154,11 @@ type Instance struct {
 	// Secrets lists the secrets the instance's providers use, sorted by name.
 	Secrets []*InstanceSecret
 
+	// Settings lists every argument that the instance's layers set, with
+	// where it is set and what it replaced: the top-level arguments in the
+	// order of the layer schema, then the arguments of each block.
+	Settings []*Setting
+
 	DeclRange hcl.Range
 }
 

@@ -113,6 +113,24 @@ only arguments, as long as some layer sets `source`.
 the lower layer's expression for it is not evaluated for that instance. A
 `defaults` expression that would fail in one env can be replaced there.
 
+## Seeing the result
+
+[`curdle explain`](/reference/cli/#explain) prints the merged settings of one
+stack instance, with the layer that set each one and the layers it replaced:
+
+```text
+$ curdle explain prod/network app
+prod/network
+
+app
+  cidr         = "10.1.0.0/16"     stack "network" (stacks.hcl:6)
+  source       = "./apps/network"  stack "network" (stacks.hcl:5)
+  subnet_count = 3                 override "prod" (stacks.hcl:12), replaces stack "network" (stacks.hcl:7)
+```
+
+A value that a higher layer sets again unchanged, or an override that
+replaces nothing, is easy to spot there.
+
 ## Expressions are evaluated per instance
 
 Layers are merged before anything is evaluated, and every expression is then

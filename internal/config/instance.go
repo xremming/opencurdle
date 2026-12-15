@@ -266,6 +266,7 @@ func (ev *instanceEval) run() *Instance {
 	if ev.diags.HasErrors() {
 		return nil
 	}
+	inst.Settings = ev.settings(inst)
 
 	return inst
 }

@@ -34,8 +34,10 @@ Moving a stack's resources into an [app](/concepts/apps/) is a separate,
 later step, and only worth it when several envs can share the app. Stacks
 that exist once, or that differ between envs, can keep their `.tf` files.
 
-`curdle inspect` prints the fully merged settings of every instance as
-JSON, which helps when a generated file does not look the way you expect.
+When a generated file does not look the way you expect,
+[`curdle explain <instance>`](/reference/cli/#explain) shows which layer set
+each of its settings and what that replaced, and `curdle inspect` prints the
+merged settings of every instance as JSON.
 
 ### Comparing with another generator
 

@@ -110,6 +110,7 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		withDeps, _ := cmd.Flags().GetBool("with-deps")
 		autoApprove, _ := cmd.Flags().GetBool("auto-approve")
 		check, _ := cmd.Flags().GetBool("check")
+		jsonOutput, _ := cmd.Flags().GetBool("json")
 		diagnostics, _ := cmd.Flags().GetString("diagnostics")
 		return &options{
 			dir:         dir,
@@ -117,6 +118,7 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 			withDeps:    withDeps,
 			autoApprove: autoApprove,
 			check:       check,
+			json:        jsonOutput,
 			filters:     args,
 			stdin:       stdin,
 			stdout:      cmd.OutOrStdout(),
@@ -163,6 +165,25 @@ printed with a diff, and the exit status is 1 if there are any.`,
 	format.Flags().Bool("check", false, "report unformatted files instead of rewriting them")
 	withDiagnostics(format)
 
+	explainCmd := plain("explain <instance> [path]",
+		"Show where each setting of a stack instance comes from",
+		`Print every setting of one stack instance with its value, the layer that set
+it and the lower layers it replaced. Settings in blocks such as labels or
+variables are listed one per argument, so that a partial override is visible.
+A path such as "labels.team" or "variable.region.value" limits the output to
+that setting or block. Values from secrets are shown as references, and a
+setting whose value the instance does not keep, such as a variable's type, is
+shown as written.`,
+		explain)
+	explainCmd.Args = explainArgs
+	explainCmd.Flags().Bool("json", false, "print the settings as JSON")
+	explainCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return completeFilters(&dir)(cmd, args, toComplete)
+	}
+
 	validateCmd := plain("validate",
 		"Check the configuration for errors",
 		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
@@ -201,6 +222,7 @@ applied.
 `+runHelp,
 			runAction(runner.Plan)),
 		apply,
+		explainCmd,
 		plain("inspect",
 			"Print the evaluated stack instances as JSON",
 			"Print the evaluated configuration and its stack instances as JSON.",
