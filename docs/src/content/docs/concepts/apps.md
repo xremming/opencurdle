@@ -1,0 +1,182 @@
+---
+title: Apps
+description: Stacks, apps and modules, and the app block that makes a stack call one shared module.
+---
+
+A stack instance's folder is an ordinary OpenTofu root module, and its
+content can come from two places:
+
+- an **app**: one module, written once, that every instance of the stack
+  calls with its own arguments;
+- **OpenTofu files written directly in the stack folder**, next to the
+  generated ones. See [OpenTofu files in stack
+  folders](/concepts/stack-files/).
+
+Apps are optional. They are the right choice when a stack's instances are the
+same infrastructure with different settings.
+
+## Stacks, apps and modules
+
+opencurdle separates three levels:
+
+- A **stack** is what you deploy: a unit with its own state, expanded into one
+  instance per env.
+- An **app** is what a stack deploys: a module that is a complete, applyable
+  unit, containing everything the stack manages.
+- **Modules** are the building blocks that apps are made of: reusable pieces,
+  such as a bucket with its policies, that an app calls as many times as it
+  needs.
+
+A stack has **at most one app**, and this is intentional. An app is the
+whole of a stack, not one ingredient among several. If you find yourself
+wanting two apps in one stack, either they belong together, and one app
+should call both as modules, or they are separate pieces of infrastructure
+and belong in two stacks.
+
+If a stack's instances cannot share one app, because the envs differ in
+structure rather than in settings, do not force them into one. Instead:
+
+- give the envs **separate apps**, by setting `source` per env in overrides;
+  or
+- write [OpenTofu files in each stack folder](/concepts/stack-files/), which
+  suits stacks that exist in only one env anyway.
+
+## The app block
+
+A stack's `app` block is written like an OpenTofu `module` block:
+
+```hcl
+stack "api" {
+  envs = [envs.dev, envs.prod]
+
+  app {
+    source = "./apps/api"
+
+    hostname      = "api.${params.domain}"
+    min_instances = 0
+
+    outputs {
+      url = "The public URL of the API."
+    }
+  }
+
+  override "prod" {
+    app {
+      min_instances = 2
+    }
+  }
+}
+```
+
+The generated configuration calls it as `module "app"`.
+
+## Source and version
+
+`source` is required, from any layer. A source that starts with `./` or `../`
+is a **local path**. It is resolved against the file that sets it, and written
+into the generated configuration relative to the stack folder, so the
+generated folder keeps working wherever the stacks folder is:
+
+```json
+"module": {
+  "app": {
+    "source": "../../apps/api"
+  }
+}
+```
+
+Any other source, such as a registry address or a Git URL, is passed to
+OpenTofu as written. `version` is optional and is passed through too:
+
+```hcl
+app {
+  source  = "acme/ci-runners/google"
+  version = "2.1.0"
+}
+```
+
+## Arguments
+
+Every other attribute in `app` is an argument of the module. Because `app`
+blocks [merge](/concepts/layers/) across layers attribute by attribute, an
+override or an env can change one argument and keep the others. An argument
+whose value is a map or a list is replaced as a whole.
+
+Arguments can use everything stack configuration can use: params, labels
+through `stack.labels`, locals, data, `env` and `stack`. They cannot use
+secrets, because their values are written to the generated files.
+
+Arguments named like module meta-arguments (`count`, `depends_on`,
+`for_each`, `lifecycle`, `locals`, `providers`) are errors, and `source` and
+`version` are the app's own settings. Nested blocks other than `outputs` are
+errors too; module arguments are always attributes.
+
+### Literal `${` in arguments
+
+OpenTofu reads string values in module arguments as templates, so opencurdle
+escapes `${` and `%{` in them. To pass a literal `${...}` placeholder to a
+module, write `$${...}` in HCL, as you would in OpenTofu:
+
+```hcl
+app {
+  source         = "./apps/monitoring"
+  alert_template = "Alert in $${env}: $${summary}"
+}
+```
+
+The module receives `Alert in ${env}: ${summary}`. There is no way to write an
+OpenTofu expression such as `${var.x}` into an argument; arguments are always
+values that opencurdle computes when it generates the files.
+
+## Outputs
+
+`outputs` lists app outputs to re-export from the stack's root module, with a
+description for each:
+
+```hcl
+outputs {
+  url = "The public URL of the API."
+}
+```
+
+This generates:
+
+```json
+"output": {
+  "url": {
+    "description": "The public URL of the API.",
+    "value": "${module.app.url}"
+  }
+}
+```
+
+Re-exported outputs are what other stacks read through
+`terraform_remote_state`; see
+[Dependencies](/concepts/dependencies/#reading-outputs-of-other-stacks).
+
+## One app per env
+
+When envs need structurally different infrastructure, an override can point
+an env at its own app. Arguments [merge](/concepts/layers/) like everything
+else in `app`, so an env-specific app receives the stack's arguments too,
+unless the override replaces them:
+
+```hcl
+stack "api" {
+  envs = [envs.dev, envs.prod]
+
+  app {
+    source   = "./apps/api"
+    hostname = "api.${params.domain}"
+  }
+
+  override "prod" {
+    app {
+      source = "./apps/api-prod"
+    }
+  }
+}
+```
+
+If the apps share little, separate stacks, or OpenTofu files in the stack
+folders, are often clearer.

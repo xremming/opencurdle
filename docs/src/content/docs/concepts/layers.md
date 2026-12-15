@@ -1,0 +1,125 @@
+---
+title: Layers and overrides
+description: How defaults, envs, stacks and overrides merge into the settings of each stack instance.
+---
+
+Most settings can be written in four places. Each place is a **layer**, and
+the layers of a stack instance merge in this order, later layers winning:
+
+1. `defaults`: every instance.
+2. `env "<id>"`: every instance in that env.
+3. `stack "<name>"`: every instance of that stack.
+4. `override "<env>"` inside the stack: that one instance.
+
+```hcl
+defaults {
+  parallelism = true
+
+  labels {
+    managed-by = "opencurdle"
+  }
+}
+
+env "prod" {
+  labels {
+    criticality = "high"
+  }
+}
+
+stack "database" {
+  envs = [envs.dev, envs.prod]
+
+  labels {
+    team = "data"
+  }
+
+  override "prod" {
+    # Failovers are not safe to run in parallel with other changes.
+    parallelism = false
+  }
+}
+```
+
+Here `prod/database` gets all three labels and `parallelism = false`, while
+`dev/database` gets two labels and keeps `parallelism = true`.
+
+The settings a layer can hold are listed in the [configuration
+reference](/reference/configuration/#layer-settings).
+
+## Merge rules
+
+**Attributes replace each other entirely.** A higher layer's `needs`,
+`providers` or `dir` replaces the lower one; lists and maps are not combined.
+To remove the `needs` of one instance, set `needs = []` in its override; env
+order from `after` still applies.
+
+**Blocks with the same type and labels merge.** `params`, `labels`,
+`variables`, `app`, `outputs` inside `app`, `variable "<name>"` and a `backend`
+of the same type merge attribute by attribute. That is why an override can
+change one app argument and keep the rest:
+
+```hcl
+stack "network" {
+  envs = [envs.dev, envs.prod]
+
+  app {
+    source       = "./apps/network"
+    cidr         = params.cidr
+    subnet_count = 1
+  }
+
+  override "prod" {
+    app {
+      subnet_count = 3 # source and cidr stay as they are
+    }
+  }
+}
+```
+
+**A backend of a different type replaces the lower one.** Merging a `gcs`
+backend into a `local` one would give a configuration nobody asked for, so a
+higher layer's `backend "local" {}` replaces a lower `backend "gcs"` block
+completely, while a higher `backend "gcs"` merges into it:
+
+```hcl
+defaults {
+  backend "gcs" {
+    bucket = "acme-tofu-state"
+    prefix = "${env.id}_${stack.name}"
+  }
+}
+
+# Same type: only the bucket changes, the prefix is kept.
+env "backups" {
+  backend "gcs" {
+    bucket = "acme-tofu-state-backups"
+  }
+}
+
+# Different type: the gcs backend is replaced entirely.
+env "local" {
+  backend "local" {}
+}
+```
+
+Inside a backend block, a nested block that appears once in both layers
+merges. When a layer repeats a nested block, as with a list of rules, the
+higher layer's blocks replace the lower layer's blocks of that type.
+
+**Required arguments can come from any layer.** An `app` in `defaults` may set
+only arguments, as long as some layer sets `source`.
+
+**Replaced values are never evaluated.** If an override replaces an attribute,
+the lower layer's expression for it is not evaluated for that instance. A
+`defaults` expression that would fail in one env can be replaced there.
+
+## Expressions are evaluated per instance
+
+Layers are merged before anything is evaluated, and every expression is then
+evaluated for each instance separately. An expression in `defaults` such as
+`"${env.id}_${stack.name}"` therefore gives a different value for every
+instance, and `params.project` resolves to whatever the instance's merged
+params say.
+
+An error in a shared layer is reported once, with the list of instances it
+affects.

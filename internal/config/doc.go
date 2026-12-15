@@ -21,9 +21,9 @@
 // layers winning: defaults, the env, the stack, and the stack's override for
 // the env. Attributes replace each other entirely; blocks with the same type
 // and labels merge recursively, except that a backend block with a different
-// type replaces the lower one. Inside provider and backend configuration, a
-// block that a layer repeats (such as a list of rules) replaces the lower
-// layer's blocks of that type instead of merging with them.
+// type replaces the lower one. Inside backend configuration, a block that a
+// layer repeats (such as a list of rules) replaces the lower layer's blocks
+// of that type instead of merging with them.
 //
 // An app block takes a source, a version and an outputs block. Its other
 // attributes are the arguments of the app module, as in an OpenTofu module

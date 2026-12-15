@@ -37,3 +37,24 @@ jobs:
       # like in a real project that runs this check in its own CI.
       - name: Check the example's generated files
         run: go run ./cmd/opencurdle check --dir examples/multi-env
+
+  # The site is not published yet; building it keeps broken links and
+  # invalid pages from piling up until it is.
+  docs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - run: npm ci
+
+      - name: Build the documentation site
+        run: npm run build

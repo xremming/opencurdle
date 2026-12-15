@@ -1,0 +1,160 @@
+---
+title: Command line
+description: Every opencurdle command, its flags and its exit codes.
+---
+
+```text
+opencurdle <command> [filters] [flags]
+```
+
+Running `opencurdle` without a command, or `opencurdle help`, prints the list
+of commands. `opencurdle <command> --help` describes one command.
+
+## Global flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-d`, `--dir <path>` | `.` | The folder with the configuration. Every `.hcl` file directly in it is read; subfolders are not. |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date, or a failed OpenTofu run. |
+| 2 | Usage error: an unknown command or flag, or arguments to a command that takes none. |
+
+## Filters
+
+The commands `graph`, `list`, `init`, `plan` and `apply` take filters that
+select stack instances. Without filters, every instance is selected.
+
+| Filter | Selects |
+|---|---|
+| `prod/` | every stack instance in the `prod` env |
+| `/api` | the `api` stack in every env it is deployed to |
+| `prod/api` | the single instance `prod/api` |
+
+Several filters select the union of what each selects. A filter that matches
+no instance is an error. Everything after `--` is treated as a filter.
+
+By default, the dependencies of the selected instances are not selected,
+except those whose stack sets `include_with_dependents = true`. The
+`--with-deps` flag selects every dependency, direct or indirect. See
+[Selecting instances](/concepts/dependencies/#selecting-instances).
+
+Shell completion, set up with `opencurdle completion <shell>`, completes
+filters from the configuration.
+
+## generate
+
+```text
+opencurdle generate
+```
+
+Writes the [generated files](/reference/generated-files/) of every stack
+instance into the stacks folder. Files whose content did not change are left
+untouched, so their modification times stay the same.
+
+`generate` warns about folders that opencurdle generated earlier but that no
+stack instance matches any more. It never deletes them, because they may
+still describe real infrastructure.
+
+## check
+
+```text
+opencurdle check
+```
+
+Compares what `generate` would write with the stacks folder, without writing
+anything. Prints a unified diff for every missing or different file and lists
+leftover folders. Exits with status 1 if anything differs. See [Continuous
+integration](/guides/continuous-integration/).
+
+## list
+
+```text
+opencurdle list [filters] [--with-deps]
+```
+
+Prints the selected stack instances one per line, in the order `init`, `plan`
+and `apply` would run them.
+
+## graph
+
+```text
+opencurdle graph [filters] [--with-deps]
+```
+
+Prints the dependency graph in [Graphviz](https://graphviz.org)'s DOT
+language. Each env is a cluster, `needs` are solid arrows, env order is a
+dashed arrow between clusters, and stacks with `include_with_dependents` have
+a double border. With filters, the selected instances are highlighted and the
+others are grey.
+
+```bash
+opencurdle graph prod/api | dot -Tsvg > graph.svg
+```
+
+## init, plan and apply
+
+```text
+opencurdle init  [filters] [--with-deps]
+opencurdle plan  [filters] [--with-deps]
+opencurdle apply [filters] [--with-deps] [--auto-approve]
+```
+
+These commands run OpenTofu in the folders of the selected stack instances:
+
+1. The generated files of the selected instances are written, so OpenTofu
+   always runs the current configuration.
+2. Every secret the selected instances need is read. If one cannot be read,
+   nothing runs. See [When secrets are
+   read](/concepts/providers-and-secrets/#when-secrets-are-read).
+3. The instances run one at a time, in run order:
+
+   | Command | Runs in each stack folder |
+   |---|---|
+   | `init` | `tofu init -input=false` |
+   | `plan` | `tofu init -input=false`, then `tofu plan -input=false` |
+   | `apply` | `tofu init -input=false`, then `tofu apply` |
+
+4. The run stops at the first command that fails, and opencurdle exits with
+   status 1.
+
+Without `--auto-approve`, `apply` runs interactively and OpenTofu asks for
+approval in every stack. With `--auto-approve`, it runs `tofu apply
+-input=false -auto-approve`.
+
+Stacks with `parallelism = false` get `-parallelism=1` for `plan` and `apply`.
+
+OpenTofu is the `OPENCURDLE_TOFU` environment variable if it is set, and
+`tofu` from `PATH` otherwise.
+
+Pressing Ctrl-C lets the current OpenTofu command handle the interruption as
+usual and then stops the run before the next OpenTofu command, including the
+next command of the same instance. A `SIGTERM` is passed
+on to the running OpenTofu process.
+
+## inspect
+
+```text
+opencurdle inspect
+```
+
+Prints the evaluated configuration as JSON: the stacks folder, the OpenTofu
+version, the envs, and every stack instance with its merged settings, params,
+labels, variables, providers, backend, app and secrets. Secret values appear
+as `${secret.<name>}`. Useful for finding out why a generated file looks the
+way it does, and for scripts:
+
+```bash
+opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
+```
+
+## Environment variables
+
+| Variable | Used by | Description |
+|---|---|---|
+| `OPENCURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
+| `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or provider environment; when set, the secret is not read. |

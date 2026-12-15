@@ -243,7 +243,7 @@ func (st *state) declareName(kind string, block *hcl.Block, labelIndex int, seen
 	rng := block.LabelRanges[labelIndex]
 	if !hclsyntax.ValidIdentifier(name) {
 		st.errorf(&rng, fmt.Sprintf("Invalid %s name", kind),
-			"%q is not a valid %s name. Names must start with a letter and contain only letters, digits, underscores and dashes.", name, kind)
+			"%q is not a valid %s name. Names must start with a letter or an underscore and contain only letters, digits, underscores and dashes.", name, kind)
 		return false
 	}
 
@@ -770,7 +770,7 @@ func (st *state) validateVariableBlock(block *hcl.Block) {
 	switch {
 	case !hclsyntax.ValidIdentifier(name):
 		st.errorf(&rng, "Invalid variable name",
-			"%q is not a valid variable name. Names must start with a letter and contain only letters, digits, underscores and dashes.", name)
+			"%q is not a valid variable name. Names must start with a letter or an underscore and contain only letters, digits, underscores and dashes.", name)
 	case reservedVariableNames[name]:
 		st.errorf(&rng, "Reserved variable name",
 			"OpenTofu does not allow a variable named %q, because it is a meta-argument of module blocks.", name)
