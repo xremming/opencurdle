@@ -188,3 +188,50 @@ stack "b" {
 		t.Errorf("graph: code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
+
+func TestPlanCommand(t *testing.T) {
+	dir := fixture(t)
+	log := filepath.Join(t.TempDir(), "tofu.log")
+	tofu := filepath.Join(t.TempDir(), "tofu")
+	script := "#!/bin/sh\necho \"$(basename \"$PWD\") $1\" >> \"" + log + "\"\n"
+	if err := os.WriteFile(tofu, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENCURDLE_TOFU", tofu)
+
+	code, stdout, stderr := runCommand(t, "plan", "-dir", dir, "dev/database")
+	if code != 0 {
+		t.Fatalf("plan: code %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, `Ran "plan" for 2 stack instances.`) {
+		t.Errorf("stdout = %q", stdout)
+	}
+
+	content, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "global_projects init\nglobal_projects plan\ndev_database init\ndev_database plan\n"
+	if string(content) != want {
+		t.Errorf("tofu calls = %q, want %q", content, want)
+	}
+
+	// Only the selected stacks were generated.
+	entries, err := os.ReadDir(filepath.Join(dir, "stacks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, ",") != "dev_database,global_projects" {
+		t.Errorf("generated folders = %v", names)
+	}
+}
+
+func TestApplyFlags(t *testing.T) {
+	if code, _, stderr := runCommand(t, "plan", "-auto-approve"); code != 2 || !strings.Contains(stderr, "auto-approve") {
+		t.Errorf("plan -auto-approve: code %d, stderr %q", code, stderr)
+	}
+}

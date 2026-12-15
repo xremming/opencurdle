@@ -37,6 +37,7 @@
 //   - vars: the instance's merged vars, outside of vars themselves.
 //   - provider.<name>: a provider, for the providers list.
 //   - secret.<name>: a secret, only in provider configuration and environment.
-//     Secret values are unknown at generation time and carry a SecretRef mark.
+//     Secret values are not known at generation time; expressions see a
+//     placeholder string marked with SecretRef instead.
 //   - secret_source.<name>: a secret source, only in secret blocks.
 package config

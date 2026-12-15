@@ -1,0 +1,456 @@
+package runner
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/xremming/opencurdle/internal/config"
+)
+
+// fakeTofu logs the folder, arguments and secret-carrying environment of
+// every call, and fails when its folder and command match FAIL_ON.
+const fakeTofu = `#!/bin/sh
+echo "$(basename "$PWD") $* TF_VAR_token=${TF_VAR_token-} API_KEY=${API_KEY-}" >> "$TOFU_LOG"
+if [ "$(basename "$PWD") $1" = "${FAIL_ON-}" ]; then
+  exit 3
+fi
+`
+
+// fakeSecrets logs every key it is asked for and prints a value derived from
+// it, except for the keys "missing" and "empty".
+const fakeSecrets = `#!/bin/sh
+echo "$1" >> "$SECRET_LOG"
+case "$1" in
+  missing) exit 1 ;;
+  empty) exit 0 ;;
+esac
+echo "value-of-$1"
+`
+
+type harness struct {
+	t         *testing.T
+	dir       string
+	cfg       *config.Config
+	tofuLog   string
+	secretLog string
+	environ   []string
+}
+
+func newHarness(t *testing.T, src string, extraEnv ...string) *harness {
+	t.Helper()
+
+	dir := t.TempDir()
+	h := &harness{
+		t:         t,
+		dir:       dir,
+		tofuLog:   filepath.Join(dir, "tofu.log"),
+		secretLog: filepath.Join(dir, "secret.log"),
+	}
+	h.writeScript("tofu", fakeTofu)
+	secrets := h.writeScript("secrets", fakeSecrets)
+
+	src = strings.ReplaceAll(src, "SECRETS", secrets)
+	if err := os.WriteFile(filepath.Join(dir, "main.hcl"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := config.NewLoader()
+	cfg, diags := loader.LoadDir(dir)
+	if diags.HasErrors() {
+		var out strings.Builder
+		_ = hcl.NewDiagnosticTextWriter(&out, loader.Files(), 100, false).WriteDiagnostics(diags)
+		t.Fatalf("loading failed:\n%s", out.String())
+	}
+	h.cfg = cfg
+
+	for _, inst := range cfg.Instances {
+		if err := os.MkdirAll(filepath.Join(cfg.StacksDir, inst.Dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h.environ = append([]string{
+		"PATH=" + os.Getenv("PATH"),
+		"TOFU_LOG=" + h.tofuLog,
+		"SECRET_LOG=" + h.secretLog,
+	}, extraEnv...)
+
+	return h
+}
+
+func (h *harness) writeScript(name, content string) string {
+	h.t.Helper()
+
+	p := filepath.Join(h.dir, name)
+	if err := os.WriteFile(p, []byte(content), 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+
+	return p
+}
+
+func (h *harness) run(action Action, autoApprove bool, ids ...string) error {
+	h.t.Helper()
+
+	var instances []*config.Instance
+	for _, id := range ids {
+		for _, inst := range h.cfg.Instances {
+			if inst.ID == id {
+				instances = append(instances, inst)
+			}
+		}
+	}
+	if len(instances) != len(ids) {
+		h.t.Fatalf("not every instance of %v exists", ids)
+	}
+
+	var out strings.Builder
+	return Run(context.Background(), h.cfg, instances, action, Options{
+		Tofu:        filepath.Join(h.dir, "tofu"),
+		AutoApprove: autoApprove,
+		Environ:     h.environ,
+		Stdout:      &out,
+		Stderr:      &out,
+	})
+}
+
+func (h *harness) lines(path string) []string {
+	h.t.Helper()
+
+	content, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+
+	return strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
+}
+
+const twoEnvs = `env "dev" {}
+env "prod" {
+  after = [envs.dev]
+}
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+secret_source "fake" {
+  command = ["SECRETS", "$KEY"]
+}
+secret "token" {
+  source = secret_source.fake
+  key    = "token-${env.id}"
+}
+secret "shared" {
+  source = secret_source.fake
+  key    = "shared"
+}
+provider "api" {
+  source      = "acme/api"
+  version     = "1.0"
+  environment = { API_KEY = "key:${secret.shared}" }
+  config {
+    token = secret.token
+  }
+}
+stack "app" {
+  envs      = [envs.dev, envs.prod]
+  providers = [provider.api]
+}
+stack "slow" {
+  envs        = [envs.dev]
+  parallelism = false
+}
+`
+
+func TestPlanRunsInOrderWithSecrets(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	if err := h.run(Plan, false, "dev/slow", "dev/app", "prod/app"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		"dev_slow init -input=false TF_VAR_token= API_KEY=",
+		"dev_slow plan -input=false -parallelism=1 TF_VAR_token= API_KEY=",
+		"dev_app init -input=false TF_VAR_token=value-of-token-dev API_KEY=key:value-of-shared",
+		"dev_app plan -input=false TF_VAR_token=value-of-token-dev API_KEY=key:value-of-shared",
+		"prod_app init -input=false TF_VAR_token=value-of-token-prod API_KEY=key:value-of-shared",
+		"prod_app plan -input=false TF_VAR_token=value-of-token-prod API_KEY=key:value-of-shared",
+	}
+	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+
+	// The shared secret has the same key in both envs, so it is read once.
+	if diff := cmp.Diff([]string{"token-dev", "shared", "token-prod"}, h.lines(h.secretLog)); diff != "" {
+		t.Errorf("secret reads (-want +got):\n%s", diff)
+	}
+}
+
+func TestEnvironmentWins(t *testing.T) {
+	h := newHarness(t, twoEnvs, "TF_VAR_token=from-ci", "API_KEY=ci-key")
+	if err := h.run(Plan, false, "dev/app"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		"dev_app init -input=false TF_VAR_token=from-ci API_KEY=ci-key",
+		"dev_app plan -input=false TF_VAR_token=from-ci API_KEY=ci-key",
+	}
+	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+	if reads := h.lines(h.secretLog); len(reads) != 0 {
+		t.Errorf("secrets were read although the environment had them: %v", reads)
+	}
+}
+
+func TestTFVarFeedsEnvironmentUses(t *testing.T) {
+	h := newHarness(t, twoEnvs, "TF_VAR_shared=from-ci")
+	if err := h.run(Init, false, "dev/app"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := h.lines(h.tofuLog); len(got) != 1 || !strings.HasSuffix(got[0], "API_KEY=key:from-ci") {
+		t.Errorf("tofu calls = %v", got)
+	}
+	if diff := cmp.Diff([]string{"token-dev"}, h.lines(h.secretLog)); diff != "" {
+		t.Errorf("secret reads (-want +got):\n%s", diff)
+	}
+}
+
+func TestSecretFailuresStopBeforeOpenTofu(t *testing.T) {
+	for _, key := range []string{"missing", "empty"} {
+		t.Run(key, func(t *testing.T) {
+			src := strings.Replace(twoEnvs, `key    = "token-${env.id}"`, `key    = env.id == "prod" ? "`+key+`" : "token-dev"`, 1)
+			h := newHarness(t, src)
+
+			err := h.run(Plan, false, "dev/app", "prod/app")
+			if err == nil || !strings.Contains(err.Error(), "prod/app") || !strings.Contains(err.Error(), `"token"`) {
+				t.Errorf("error = %v", err)
+			}
+			if calls := h.lines(h.tofuLog); len(calls) != 0 {
+				t.Errorf("OpenTofu ran before secrets were read: %v", calls)
+			}
+		})
+	}
+}
+
+func TestStopsAtFirstFailure(t *testing.T) {
+	h := newHarness(t, twoEnvs, "FAIL_ON=dev_app plan")
+
+	err := h.run(Plan, false, "dev/app", "prod/app")
+	if err == nil || !strings.Contains(err.Error(), "dev/app: tofu plan: exit status 3") {
+		t.Errorf("error = %v", err)
+	}
+	if got := h.lines(h.tofuLog); len(got) != 2 {
+		t.Errorf("tofu calls after the failure: %v", got)
+	}
+}
+
+func TestApplyArguments(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	if err := h.run(Apply, false, "dev/slow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.run(Apply, true, "dev/slow"); err != nil {
+		t.Fatal(err)
+	}
+
+	got := h.lines(h.tofuLog)
+	want := []string{
+		"dev_slow init -input=false TF_VAR_token= API_KEY=",
+		"dev_slow apply -parallelism=1 TF_VAR_token= API_KEY=",
+		"dev_slow init -input=false TF_VAR_token= API_KEY=",
+		"dev_slow apply -input=false -auto-approve -parallelism=1 TF_VAR_token= API_KEY=",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestConflictingProviderEnvironment(t *testing.T) {
+	h := newHarness(t, `env "dev" {}
+provider "a" {
+  source      = "acme/a"
+  version     = "1.0"
+  environment = { SHARED = "a" }
+}
+provider "b" {
+  source      = "acme/b"
+  version     = "1.0"
+  environment = { SHARED = "b" }
+}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.a, provider.b]
+}
+`)
+
+	err := h.run(Init, false, "dev/app")
+	if err == nil || !strings.Contains(err.Error(), "SHARED to different values") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestCancelledRunStartsNothing(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := Run(ctx, h.cfg, h.cfg.Instances[:1], Plan, Options{
+		Tofu:    filepath.Join(h.dir, "tofu"),
+		Environ: h.environ,
+		Stdout:  &strings.Builder{},
+		Stderr:  &strings.Builder{},
+	})
+	if err == nil {
+		t.Error("expected an error")
+	}
+	if calls := h.lines(h.tofuLog); len(calls) != 0 {
+		t.Errorf("tofu ran after cancellation: %v", calls)
+	}
+}
+
+func TestTransformedSecretInEnvironment(t *testing.T) {
+	for _, expr := range []string{`jsonencode(secret.shared)`, `secret.shared != "" ? "a" : "b"`, `upper(secret.shared)`} {
+		t.Run(expr, func(t *testing.T) {
+			src := strings.Replace(twoEnvs, `environment = { API_KEY = "key:${secret.shared}" }`, `environment = { API_KEY = `+expr+` }`, 1)
+			h := newHarness(t, src)
+
+			err := h.run(Init, false, "dev/app")
+			if err == nil || !strings.Contains(err.Error(), "changed by a function") {
+				t.Errorf("error = %v", err)
+			}
+			if calls := h.lines(h.tofuLog); len(calls) != 0 {
+				t.Errorf("OpenTofu ran: %v", calls)
+			}
+		})
+	}
+}
+
+func TestEnvironmentCannotReplaceSecretVariable(t *testing.T) {
+	src := strings.Replace(twoEnvs, `environment = { API_KEY = "key:${secret.shared}" }`, `environment = { TF_VAR_token = "plain" }`, 1)
+	h := newHarness(t, src)
+
+	err := h.run(Init, false, "dev/app")
+	if err == nil || !strings.Contains(err.Error(), `carries the secret "token"`) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestRelativeTofuPath(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	t.Chdir(h.dir)
+
+	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+		Tofu:    "./tofu",
+		Environ: h.environ,
+		Stdout:  &strings.Builder{},
+		Stderr:  &strings.Builder{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := h.lines(h.tofuLog); len(calls) != 1 {
+		t.Errorf("tofu calls = %v", calls)
+	}
+}
+
+func TestMissingTofu(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+
+	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+		Tofu:    filepath.Join(h.dir, "does-not-exist"),
+		Environ: h.environ,
+	})
+	if err == nil || !strings.Contains(err.Error(), "cannot find OpenTofu") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+// slowTofu logs when it starts, finishes or receives SIGTERM, and runs long
+// enough for a test to signal it.
+const slowTofu = `#!/bin/sh
+trap 'echo "$1 got TERM" >> "$TOFU_LOG"; exit 143' TERM
+echo "$1 started" >> "$TOFU_LOG"
+sleep 1 &
+wait $!
+echo "$1 finished" >> "$TOFU_LOG"
+`
+
+func TestSignals(t *testing.T) {
+	tests := []struct {
+		name    string
+		signal  os.Signal
+		want    []string
+		wantErr string
+	}{
+		{
+			// The terminal delivers Ctrl-C to OpenTofu itself, so the step
+			// finishes and the run stops before the next one.
+			name:    "interrupt",
+			signal:  os.Interrupt,
+			want:    []string{"init started", "init finished"},
+			wantErr: "stopped before running dev/slow",
+		},
+		{
+			name:    "terminate",
+			signal:  syscall.SIGTERM,
+			want:    []string{"init started", "init got TERM"},
+			wantErr: "tofu init",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, twoEnvs)
+			h.writeScript("tofu", slowTofu)
+
+			var slow []*config.Instance
+			for _, inst := range h.cfg.Instances {
+				if inst.ID == "dev/slow" {
+					slow = append(slow, inst)
+				}
+			}
+
+			sigs := make(chan os.Signal, 1)
+			result := make(chan error, 1)
+			go func() {
+				result <- Run(context.Background(), h.cfg, slow, Plan, Options{
+					Tofu:    filepath.Join(h.dir, "tofu"),
+					Environ: h.environ,
+					Stdout:  &strings.Builder{},
+					Stderr:  &strings.Builder{},
+					Signals: sigs,
+				})
+			}()
+
+			deadline := time.Now().Add(5 * time.Second)
+			for !slices.Contains(h.lines(h.tofuLog), "init started") {
+				if time.Now().After(deadline) {
+					t.Fatal("OpenTofu did not start")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			sigs <- tt.signal
+
+			err := <-result
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %v, want %q", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.want, h.lines(h.tofuLog)); diff != "" {
+				t.Errorf("tofu log (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

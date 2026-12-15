@@ -3,20 +3,25 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/xremming/opencurdle/internal/config"
 	"github.com/xremming/opencurdle/internal/graph"
 	"github.com/xremming/opencurdle/internal/render"
+	"github.com/xremming/opencurdle/internal/runner"
 	"github.com/xremming/opencurdle/internal/textdiff"
 )
 
@@ -30,25 +35,39 @@ Commands:
   graph     Print the dependencies between stack instances in Graphviz's DOT
             language. With filters, the selected instances are highlighted.
   list      Print the selected stack instances in the order they run.
+  init      Run "tofu init" for the selected stack instances.
+  plan      Run "tofu init" and "tofu plan" for the selected stack instances.
+  apply     Run "tofu init" and "tofu apply" for the selected stack instances.
   inspect   Print the evaluated stack instances as JSON.
 
 Flags:
-  -dir DIR     Load the configuration in DIR instead of the current folder.
-  -with-deps   Also select every dependency of the selected instances
-               (graph and list only).
+  -dir DIR        Load the configuration in DIR instead of the current folder.
+  -with-deps      Also select every dependency of the selected instances.
+  -auto-approve   Apply without asking for approval in every stack (apply
+                  only).
 
-Filters (graph and list only) select stack instances: "prod/" selects every
-stack in the prod env, "/api" the api stack in every env, and "prod/api" one
-instance. Without filters every instance is selected. Dependencies of the
-selection are added when their stack sets include_with_dependents.
+Filters select stack instances for graph, list, init, plan and apply: "prod/"
+selects every stack in the prod env, "/api" the api stack in every env, and
+"prod/api" one instance. Without filters every instance is selected.
+Dependencies of the selection are added when their stack sets
+include_with_dependents.
+
+Init, plan and apply first update the generated files of the selected
+instances. They run OpenTofu from the OPENCURDLE_TOFU environment variable,
+or "tofu" from PATH, and stop at the first stack that fails. Secrets are read
+before OpenTofu starts; a secret already set in the environment as
+TF_VAR_<name>, or as the provider environment variable that uses it, is not
+read again.
 `
 
 // options holds the parsed arguments of a command.
 type options struct {
-	dir      string
-	withDeps bool
-	filters  []string
+	dir         string
+	withDeps    bool
+	autoApprove bool
+	filters     []string
 
+	stdin          io.Reader
 	stdout, stderr io.Writer
 }
 
@@ -57,6 +76,9 @@ type command struct {
 
 	// selects is true for commands that take filters and -with-deps.
 	selects bool
+
+	// approves is true for commands that take -auto-approve.
+	approves bool
 }
 
 var commands = map[string]command{
@@ -64,6 +86,9 @@ var commands = map[string]command{
 	"check":    {run: check},
 	"graph":    {run: graphCommand, selects: true},
 	"list":     {run: list, selects: true},
+	"init":     {run: runAction(runner.Init), selects: true},
+	"plan":     {run: runAction(runner.Plan), selects: true},
+	"apply":    {run: runAction(runner.Apply), selects: true, approves: true},
 	"inspect":  {run: inspect},
 }
 
@@ -89,8 +114,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	opts := &options{stdout: stdout, stderr: stderr}
-	err := parseArgs(args[0], args[1:], cmd.selects, opts)
+	opts := &options{stdin: os.Stdin, stdout: stdout, stderr: stderr}
+	err := parseArgs(args[0], args[1:], cmd, opts)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -105,12 +130,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // parseArgs parses flags and filters. Unlike the flag package on its own, it
 // accepts flags after filters, as in "opencurdle list prod/ -with-deps".
-func parseArgs(name string, args []string, selects bool, opts *options) error {
+func parseArgs(name string, args []string, cmd command, opts *options) error {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&opts.dir, "dir", ".", "")
-	if selects {
+	if cmd.selects {
 		flags.BoolVar(&opts.withDeps, "with-deps", false, "")
+	}
+	if cmd.approves {
+		flags.BoolVar(&opts.autoApprove, "auto-approve", false, "")
 	}
 
 	// Everything after "--" is a filter, even when it looks like a flag.
@@ -131,7 +159,7 @@ func parseArgs(name string, args []string, selects bool, opts *options) error {
 	}
 	opts.filters = append(opts.filters, rest...)
 
-	if !selects && len(opts.filters) > 0 {
+	if !cmd.selects && len(opts.filters) > 0 {
 		return fmt.Errorf("%s takes no filters, but got %q", name, opts.filters)
 	}
 
@@ -276,16 +304,16 @@ func check(opts *options) int {
 // loadGraph loads the configuration, builds its graph and selects the
 // instances matching the filters. It returns a nil graph after printing the
 // reason when any step fails.
-func loadGraph(opts *options) (*graph.Graph, []string) {
+func loadGraph(opts *options) (*config.Config, *graph.Graph, []string) {
 	cfg, printDiags := load(opts)
 	if cfg == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	g, diags := graph.Build(cfg)
 	printDiags(diags)
 	if diags.HasErrors() {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	var filters []graph.Filter
@@ -293,7 +321,7 @@ func loadGraph(opts *options) (*graph.Graph, []string) {
 		filter, err := graph.ParseFilter(arg)
 		if err != nil {
 			fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
-			return nil, nil
+			return nil, nil, nil
 		}
 		filters = append(filters, filter)
 	}
@@ -301,14 +329,14 @@ func loadGraph(opts *options) (*graph.Graph, []string) {
 	selected, err := g.Select(filters, opts.withDeps)
 	if err != nil {
 		fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
-		return nil, nil
+		return nil, nil, nil
 	}
 
-	return g, selected
+	return cfg, g, selected
 }
 
 func graphCommand(opts *options) int {
-	g, selected := loadGraph(opts)
+	_, g, selected := loadGraph(opts)
 	if g == nil {
 		return 1
 	}
@@ -327,7 +355,7 @@ func graphCommand(opts *options) int {
 }
 
 func list(opts *options) int {
-	g, selected := loadGraph(opts)
+	_, g, selected := loadGraph(opts)
 	if g == nil {
 		return 1
 	}
@@ -337,6 +365,73 @@ func list(opts *options) int {
 	}
 
 	return 0
+}
+
+// runAction returns a command that runs OpenTofu for the selected instances.
+func runAction(action runner.Action) func(opts *options) int {
+	return func(opts *options) int {
+		cfg, g, selected := loadGraph(opts)
+		if g == nil {
+			return 1
+		}
+
+		files, err := render.Render(cfg)
+		if err != nil {
+			fmt.Fprintf(opts.stderr, "Failed to generate the stacks:\n%s\n", err)
+			return 1
+		}
+
+		// Only the selected stacks are updated, so that a run never touches
+		// the files of stacks it does not run.
+		dirs := map[string]bool{}
+		instances := make([]*config.Instance, 0, len(selected))
+		for _, id := range selected {
+			inst := g.Instance(id)
+			dirs[inst.Dir] = true
+			instances = append(instances, inst)
+		}
+		files = slices.DeleteFunc(files, func(f render.File) bool { return !dirs[path.Dir(f.Path)] })
+
+		changed, err := render.Write(cfg.StacksDir, files)
+		for _, p := range changed {
+			fmt.Fprintf(opts.stdout, "Wrote %s.\n", stackPath(cfg, p))
+		}
+		if err != nil {
+			fmt.Fprintf(opts.stderr, "Failed to write the stacks: %s.\n", err)
+			return 1
+		}
+
+		tofu := os.Getenv("OPENCURDLE_TOFU")
+		if tofu == "" {
+			tofu = "tofu"
+		}
+
+		// Signals are handled by the runner, which stops between steps and
+		// forwards them to OpenTofu where needed, instead of opencurdle exiting
+		// while OpenTofu holds state locks.
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(sigs)
+
+		err = runner.Run(context.Background(), cfg, instances, action, runner.Options{
+			Signals:     sigs,
+			Tofu:        tofu,
+			AutoApprove: opts.autoApprove,
+			Environ:     os.Environ(),
+			Stdin:       opts.stdin,
+			Stdout:      opts.stdout,
+			Stderr:      opts.stderr,
+			Display:     displayPath,
+		})
+		if err != nil {
+			fmt.Fprintf(opts.stderr, "\nThe run failed: %s.\n", err)
+			return 1
+		}
+
+		fmt.Fprintf(opts.stdout, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
+
+		return 0
+	}
 }
 
 func inspect(opts *options) int {

@@ -1,0 +1,452 @@
+// Package runner runs OpenTofu for stack instances, passing each instance the
+// secrets its providers need.
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/xremming/opencurdle/internal/config"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// Action is the OpenTofu command to run in each stack folder.
+type Action string
+
+const (
+	Init  Action = "init"
+	Plan  Action = "plan"
+	Apply Action = "apply"
+)
+
+// Options configure a run.
+type Options struct {
+	// Tofu is the OpenTofu executable, looked up in PATH when it has no
+	// path separator.
+	Tofu string
+
+	// AutoApprove skips OpenTofu's interactive approval of apply.
+	AutoApprove bool
+
+	// Environ is the environment OpenTofu and secret commands start from,
+	// usually os.Environ().
+	Environ []string
+
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+
+	// Display shortens paths for messages. It may be nil.
+	Display func(path string) string
+
+	// Signals delivers the signals opencurdle received. After any of them
+	// the run stops before its next step. Every signal except os.Interrupt
+	// is also forwarded to the running OpenTofu process. An interrupt from
+	// Ctrl-C already reaches OpenTofu through the terminal, and a second one
+	// would make it shut down without releasing state locks. It may be nil.
+	Signals <-chan os.Signal
+}
+
+// Run runs action in the folder of each instance, in the given order, and
+// stops at the first failure. Every secret the instances need is read before
+// OpenTofu starts, so that a missing secret fails the run early.
+func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, action Action, opts Options) error {
+	// The command runs in each stack folder, so a relative path must be
+	// resolved against the working directory first.
+	tofu, err := exec.LookPath(opts.Tofu)
+	if err == nil {
+		tofu, err = filepath.Abs(tofu)
+	}
+	if err != nil {
+		return fmt.Errorf("cannot find OpenTofu: %w", err)
+	}
+	opts.Tofu = tofu
+
+	sig := &signals{}
+	if opts.Signals != nil {
+		done := make(chan struct{})
+		defer close(done)
+		go sig.watch(opts.Signals, done)
+	}
+
+	resolver := newSecretResolver(cfg, opts)
+	environs := map[string][]string{}
+	var errs []error
+	for _, inst := range instances {
+		environ, err := resolver.environ(ctx, inst)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("stack instance %s: %w", inst.ID, err))
+			continue
+		}
+		environs[inst.ID] = environ
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("cannot start OpenTofu: %w", errors.Join(errs...))
+	}
+
+	display := opts.Display
+	if display == nil {
+		display = func(path string) string { return path }
+	}
+
+	for _, inst := range instances {
+		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
+		steps := [][]string{{"init", "-input=false"}}
+		switch action {
+		case Plan:
+			steps = append(steps, append([]string{"plan", "-input=false"}, parallelism(inst)...))
+		case Apply:
+			args := []string{"apply"}
+			if opts.AutoApprove {
+				args = append(args, "-input=false", "-auto-approve")
+			}
+			steps = append(steps, append(args, parallelism(inst)...))
+		}
+
+		for _, args := range steps {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if received := sig.received(); received != nil {
+				return fmt.Errorf("stopped before running %s, because opencurdle received %s", inst.ID, received)
+			}
+			fmt.Fprintf(opts.Stdout, "\nRunning \"tofu %s\" for %s in %s.\n", strings.Join(args, " "), inst.ID, display(dir))
+			if err := runTofu(dir, args, environs[inst.ID], opts, sig); err != nil {
+				return fmt.Errorf("stack instance %s: tofu %s: %w", inst.ID, args[0], err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// parallelism limits OpenTofu to one operation at a time for stacks whose
+// providers are not safe to call concurrently.
+func parallelism(inst *config.Instance) []string {
+	if inst.Parallelism {
+		return nil
+	}
+
+	return []string{"-parallelism=1"}
+}
+
+// runTofu runs OpenTofu to completion. It is deliberately not tied to the
+// run's context, because killing OpenTofu can leave state locked; signals
+// reach it through the signals watcher instead.
+func runTofu(dir string, args, environ []string, opts Options, sig *signals) error {
+	cmd := exec.Command(opts.Tofu, args...)
+	cmd.Dir = dir
+	cmd.Env = environ
+	cmd.Stdin = opts.Stdin
+	cmd.Stdout = opts.Stdout
+	cmd.Stderr = opts.Stderr
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	sig.setProcess(cmd.Process)
+	defer sig.setProcess(nil)
+
+	return cmd.Wait()
+}
+
+// signals records the signals a run received and forwards them to the
+// running OpenTofu process.
+type signals struct {
+	mu      sync.Mutex
+	process *os.Process
+	last    os.Signal
+}
+
+func (s *signals) watch(ch <-chan os.Signal, done <-chan struct{}) {
+	for {
+		select {
+		case <-done:
+			return
+		case received := <-ch:
+			s.mu.Lock()
+			s.last = received
+			if s.process != nil {
+				forward(s.process, received)
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+// setProcess records the running process. A signal that arrived just before
+// the process started is forwarded to it, so that it is not lost.
+func (s *signals) setProcess(p *os.Process) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.process = p
+	if p != nil && s.last != nil {
+		forward(p, s.last)
+	}
+}
+
+func (s *signals) received() os.Signal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.last
+}
+
+func forward(p *os.Process, sig os.Signal) {
+	if sig != os.Interrupt {
+		// The process may have exited already, which is fine.
+		_ = p.Signal(sig)
+	}
+}
+
+// secretResolver works out the environment of each instance's OpenTofu
+// process. It reads each secret at most once per run.
+type secretResolver struct {
+	sources map[string]*config.SecretSource
+	opts    Options
+	base    map[string]string
+
+	// cache holds values by source and key, since a secret can have a
+	// different key in every env.
+	cache map[[2]string]string
+}
+
+func newSecretResolver(cfg *config.Config, opts Options) *secretResolver {
+	r := &secretResolver{
+		sources: map[string]*config.SecretSource{},
+		opts:    opts,
+		base:    map[string]string{},
+		cache:   map[[2]string]string{},
+	}
+	for _, source := range cfg.SecretSources {
+		r.sources[source.Name] = source
+	}
+	for _, kv := range opts.Environ {
+		if name, value, ok := strings.Cut(kv, "="); ok {
+			r.base[name] = value
+		}
+	}
+
+	return r
+}
+
+// environ returns the environment for an instance: the base environment plus
+// TF_VAR_<name> for the secrets in provider configuration and the providers'
+// environment variables. Values already in the base environment win, which is
+// how CI passes its own secrets.
+func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]string, error) {
+	secrets := map[string]*config.InstanceSecret{}
+	for _, s := range inst.Secrets {
+		secrets[s.Name] = s
+	}
+
+	value := func(name string) (string, error) {
+		if v, ok := r.base["TF_VAR_"+name]; ok {
+			return v, nil
+		}
+		s := secrets[name]
+		if s == nil {
+			return "", fmt.Errorf("the secret %q is not declared for this instance", name)
+		}
+		return r.read(ctx, s)
+	}
+
+	extra := map[string]string{}
+	var errs []error
+
+	var used []string
+	for _, p := range inst.Providers {
+		used = append(used, secretsInBody(p.Config)...)
+	}
+	slices.Sort(used)
+	for _, name := range slices.Compact(used) {
+		envName := "TF_VAR_" + name
+		if _, ok := r.base[envName]; ok {
+			continue
+		}
+		v, err := value(name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		extra[envName] = v
+	}
+
+	setBy := map[string]string{}
+	for _, p := range inst.Providers {
+		for _, envName := range sortedKeys(p.Environment) {
+			if _, ok := r.base[envName]; ok {
+				continue
+			}
+			if name, ok := strings.CutPrefix(envName, "TF_VAR_"); ok && slices.Contains(used, name) {
+				errs = append(errs, fmt.Errorf("provider %q sets the environment variable %s, which carries the secret %q to OpenTofu", p.Name, envName, name))
+				continue
+			}
+			v, err := environmentValue(p.Environment[envName], value)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("environment variable %s of provider %q: %w", envName, p.Name, err))
+				continue
+			}
+			if previous, ok := setBy[envName]; ok && extra[envName] != v {
+				errs = append(errs, fmt.Errorf("the providers %q and %q set the environment variable %s to different values", previous, p.Name, envName))
+				continue
+			}
+			setBy[envName] = p.Name
+			extra[envName] = v
+		}
+	}
+
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+
+	environ := slices.Clone(r.opts.Environ)
+	for _, name := range sortedKeys(extra) {
+		environ = append(environ, name+"="+extra[name])
+	}
+
+	return environ, nil
+}
+
+// read runs a secret's source command, substituting its key for "$KEY".
+func (r *secretResolver) read(ctx context.Context, s *config.InstanceSecret) (string, error) {
+	cacheKey := [2]string{s.Source, s.Key}
+	if v, ok := r.cache[cacheKey]; ok {
+		return v, nil
+	}
+
+	source := r.sources[s.Source]
+	if source == nil || len(source.Command) == 0 {
+		return "", fmt.Errorf("the secret source %q of secret %q is not declared", s.Source, s.Name)
+	}
+
+	args := make([]string, len(source.Command))
+	for i, arg := range source.Command {
+		args[i] = strings.ReplaceAll(arg, "$KEY", s.Key)
+	}
+
+	var stdout strings.Builder
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Env = r.opts.Environ
+	// Secret managers may ask the user to unlock them, so the command gets
+	// the terminal; only its output is captured.
+	cmd.Stdin = r.opts.Stdin
+	cmd.Stdout = &stdout
+	cmd.Stderr = r.opts.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("reading the secret %q with key %q from %q: %w", s.Name, s.Key, s.Source, err)
+	}
+
+	// Commands print a trailing newline that is not part of the value.
+	v := strings.TrimSuffix(stdout.String(), "\n")
+	v = strings.TrimSuffix(v, "\r")
+	if v == "" {
+		return "", fmt.Errorf("reading the secret %q with key %q from %q returned an empty value", s.Name, s.Key, s.Source)
+	}
+	r.cache[cacheKey] = v
+
+	return v, nil
+}
+
+// environmentValue builds an environment variable's value, replacing secret
+// placeholders with secret values.
+func environmentValue(v cty.Value, secret func(name string) (string, error)) (string, error) {
+	v, marks := v.UnmarkDeep()
+	if v.IsNull() || !v.IsKnown() || v.Type() != cty.String {
+		return "", errors.New("the value is not a known string")
+	}
+
+	fromSecret := false
+	for mark := range marks {
+		if _, ok := mark.(config.SecretRef); ok {
+			fromSecret = true
+		}
+	}
+
+	parts, malformed := config.SplitSecretPlaceholders(v.AsString())
+	hasSecret := slices.ContainsFunc(parts, func(p config.StringPart) bool { return p.Secret != "" })
+	if malformed || (fromSecret && !hasSecret) {
+		return "", errors.New("a secret was changed by a function; secrets can only be inserted into strings as they are")
+	}
+
+	var out strings.Builder
+	for _, part := range parts {
+		if part.Secret == "" {
+			out.WriteString(part.Text)
+			continue
+		}
+		value, err := secret(part.Secret)
+		if err != nil {
+			return "", err
+		}
+		out.WriteString(value)
+	}
+
+	return out.String(), nil
+}
+
+// secretsInBody returns the names of the secrets a provider configuration
+// uses. They become TF_VAR_<name> variables, matching how the renderer
+// declares them.
+func secretsInBody(body *config.Body) []string {
+	if body == nil {
+		return nil
+	}
+
+	var names []string
+	for _, v := range body.Attributes {
+		names = append(names, secretsInValue(v)...)
+	}
+	for _, block := range body.Blocks {
+		names = append(names, secretsInBody(block.Body)...)
+	}
+
+	return names
+}
+
+func secretsInValue(v cty.Value) []string {
+	v, _ = v.UnmarkDeep()
+	if v.IsNull() || !v.IsKnown() {
+		return nil
+	}
+
+	ty := v.Type()
+	switch {
+	case ty == cty.String:
+		var names []string
+		parts, _ := config.SplitSecretPlaceholders(v.AsString())
+		for _, part := range parts {
+			if part.Secret != "" {
+				names = append(names, part.Secret)
+			}
+		}
+		return names
+	case ty.IsListType() || ty.IsSetType() || ty.IsTupleType() || ty.IsMapType() || ty.IsObjectType():
+		var names []string
+		for it := v.ElementIterator(); it.Next(); {
+			_, elem := it.Element()
+			names = append(names, secretsInValue(elem)...)
+		}
+		return names
+	default:
+		return nil
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+
+	return keys
+}
