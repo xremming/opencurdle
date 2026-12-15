@@ -277,6 +277,7 @@ func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
 				}
 			}
 			inst.Needs = needs
+			inst.NeedsRange = attr.Range
 		}
 	}
 

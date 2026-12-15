@@ -482,6 +482,7 @@ func (st *state) loadEnvOrder(blocks []*hcl.Block) {
 			continue
 		}
 		decl.env.After = after
+		decl.env.AfterRange = attr.Range
 	}
 	if st.diags.HasErrors() {
 		return

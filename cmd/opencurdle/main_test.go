@@ -33,16 +33,16 @@ func runCommand(t *testing.T, args ...string) (code int, stdout, stderr string) 
 func TestCheckAfterGenerate(t *testing.T) {
 	dir := fixture(t)
 
-	if code, _, stderr := runCommand(t, "check", dir); code != 1 || !strings.Contains(stderr, "24 generated files out of date") {
+	if code, _, stderr := runCommand(t, "check", "-dir", dir); code != 1 || !strings.Contains(stderr, "24 generated files out of date") {
 		t.Errorf("check before generate: code %d, stderr %q", code, stderr)
 	}
 
-	code, stdout, stderr := runCommand(t, "generate", dir)
+	code, stdout, stderr := runCommand(t, "generate", "-dir", dir)
 	if code != 0 || stderr != "" || !strings.Contains(stdout, "Generated 12 stack instances") {
 		t.Fatalf("generate: code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 
-	code, stdout, stderr = runCommand(t, "check", dir)
+	code, stdout, stderr = runCommand(t, "check", "-dir", dir)
 	if code != 0 || stderr != "" || !strings.Contains(stdout, "All 24 generated files") {
 		t.Errorf("check after generate: code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -50,7 +50,7 @@ func TestCheckAfterGenerate(t *testing.T) {
 
 func TestCheckReportsDifferences(t *testing.T) {
 	dir := fixture(t)
-	if code, _, stderr := runCommand(t, "generate", dir); code != 0 {
+	if code, _, stderr := runCommand(t, "generate", "-dir", dir); code != 0 {
 		t.Fatalf("generate failed: %s", stderr)
 	}
 
@@ -66,7 +66,7 @@ func TestCheckReportsDifferences(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, stdout, stderr := runCommand(t, "check", dir)
+	code, stdout, stderr := runCommand(t, "check", "-dir", dir)
 	if code != 1 {
 		t.Errorf("check exited with %d, want 1", code)
 	}
@@ -95,7 +95,7 @@ func TestCheckReportsDifferences(t *testing.T) {
 	}
 
 	// Generate restores the files and warns about the leftover folder.
-	code, _, stderr = runCommand(t, "generate", dir)
+	code, _, stderr = runCommand(t, "generate", "-dir", dir)
 	if code != 0 || !strings.Contains(stderr, "Warning:") || !strings.Contains(stderr, "old_stack") {
 		t.Errorf("generate: code %d, stderr %q", code, stderr)
 	}
@@ -107,7 +107,7 @@ func TestCheckConfigurationErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, _, stderr := runCommand(t, "check", dir)
+	code, _, stderr := runCommand(t, "check", "-dir", dir)
 	if code != 1 || !strings.Contains(stderr, "Missing required argument") {
 		t.Errorf("check: code %d, stderr %q", code, stderr)
 	}
@@ -121,11 +121,70 @@ func TestUsage(t *testing.T) {
 		{nil, 2},
 		{[]string{"help"}, 0},
 		{[]string{"nope"}, 2},
-		{[]string{"check", "a", "b"}, 2},
+		{[]string{"check", "a"}, 2},
+		{[]string{"check", "-with-deps"}, 2},
+		{[]string{"list", "-nope"}, 2},
 	}
 	for _, tt := range tests {
 		if code, _, _ := runCommand(t, tt.args...); code != tt.code {
 			t.Errorf("run(%q) = %d, want %d", tt.args, code, tt.code)
 		}
+	}
+}
+
+func TestList(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "config", "testdata", "acme")
+
+	// Flags may come after filters.
+	code, stdout, stderr := runCommand(t, "list", "dev/database", "-dir", dir, "-with-deps")
+	if code != 0 || stdout != "global/dns\nglobal/projects\ndev/network\ndev/database\n" {
+		t.Errorf("list: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	code, _, stderr = runCommand(t, "list", "-dir", dir, "prod")
+	if code != 1 || !strings.Contains(stderr, `Invalid filter "prod"`) {
+		t.Errorf("list with a bad filter: code %d, stderr %q", code, stderr)
+	}
+}
+
+func TestFlagParsing(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "config", "testdata", "acme")
+
+	// Everything after "--" is a filter, so -with-deps is rejected as one.
+	code, _, stderr := runCommand(t, "list", "-dir", dir, "--", "prod/database", "-with-deps")
+	if code != 1 || !strings.Contains(stderr, `Invalid filter "-with-deps"`) {
+		t.Errorf("list with --: code %d, stderr %q", code, stderr)
+	}
+
+	code, stdout, _ := runCommand(t, "list", "-h")
+	if code != 0 || !strings.Contains(stdout, "Usage: opencurdle") {
+		t.Errorf("list -h: code %d, stdout %q", code, stdout)
+	}
+
+	code, stdout, _ = runCommand(t, "list", "-dir="+dir, "tools/")
+	if code != 0 || stdout != "tools/inboxes\n" {
+		t.Errorf("list -dir=: code %d, stdout %q", code, stdout)
+	}
+}
+
+func TestGraphCycle(t *testing.T) {
+	dir := t.TempDir()
+	src := `env "dev" {}
+stack "a" {
+  envs  = [envs.dev]
+  needs = [stacks.b]
+}
+stack "b" {
+  envs  = [envs.dev]
+  needs = [stacks.a]
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.hcl"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runCommand(t, "graph", "-dir", dir)
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "Cycle in stack dependencies") || !strings.Contains(stderr, "needs = [stacks.b]") {
+		t.Errorf("graph: code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }

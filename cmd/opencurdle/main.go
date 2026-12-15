@@ -4,29 +4,68 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/xremming/opencurdle/internal/config"
+	"github.com/xremming/opencurdle/internal/graph"
 	"github.com/xremming/opencurdle/internal/render"
 	"github.com/xremming/opencurdle/internal/textdiff"
 )
 
-const usage = `Usage: opencurdle <command> [dir]
-
-Every command loads the configuration in dir, which defaults to ".".
+const usage = `Usage: opencurdle <command> [flags] [filters]
 
 Commands:
   generate  Write the OpenTofu files of every stack instance into the stacks
             folder.
   check     Compare the generated files with the stacks folder without
             writing anything, and exit with status 1 if they differ.
+  graph     Print the dependencies between stack instances in Graphviz's DOT
+            language. With filters, the selected instances are highlighted.
+  list      Print the selected stack instances in the order they run.
   inspect   Print the evaluated stack instances as JSON.
+
+Flags:
+  -dir DIR     Load the configuration in DIR instead of the current folder.
+  -with-deps   Also select every dependency of the selected instances
+               (graph and list only).
+
+Filters (graph and list only) select stack instances: "prod/" selects every
+stack in the prod env, "/api" the api stack in every env, and "prod/api" one
+instance. Without filters every instance is selected. Dependencies of the
+selection are added when their stack sets include_with_dependents.
 `
+
+// options holds the parsed arguments of a command.
+type options struct {
+	dir      string
+	withDeps bool
+	filters  []string
+
+	stdout, stderr io.Writer
+}
+
+type command struct {
+	run func(opts *options) int
+
+	// selects is true for commands that take filters and -with-deps.
+	selects bool
+}
+
+var commands = map[string]command{
+	"generate": {run: generate},
+	"check":    {run: check},
+	"graph":    {run: graphCommand, selects: true},
+	"list":     {run: list, selects: true},
+	"inspect":  {run: inspect},
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -38,71 +77,119 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	commands := map[string]func(dir string, stdout, stderr io.Writer) int{
-		"generate": generate,
-		"check":    check,
-		"inspect":  inspect,
-	}
-
-	if command, ok := commands[args[0]]; ok {
-		if len(args) > 2 {
-			fmt.Fprintf(stderr, "Too many arguments to %s.\n\n%s", args[0], usage)
-			return 2
-		}
-		dir := "."
-		if len(args) == 2 {
-			dir = args[1]
-		}
-		return command(dir, stdout, stderr)
-	}
-
 	switch args[0] {
-	case "help", "-h", "--help":
+	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
-	default:
+	}
+
+	cmd, ok := commands[args[0]]
+	if !ok {
 		fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 		return 2
 	}
+
+	opts := &options{stdout: stdout, stderr: stderr}
+	err := parseArgs(args[0], args[1:], cmd.selects, opts)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%s.\n\n%s", capitalize(err.Error()), usage)
+		return 2
+	}
+
+	return cmd.run(opts)
 }
 
-// load loads the configuration in dir and prints its diagnostics. It returns
-// nil when the configuration has errors.
-func load(dir string, stderr io.Writer) *config.Config {
-	loader := config.NewLoader()
-	cfg, diags := loader.LoadDir(dir)
-	if len(diags) > 0 {
-		writer := hcl.NewDiagnosticTextWriter(stderr, loader.Files(), 100, false)
-		if err := writer.WriteDiagnostics(diags); err != nil {
-			fmt.Fprintf(stderr, "Failed to write diagnostics: %s.\n", err)
-		}
-	}
-	if diags.HasErrors() {
-		return nil
+// parseArgs parses flags and filters. Unlike the flag package on its own, it
+// accepts flags after filters, as in "opencurdle list prod/ -with-deps".
+func parseArgs(name string, args []string, selects bool, opts *options) error {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&opts.dir, "dir", ".", "")
+	if selects {
+		flags.BoolVar(&opts.withDeps, "with-deps", false, "")
 	}
 
-	return cfg
+	// Everything after "--" is a filter, even when it looks like a flag.
+	var rest []string
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, rest = args[:i], args[i+1:]
+	}
+
+	for {
+		if err := flags.Parse(args); err != nil {
+			return err
+		}
+		if flags.NArg() == 0 {
+			break
+		}
+		opts.filters = append(opts.filters, flags.Arg(0))
+		args = flags.Args()[1:]
+	}
+	opts.filters = append(opts.filters, rest...)
+
+	if !selects && len(opts.filters) > 0 {
+		return fmt.Errorf("%s takes no filters, but got %q", name, opts.filters)
+	}
+
+	return nil
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// load loads the configuration and prints its diagnostics. It returns nil
+// when the configuration has errors. The returned function prints later
+// diagnostics with the configuration's source.
+func load(opts *options) (*config.Config, func(hcl.Diagnostics)) {
+	loader := config.NewLoader()
+	printDiags := func(diags hcl.Diagnostics) {
+		if len(diags) == 0 {
+			return
+		}
+		writer := hcl.NewDiagnosticTextWriter(opts.stderr, loader.Files(), 100, false)
+		if err := writer.WriteDiagnostics(diags); err != nil {
+			fmt.Fprintf(opts.stderr, "Failed to write diagnostics: %s.\n", err)
+		}
+	}
+
+	cfg, diags := loader.LoadDir(opts.dir)
+	printDiags(diags)
+	if diags.HasErrors() {
+		return nil, printDiags
+	}
+
+	return cfg, printDiags
 }
 
 // loadAndRender loads the configuration in dir and renders its files. It
 // returns a nil configuration after printing the reason when either fails.
-func loadAndRender(dir string, stderr io.Writer) (*config.Config, []render.File) {
-	cfg := load(dir, stderr)
+func loadAndRender(opts *options) (*config.Config, []render.File) {
+	cfg, _ := load(opts)
 	if cfg == nil {
 		return nil, nil
 	}
 
 	files, err := render.Render(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "Failed to generate the stacks:\n%s\n", err)
+		fmt.Fprintf(opts.stderr, "Failed to generate the stacks:\n%s\n", err)
 		return nil, nil
 	}
 
 	return cfg, files
 }
 
-func generate(dir string, stdout, stderr io.Writer) int {
-	cfg, files := loadAndRender(dir, stderr)
+func generate(opts *options) int {
+	stdout, stderr := opts.stdout, opts.stderr
+	cfg, files := loadAndRender(opts)
 	if cfg == nil {
 		return 1
 	}
@@ -134,8 +221,9 @@ func generate(dir string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func check(dir string, stdout, stderr io.Writer) int {
-	cfg, files := loadAndRender(dir, stderr)
+func check(opts *options) int {
+	stdout, stderr := opts.stdout, opts.stderr
+	cfg, files := loadAndRender(opts)
 	if cfg == nil {
 		return 1
 	}
@@ -185,16 +273,82 @@ func check(dir string, stdout, stderr io.Writer) int {
 	return 1
 }
 
-func inspect(dir string, stdout, stderr io.Writer) int {
-	cfg := load(dir, stderr)
+// loadGraph loads the configuration, builds its graph and selects the
+// instances matching the filters. It returns a nil graph after printing the
+// reason when any step fails.
+func loadGraph(opts *options) (*graph.Graph, []string) {
+	cfg, printDiags := load(opts)
+	if cfg == nil {
+		return nil, nil
+	}
+
+	g, diags := graph.Build(cfg)
+	printDiags(diags)
+	if diags.HasErrors() {
+		return nil, nil
+	}
+
+	var filters []graph.Filter
+	for _, arg := range opts.filters {
+		filter, err := graph.ParseFilter(arg)
+		if err != nil {
+			fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
+			return nil, nil
+		}
+		filters = append(filters, filter)
+	}
+
+	selected, err := g.Select(filters, opts.withDeps)
+	if err != nil {
+		fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
+		return nil, nil
+	}
+
+	return g, selected
+}
+
+func graphCommand(opts *options) int {
+	g, selected := loadGraph(opts)
+	if g == nil {
+		return 1
+	}
+
+	// Without filters everything is selected, which highlighting would not
+	// make any clearer.
+	if len(opts.filters) == 0 {
+		selected = nil
+	}
+	if err := g.WriteDOT(opts.stdout, selected); err != nil {
+		fmt.Fprintf(opts.stderr, "Failed to write the graph: %s.\n", err)
+		return 1
+	}
+
+	return 0
+}
+
+func list(opts *options) int {
+	g, selected := loadGraph(opts)
+	if g == nil {
+		return 1
+	}
+
+	for _, id := range selected {
+		fmt.Fprintln(opts.stdout, id)
+	}
+
+	return 0
+}
+
+func inspect(opts *options) int {
+	cfg, _ := load(opts)
 	if cfg == nil {
 		return 1
 	}
 
-	encoder := json.NewEncoder(stdout)
+	encoder := json.NewEncoder(opts.stdout)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(inspectConfig(cfg)); err != nil {
-		fmt.Fprintf(stderr, "Failed to write the configuration: %s.\n", err)
+		fmt.Fprintf(opts.stderr, "Failed to write the configuration: %s.\n", err)
 		return 1
 	}
 

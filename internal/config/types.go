@@ -39,6 +39,9 @@ type Env struct {
 	// stacks of this env.
 	After []string
 
+	// AfterRange is the range of the after argument, or empty without one.
+	AfterRange hcl.Range
+
 	DeclRange hcl.Range
 }
 
@@ -76,6 +79,10 @@ type Instance struct {
 	// Needs lists the IDs of the instances this instance explicitly depends
 	// on.
 	Needs []string
+
+	// NeedsRange is the range of the needs argument, in whichever layer set
+	// it, or empty without one.
+	NeedsRange hcl.Range
 
 	Providers             []*InstanceProvider
 	Parallelism           bool
