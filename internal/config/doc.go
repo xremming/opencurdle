@@ -25,16 +25,20 @@
 // block that a layer repeats (such as a list of rules) replaces the lower
 // layer's blocks of that type instead of merging with them.
 //
+// An app block takes a source, a version and an outputs block. Its other
+// attributes are the arguments of the app module, as in an OpenTofu module
+// block, so a higher layer can replace a single argument.
+//
 // Expressions can reference these names, depending on where they appear:
 //
 //   - local, data: everywhere except in data sources.
 //   - envs.<id>: any env, with its stacks once stacks are declared.
 //   - env: the instance's env.
-//   - stack: the instance itself, including its labels outside of vars and
+//   - stack: the instance itself, including its labels outside of params and
 //     labels.
 //   - stacks.<name>: another stack instance in the same env. Instances in other
 //     envs are reached through envs.<id>.stacks.<name>.
-//   - vars: the instance's merged vars, outside of vars themselves.
+//   - params: the instance's merged params, outside of params themselves.
 //   - provider.<name>: a provider, for the providers list.
 //   - secret.<name>: a secret, only in provider configuration and environment.
 //     Secret values are not known at generation time; expressions see a

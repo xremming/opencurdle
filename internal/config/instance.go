@@ -63,13 +63,13 @@ func (st *state) evaluate() *Config {
 			st:          st,
 			decl:        decl,
 			instanceIDs: instanceIDs,
-			vars: map[string]cty.Value{
+			namespaces: map[string]cty.Value{
 				"env":    base["envs"].GetAttr(decl.env),
 				"stacks": cty.ObjectVal(stacksByEnv[decl.env]),
 				"stack":  stackRefValue(decl.env, decl.stack.name),
 			},
 		}
-		maps.Copy(ev.vars, base)
+		maps.Copy(ev.namespaces, base)
 
 		inst := ev.run()
 		collected.add(decl.id, ev.diags)
@@ -113,10 +113,10 @@ type instanceEval struct {
 	decl        *instanceDecl
 	instanceIDs map[string]bool
 
-	// vars holds the evaluation context's variables. It grows as the
-	// instance's vars and labels are computed.
-	vars  map[string]cty.Value
-	diags hcl.Diagnostics
+	// namespaces holds the instance-specific names of the evaluation
+	// context. It grows as the instance's params and labels are computed.
+	namespaces map[string]cty.Value
+	diags      hcl.Diagnostics
 
 	// dirRange is the range of the dir argument, when one is set.
 	dirRange *hcl.Range
@@ -127,7 +127,7 @@ func (ev *instanceEval) ctx(extra map[string]cty.Value) *hcl.EvalContext {
 		"local": cty.ObjectVal(ev.st.locals),
 		"data":  ev.st.dataValue(),
 	}
-	maps.Copy(vars, ev.vars)
+	maps.Copy(vars, ev.namespaces)
 	maps.Copy(vars, extra)
 
 	return &hcl.EvalContext{Variables: vars, Functions: ev.st.funcs}
@@ -185,14 +185,14 @@ func (ev *instanceEval) run() *Instance {
 		DeclRange:   stack.declRange,
 	}
 
-	// Vars come first because everything else may use them, and labels come
-	// next because provider configurations commonly use stack.labels.
-	vars, _, ok := ev.attributeMap(blocks["vars"], varsScope)
+	// Params come first because everything else may use them, and labels
+	// come next because provider configurations commonly use stack.labels.
+	params, _, ok := ev.attributeMap(blocks["params"], paramsScope)
 	if !ok {
 		return nil
 	}
-	inst.Vars = vars
-	ev.vars["vars"] = cty.ObjectVal(vars)
+	inst.Params = params
+	ev.namespaces["params"] = cty.ObjectVal(params)
 
 	labels, labelAttrs, ok := ev.attributeMap(blocks["labels"], labelsScope)
 	if !ok {
@@ -212,7 +212,7 @@ func (ev *instanceEval) run() *Instance {
 	if ev.diags.HasErrors() {
 		return nil
 	}
-	ev.vars["stack"] = cty.ObjectVal(map[string]cty.Value{
+	ev.namespaces["stack"] = cty.ObjectVal(map[string]cty.Value{
 		"id":     cty.StringVal(inst.ID),
 		"name":   cty.StringVal(inst.Name),
 		"env":    cty.StringVal(inst.Env),
@@ -377,13 +377,15 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 }
 
 func (ev *instanceEval) evalApp(block *hcl.Block) *App {
-	content, diags := block.Body.Content(appSchema)
+	// The rest of the body holds the module arguments, which appArguments
+	// reads below.
+	content, _, diags := block.Body.PartialContent(appSchema)
 	if !ev.append(diags) {
 		return nil
 	}
 
 	ctx := ev.ctx(nil)
-	app := &App{Variables: map[string]cty.Value{}, Outputs: map[string]string{}}
+	app := &App{Arguments: map[string]cty.Value{}, Outputs: map[string]string{}}
 
 	sourceAttr := content.Attributes["source"]
 	source, diags := evalString(sourceAttr, ctx, layerScope)
@@ -410,30 +412,30 @@ func (ev *instanceEval) evalApp(block *hcl.Block) *App {
 		}
 	}
 
+	attrs, diags := appArguments(block.Body)
+	if ev.append(diags) {
+		for _, attr := range sortedAttributes(attrs) {
+			if reservedVariableNames[attr.Name] {
+				ev.errorf(attr.NameRange.Ptr(), "Reserved argument name",
+					"An app cannot take an argument named %q, because it is a meta-argument of module blocks.", attr.Name)
+				continue
+			}
+			val, diags := evalExpr(attr.Expr, ctx, layerScope, cty.DynamicPseudoType)
+			if ev.append(diags) {
+				app.Arguments[attr.Name] = val
+			}
+		}
+	}
+
 	for _, nested := range content.Blocks {
-		switch nested.Type {
-		case "variables":
-			variables, attrs, ok := ev.attributeMap(nested, layerScope)
-			if !ok {
-				continue
-			}
-			for name := range variables {
-				if reservedVariableNames[name] {
-					ev.errorf(attrs[name].NameRange.Ptr(), "Reserved variable name",
-						"An app cannot take a variable named %q, because it is a meta-argument of module blocks.", name)
-				}
-			}
-			app.Variables = variables
-		case "outputs":
-			attrs, diags := nested.Body.JustAttributes()
-			if !ev.append(diags) {
-				continue
-			}
-			for _, attr := range sortedAttributes(attrs) {
-				description, diags := evalString(attr, ctx, layerScope.with("output descriptions"))
-				if ev.append(diags) {
-					app.Outputs[attr.Name] = description
-				}
+		attrs, diags := nested.Body.JustAttributes()
+		if !ev.append(diags) {
+			continue
+		}
+		for _, attr := range sortedAttributes(attrs) {
+			description, diags := evalString(attr, ctx, layerScope.with("output descriptions"))
+			if ev.append(diags) {
+				app.Outputs[attr.Name] = description
 			}
 		}
 	}
@@ -513,7 +515,7 @@ func (ev *instanceEval) evalSecrets(inst *Instance, used map[string]bool) {
 }
 
 // attributeMap evaluates the attributes of an attributes-only block such as
-// vars, labels or variables. A missing block yields an empty map. The
+// params, labels or variables. A missing block yields an empty map. The
 // attributes are returned too, so that later checks can point at the
 // attribute in whichever layer defined it.
 func (ev *instanceEval) attributeMap(block *hcl.Block, s scope) (map[string]cty.Value, hcl.Attributes, bool) {
@@ -578,6 +580,46 @@ type bodyPart struct {
 
 func (p bodyPart) key() string {
 	return p.typ + "\x00" + strings.Join(p.labels, "\x00")
+}
+
+// appArguments returns the attributes of an app body that appSchema does not
+// describe: the arguments of the app module. HCL cannot read the rest of a
+// body as attributes while that body holds blocks, so the attributes are
+// collected from bodyPartsOf, which also applies the layering rules.
+func appArguments(body hcl.Body) (hcl.Attributes, hcl.Diagnostics) {
+	parts, diags := bodyPartsOf(body)
+	if parts == nil {
+		return hcl.Attributes{}, diags
+	}
+
+	known := map[string]bool{}
+	for _, attr := range appSchema.Attributes {
+		known[attr.Name] = true
+	}
+	allowedBlocks := map[string]bool{}
+	for _, block := range appSchema.Blocks {
+		allowedBlocks[block.Type] = true
+	}
+
+	attrs := hcl.Attributes{}
+	for name, attr := range parts.attrs {
+		if !known[name] {
+			attrs[name] = attr
+		}
+	}
+	for _, block := range parts.blocks {
+		if !allowedBlocks[block.typ] {
+			rng := block.body.MissingItemRange()
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Unsupported block type",
+				Detail:   fmt.Sprintf("Blocks of type %q are not expected in an app block. Module arguments are written as attributes.", block.typ),
+				Subject:  &rng,
+			})
+		}
+	}
+
+	return attrs, diags
 }
 
 // bodyPartsOf splits a body into attributes and nested blocks without a

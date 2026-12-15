@@ -216,7 +216,7 @@ func (r *renderer) app(cfg *config.Config, inst *config.Instance) (map[string]an
 		}
 	}
 
-	for name, v := range app.Variables {
+	for name, v := range app.Arguments {
 		val, err := r.value(v, true)
 		if err != nil {
 			return nil, nil, fmt.Errorf("variable %q: %w", name, err)

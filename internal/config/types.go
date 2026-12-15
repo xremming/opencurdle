@@ -88,7 +88,7 @@ type Instance struct {
 	Parallelism           bool
 	IncludeWithDependents bool
 
-	Vars   map[string]cty.Value
+	Params map[string]cty.Value
 	Labels map[string]string
 
 	// Variables holds the root module variables of the instance, from both
@@ -143,8 +143,10 @@ type App struct {
 	// Local reports whether Source is a local path.
 	Local bool
 
-	Version   string
-	Variables map[string]cty.Value
+	Version string
+
+	// Arguments holds the arguments passed to the app module.
+	Arguments map[string]cty.Value
 
 	// Outputs maps the names of app outputs to re-export to their
 	// descriptions.

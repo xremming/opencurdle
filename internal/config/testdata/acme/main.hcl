@@ -43,7 +43,7 @@ defaults {
 }
 
 env "global" {
-  vars {
+  params {
     cloud_project = "acme-shared"
   }
 }
@@ -53,7 +53,7 @@ env "global" {
 env "tools" {
   name = "Tools"
 
-  vars {
+  params {
     cloud_project = "acme-shared"
   }
 }
@@ -63,7 +63,7 @@ env "local" {
 
   backend "local" {}
 
-  vars {
+  params {
     cloud_project = "acme-dev"
     domain        = "localhost"
   }
@@ -73,7 +73,7 @@ env "dev" {
   name  = "Development"
   after = [envs.global]
 
-  vars {
+  params {
     cloud_project = "acme-dev"
     domain        = "dev.example.com"
   }
@@ -82,7 +82,7 @@ env "dev" {
 env "staging" {
   after = [envs.dev]
 
-  vars {
+  params {
     cloud_project = "acme-staging"
     domain        = "staging.example.com"
   }
@@ -92,7 +92,7 @@ env "prod" {
   name  = "Production"
   after = [envs.staging]
 
-  vars {
+  params {
     cloud_project = "acme-prod"
     domain        = "example.com"
   }
@@ -107,7 +107,7 @@ provider "google" {
   version = "~> 7.22"
 
   config {
-    project        = vars.cloud_project
+    project        = params.cloud_project
     default_labels = merge(stack.labels, { "tf-provider" = "google" })
 
     batching {
@@ -121,7 +121,7 @@ provider "keycloak" {
   version = "~> 5.10"
 
   config {
-    url       = "https://auth.${vars.domain}"
+    url       = "https://auth.${params.domain}"
     client_id = "admin-cli"
     password  = secret.keycloak_password
   }

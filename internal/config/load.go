@@ -742,15 +742,17 @@ func (st *state) validateLayers() {
 
 		for _, block := range content.Blocks {
 			switch block.Type {
-			case "vars", "labels", "variables":
+			case "params", "labels", "variables":
 				_, diags := block.Body.JustAttributes()
 				st.diags = append(st.diags, diags...)
 			case "variable":
 				st.validateVariableBlock(block)
 			case "app":
-				appContent, diags := block.Body.Content(relaxSchema(appSchema))
+				appContent, _, diags := block.Body.PartialContent(relaxSchema(appSchema))
 				st.diags = append(st.diags, diags...)
 				st.diags = append(st.diags, checkDuplicateBlocks(appContent.Blocks)...)
+				_, diags = appArguments(block.Body)
+				st.diags = append(st.diags, diags...)
 				for _, nested := range appContent.Blocks {
 					_, diags := nested.Body.JustAttributes()
 					st.diags = append(st.diags, diags...)

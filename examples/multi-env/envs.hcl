@@ -1,7 +1,7 @@
 env "global" {
   description = "Infrastructure every other env builds on."
 
-  vars {
+  params {
     cloud_project = "acme-shared"
     region        = "europe-west1"
     domain        = "example.com"
@@ -15,7 +15,7 @@ env "tools" {
   description = "Internal tooling."
   after       = [envs.global]
 
-  vars {
+  params {
     cloud_project = "acme-shared"
     region        = "europe-west1"
     domain        = "tools.example.com"
@@ -32,7 +32,7 @@ env "backups" {
     bucket = "acme-tofu-state-backups"
   }
 
-  vars {
+  params {
     cloud_project = "acme-backups"
     region        = "europe-north1"
     domain        = "example.com"
@@ -45,7 +45,7 @@ env "local" {
 
   backend "local" {}
 
-  vars {
+  params {
     cloud_project = "acme-dev"
     region        = "europe-west1"
     domain        = "localhost"
@@ -56,7 +56,7 @@ env "dev" {
   name  = "Development"
   after = [envs.global]
 
-  vars {
+  params {
     cloud_project = "acme-dev"
     region        = "europe-west1"
     domain        = "dev.example.com"
@@ -68,7 +68,7 @@ env "staging" {
   name  = "Staging"
   after = [envs.dev]
 
-  vars {
+  params {
     cloud_project = "acme-staging"
     region        = "europe-west1"
     domain        = "staging.example.com"
@@ -80,7 +80,7 @@ env "prod" {
   name  = "Production"
   after = [envs.staging]
 
-  vars {
+  params {
     cloud_project = "acme-prod"
     region        = "europe-west1"
     domain        = "example.com"

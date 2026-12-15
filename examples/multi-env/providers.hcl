@@ -3,8 +3,8 @@ provider "google" {
   version = "~> 7.22"
 
   config {
-    project        = vars.cloud_project
-    region         = vars.region
+    project        = params.cloud_project
+    region         = params.region
     default_labels = stack.labels
 
     batching {
@@ -27,7 +27,7 @@ provider "keycloak" {
   version = "~> 5.10"
 
   config {
-    url       = "https://auth.${vars.domain}"
+    url       = "https://auth.${params.domain}"
     realm     = "master"
     client_id = "admin-cli"
     username  = "opencurdle"

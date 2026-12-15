@@ -33,7 +33,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 			"needs":                   inst.Needs,
 			"parallelism":             inst.Parallelism,
 			"include_with_dependents": inst.IncludeWithDependents,
-			"vars":                    plainMap(inst.Vars),
+			"params":                  plainMap(inst.Params),
 			"labels":                  inst.Labels,
 			"variables":               plainVariables(inst.Variables),
 		}
@@ -60,7 +60,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 				"source":    inst.App.Source,
 				"local":     inst.App.Local,
 				"version":   inst.App.Version,
-				"variables": plainMap(inst.App.Variables),
+				"arguments": plainMap(inst.App.Arguments),
 				"outputs":   inst.App.Outputs,
 			}
 		}

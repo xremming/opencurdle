@@ -39,8 +39,8 @@ defaults {
 
   variables {
     env     = env.id
-    project = vars.cloud_project
-    region  = vars.region
+    project = params.cloud_project
+    region  = params.region
   }
 
   variable "tenants" {

@@ -287,9 +287,7 @@ stack "app" {
   }
   app {
     source = "./app"
-    variables {
-      literal = "$${not.a.reference} %%{if}"
-    }
+    literal = "$${not.a.reference} %%{if}"
   }
 }`)
 
@@ -463,9 +461,7 @@ stack "app" {
   }
   app {
     source = "./app"
-    variables {
-      m = { "$${k}" = 1 }
-    }
+    m = { "$${k}" = 1 }
   }
 }`)
 

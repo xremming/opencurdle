@@ -19,7 +19,7 @@ var namespaces = map[string]string{
 	"env":           "",
 	"stack":         "",
 	"stacks":        "",
-	"vars":          " Values in vars cannot refer to other vars; use a local value or an env attribute instead.",
+	"params":        " Params cannot refer to other params; use a local value or an env attribute instead.",
 	"provider":      "",
 	"secret":        " Secrets can only be used in provider configuration and environment, so that their values are never written to generated files.",
 	"secret_source": "",
@@ -50,8 +50,8 @@ var (
 	localScope       = scope{what: "local values", allowed: []string{"local", "data"}}
 	globalScope      = scope{what: "this argument", allowed: []string{"local", "data"}}
 	envRefScope      = globalScope.with("this argument", "envs")
-	varsScope        = scope{what: "vars", allowed: []string{"local", "data", "envs", "env", "stack", "stacks", "provider"}, noStackLabels: true}
-	labelsScope      = varsScope.with("labels", "vars")
+	paramsScope      = scope{what: "params", allowed: []string{"local", "data", "envs", "env", "stack", "stacks", "provider"}, noStackLabels: true}
+	labelsScope      = paramsScope.with("labels", "params")
 	layerScope       = scope{what: "stack configuration", allowed: slices.Clone(labelsScope.allowed)}
 	providerScope    = layerScope.with("provider configuration", "secret")
 	secretScope      = layerScope.with("secret arguments", "secret_source")

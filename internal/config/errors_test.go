@@ -123,16 +123,16 @@ env "b" { after = [envs.a] }`,
 			detail:  "env cannot be referenced in local values",
 		},
 		{
-			name: "vars referencing vars",
+			name: "params referencing params",
 			src: `env "dev" {
-  vars {
+  params {
     a = "x"
   }
 }
 stack "app" {
   envs = [envs.dev]
-  vars {
-    b = vars.a
+  params {
+    b = params.a
   }
 }`,
 			summary: "Reference not allowed here",
@@ -403,19 +403,32 @@ stack "app" {
 			line:    4,
 		},
 		{
-			name: "reserved app variable name",
+			name: "reserved app argument name",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./app"
+    count  = 1
+  }
+}`,
+			summary: "Reserved argument name",
+			line:    6,
+		},
+		{
+			name: "unsupported block in app",
 			src: `env "dev" {}
 stack "app" {
   envs = [envs.dev]
   app {
     source = "./app"
     variables {
-      version = "1"
+      x = 1
     }
   }
 }`,
-			summary: "Reserved variable name",
-			line:    7,
+			summary: "Unsupported block type",
+			line:    6,
 		},
 		{
 			name: "invalid variable type",
@@ -521,7 +534,7 @@ stack "b" { envs = [envs.dev, envs.prod] }
 env "prod" {}
 defaults {
   labels {
-    x = vars.missing
+    x = params.missing
   }
 }
 stack "app" { envs = [envs.dev, envs.prod] }
@@ -616,7 +629,7 @@ stack "app" {
 		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
 defaults {
   backend "gcs" {
-    bucket = vars.bucket
+    bucket = params.bucket
     prefix = stack.name
   }
 }

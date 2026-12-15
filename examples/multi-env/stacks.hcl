@@ -10,15 +10,13 @@ stack "projects" {
   app {
     source = "./apps/projects"
 
-    variables {
-      projects = [
-        "acme-shared",
-        "acme-backups",
-        "acme-dev",
-        "acme-staging",
-        "acme-prod",
-      ]
-    }
+    projects = [
+      "acme-shared",
+      "acme-backups",
+      "acme-dev",
+      "acme-staging",
+      "acme-prod",
+    ]
   }
 }
 
@@ -29,10 +27,8 @@ stack "dns" {
   app {
     source = "./apps/dns"
 
-    variables {
-      domain         = vars.domain
-      tenant_domains = sort(flatten([for t in local.tenants : t.domains]))
-    }
+    domain         = params.domain
+    tenant_domains = sort(flatten([for t in local.tenants : t.domains]))
 
     outputs {
       zone_id = "The ID of the primary DNS zone."
@@ -57,10 +53,8 @@ stack "ci-runners" {
     source  = "acme/ci-runners/google"
     version = "2.1.0"
 
-    variables {
-      runner_count = 4
-      machine_type = "e2-standard-4"
-    }
+    runner_count = 4
+    machine_type = "e2-standard-4"
   }
 }
 
@@ -71,12 +65,10 @@ stack "monitoring" {
   app {
     source = "./apps/monitoring"
 
-    variables {
-      # The module fills in the placeholders itself, so they must reach it as
-      # written: "$${" keeps opencurdle and OpenTofu from interpolating them.
-      alert_template = "Alert in $${env}: $${summary}"
-      watched_envs   = ["dev", "staging", "prod"]
-    }
+    # The module fills in the placeholders itself, so they must reach it as
+    # written: "$${" keeps opencurdle and OpenTofu from interpolating them.
+    alert_template = "Alert in $${env}: $${summary}"
+    watched_envs   = ["dev", "staging", "prod"]
   }
 }
 
@@ -93,9 +85,7 @@ stack "backup-storage" {
   app {
     source = "./apps/backup-storage"
 
-    variables {
-      location = "EU"
-    }
+    location = "EU"
   }
 }
 
@@ -108,17 +98,13 @@ stack "network" {
   app {
     source = "./apps/network"
 
-    variables {
-      cidr         = vars.cidr
-      subnet_count = 1
-    }
+    cidr         = params.cidr
+    subnet_count = 1
   }
 
   override "prod" {
     app {
-      variables {
-        subnet_count = 3
-      }
+      subnet_count = 3
     }
   }
 }
@@ -135,11 +121,9 @@ stack "database" {
   app {
     source = "./apps/database"
 
-    variables {
-      tier                = "db-custom-1-3840"
-      replicas            = 0
-      deletion_protection = env.id == "prod"
-    }
+    tier                = "db-custom-1-3840"
+    replicas            = 0
+    deletion_protection = env.id == "prod"
   }
 
   override "prod" {
@@ -147,10 +131,8 @@ stack "database" {
     parallelism = false
 
     app {
-      variables {
-        tier     = "db-custom-4-15360"
-        replicas = 2
-      }
+      tier     = "db-custom-4-15360"
+      replicas = 2
     }
   }
 }
@@ -167,10 +149,8 @@ stack "identity" {
   app {
     source = "./apps/identity"
 
-    variables {
-      hostname = "auth.${vars.domain}"
-      replicas = 2
-    }
+    hostname = "auth.${params.domain}"
+    replicas = 2
   }
 
   # There is no database stack on developer machines; the identity server
@@ -179,9 +159,7 @@ stack "identity" {
     needs = []
 
     app {
-      variables {
-        replicas = 1
-      }
+      replicas = 1
     }
   }
 }
@@ -198,9 +176,7 @@ stack "identity-config" {
   app {
     source = "./apps/identity-config"
 
-    variables {
-      realms = { for id, t in local.tenants : id => t.name }
-    }
+    realms = { for id, t in local.tenants : id => t.name }
   }
 }
 
@@ -212,11 +188,9 @@ stack "api" {
   app {
     source = "./apps/api"
 
-    variables {
-      hostname      = "api.${vars.domain}"
-      min_instances = 0
-      tenant_ids    = sort(keys(local.tenants))
-    }
+    hostname      = "api.${params.domain}"
+    min_instances = 0
+    tenant_ids    = sort(keys(local.tenants))
 
     outputs {
       url = "The public URL of the API."
@@ -229,9 +203,7 @@ stack "api" {
 
   override "prod" {
     app {
-      variables {
-        min_instances = 2
-      }
+      min_instances = 2
     }
   }
 }

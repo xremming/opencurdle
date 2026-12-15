@@ -63,7 +63,7 @@ var layerSchema = &hcl.BodySchema{
 		{Name: "include_with_dependents"},
 	},
 	Blocks: []hcl.BlockHeaderSchema{
-		{Type: "vars"},
+		{Type: "params"},
 		{Type: "labels"},
 		{Type: "variables"},
 		{Type: "variable", LabelNames: []string{"name"}},
@@ -97,13 +97,15 @@ var reservedVariableNames = map[string]bool{
 	"version":    true,
 }
 
+// appSchema holds the arguments of an app block that opencurdle itself uses.
+// Every other attribute is an argument of the app module, as in an OpenTofu
+// module block.
 var appSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true},
 		{Name: "version"},
 	},
 	Blocks: []hcl.BlockHeaderSchema{
-		{Type: "variables"},
 		{Type: "outputs"},
 	},
 }

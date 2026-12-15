@@ -24,9 +24,7 @@ stack "network" {
   app {
     source = "./apps/network"
 
-    variables {
-      cidr = "10.0.0.0/16"
-    }
+    cidr = "10.0.0.0/16"
   }
 }
 
@@ -38,21 +36,17 @@ stack "database" {
   app {
     source = "./apps/database"
 
-    variables {
-      tier                = "small"
-      replicas            = 1
-      deletion_protection = env.id == "prod"
-    }
+    tier                = "small"
+    replicas            = 1
+    deletion_protection = env.id == "prod"
   }
 
   override "prod" {
     parallelism = false
 
     app {
-      variables {
-        tier     = "large"
-        replicas = 3
-      }
+      tier     = "large"
+      replicas = 3
     }
   }
 }
@@ -62,20 +56,18 @@ stack "auth-config" {
   needs     = [envs.global.stacks.dns]
   providers = [provider.google, provider.keycloak]
 
-  vars {
+  params {
     realm = "acme-${env.id}"
   }
 
   app {
     source = "./apps/auth-config"
 
-    variables {
-      realm = vars.realm
-    }
+    realm = params.realm
   }
 
   override "prod" {
-    vars {
+    params {
       realm = "acme"
     }
   }

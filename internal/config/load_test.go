@@ -118,21 +118,21 @@ func TestLoadOverrides(t *testing.T) {
 		"replicas":            cty.NumberIntVal(3),
 		"deletion_protection": cty.True,
 	}
-	assertValues(t, "dev/database app variables", wantDev, dev.App.Variables)
-	assertValues(t, "prod/database app variables", wantProd, prod.App.Variables)
+	assertValues(t, "dev/database app arguments", wantDev, dev.App.Arguments)
+	assertValues(t, "prod/database app arguments", wantProd, prod.App.Arguments)
 
 	if !dev.Parallelism || prod.Parallelism {
 		t.Errorf("parallelism: dev = %v, prod = %v", dev.Parallelism, prod.Parallelism)
 	}
 
-	assertValues(t, "dev/auth-config vars", map[string]cty.Value{
+	assertValues(t, "dev/auth-config params", map[string]cty.Value{
 		"cloud_project": cty.StringVal("acme-dev"),
 		"domain":        cty.StringVal("dev.example.com"),
 		"realm":         cty.StringVal("acme-dev"),
-	}, instance(t, cfg, "dev/auth-config").Vars)
-	assertValues(t, "prod/auth-config app variables", map[string]cty.Value{
+	}, instance(t, cfg, "dev/auth-config").Params)
+	assertValues(t, "prod/auth-config app arguments", map[string]cty.Value{
 		"realm": cty.StringVal("acme"),
-	}, instance(t, cfg, "prod/auth-config").App.Variables)
+	}, instance(t, cfg, "prod/auth-config").App.Arguments)
 }
 
 func TestLoadSettings(t *testing.T) {
