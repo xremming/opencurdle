@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/xremming/opencurdle/internal/config"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -34,7 +35,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 			"include_with_dependents": inst.IncludeWithDependents,
 			"vars":                    plainMap(inst.Vars),
 			"labels":                  inst.Labels,
-			"variables":               plainMap(inst.Variables),
+			"variables":               plainVariables(inst.Variables),
 		}
 
 		var providers []map[string]any
@@ -74,6 +75,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 	}
 
 	return map[string]any{
+		"stacks_dir":       cfg.StacksDir,
 		"opentofu_version": cfg.OpenTofu.Version,
 		"envs":             envs,
 		"instances":        instances,
@@ -98,6 +100,25 @@ func plainBody(body *config.Body) map[string]any {
 	return out
 }
 
+func plainVariables(vars map[string]*config.Variable) map[string]any {
+	out := map[string]any{}
+	for name, v := range vars {
+		entry := map[string]any{"value": plainValue(v.Value)}
+		if v.Type != cty.NilType {
+			entry["type"] = typeexpr.TypeString(v.Type)
+		}
+		if v.Description != "" {
+			entry["description"] = v.Description
+		}
+		if v.Sensitive {
+			entry["sensitive"] = true
+		}
+		out[name] = entry
+	}
+
+	return out
+}
+
 func plainMap(vals map[string]cty.Value) map[string]any {
 	out := map[string]any{}
 	for name, val := range vals {
@@ -108,12 +129,7 @@ func plainMap(vals map[string]cty.Value) map[string]any {
 }
 
 func plainValue(val cty.Value) any {
-	val, marks := val.Unmark()
-	for mark := range marks {
-		if ref, ok := mark.(config.SecretRef); ok {
-			return fmt.Sprintf("${secret.%s}", ref.Name)
-		}
-	}
+	val, _ = val.Unmark()
 
 	switch {
 	case !val.IsKnown():
@@ -125,7 +141,10 @@ func plainValue(val cty.Value) any {
 	ty := val.Type()
 	switch {
 	case ty == cty.String:
-		return val.AsString()
+		s, _, _ := config.ReplaceSecretPlaceholders(val.AsString(), func(name string) string {
+			return "${secret." + name + "}"
+		})
+		return s
 	case ty == cty.Bool:
 		return val.True()
 	case ty == cty.Number:

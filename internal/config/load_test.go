@@ -163,11 +163,15 @@ func TestLoadSettings(t *testing.T) {
 	}
 
 	tenants := db.Variables["tenants"]
-	if !tenants.Type().IsObjectType() || !tenants.Type().HasAttribute("globex") {
+	wantType := cty.Map(cty.Object(map[string]cty.Type{"name": cty.String, "domains": cty.List(cty.String)}))
+	if !tenants.Type.Equals(wantType) || tenants.Description != "Every tenant, keyed by ID." {
 		t.Errorf("tenants variable = %#v", tenants)
 	}
-	if got := tenants.GetAttr("globex").GetAttr("domains").LengthInt(); got != 2 {
+	if got := tenants.Value.Index(cty.StringVal("globex")).GetAttr("domains").LengthInt(); got != 2 {
 		t.Errorf("globex has %d domains, want 2", got)
+	}
+	if env := db.Variables["env"]; env.Type != cty.NilType || !env.Value.RawEquals(cty.StringVal("prod")) {
+		t.Errorf("env variable = %#v", env)
 	}
 }
 
@@ -243,8 +247,11 @@ func TestLoadProviders(t *testing.T) {
 		t.Errorf("keycloak url = %#v", got)
 	}
 	password := keycloak["password"]
-	if password.IsKnown() || !password.HasMark(SecretRef{Name: "keycloak_password"}) {
-		t.Errorf("keycloak password = %#v, want an unknown value marked as a secret", password)
+	if !password.HasMark(SecretRef{Name: "keycloak_password"}) {
+		t.Errorf("keycloak password = %#v, want a value marked as a secret", password)
+	}
+	if got, _ := password.Unmark(); !got.RawEquals(cty.StringVal(SecretPlaceholder("keycloak_password"))) {
+		t.Errorf("keycloak password = %#v, want the secret's placeholder", got)
 	}
 	wantSecrets := []*InstanceSecret{{Name: "keycloak_password", Source: "vault", Key: "KEYCLOAK_PASSWORD_DEV"}}
 	if diff := cmp.Diff(wantSecrets, auth.Secrets); diff != "" {
@@ -288,4 +295,13 @@ func formatDiags(loader *Loader, diags hcl.Diagnostics) string {
 	_ = writer.WriteDiagnostics(diags)
 
 	return out.String()
+}
+
+func variableValues(vars map[string]*Variable) map[string]cty.Value {
+	out := map[string]cty.Value{}
+	for name, v := range vars {
+		out[name] = v.Value
+	}
+
+	return out
 }

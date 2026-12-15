@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
@@ -78,6 +79,7 @@ func (l *Loader) LoadFiles(filenames ...string) (*Config, hcl.Diagnostics) {
 	}
 
 	st := &state{
+		baseDir:       filepath.Dir(filenames[0]),
 		funcs:         functions(),
 		data:          map[string]map[string]cty.Value{},
 		locals:        map[string]cty.Value{},
@@ -101,7 +103,12 @@ type state struct {
 	diags hcl.Diagnostics
 	funcs map[string]function.Function
 
-	opentofu OpenTofu
+	// baseDir is the configuration directory, which the stacks folder is
+	// relative to by default.
+	baseDir string
+
+	stacksDir string
+	opentofu  OpenTofu
 
 	data   map[string]map[string]cty.Value
 	locals map[string]cty.Value
@@ -187,6 +194,7 @@ func (st *state) load(files []*hcl.File) *Config {
 		func() { st.loadOpenTofu(blocks["opentofu"]) },
 		func() { st.loadData(blocks["data"]) },
 		func() { st.loadLocals(blocks["locals"]) },
+		func() { st.loadStacksDir(content.Attributes["stacks_dir"]) },
 		func() {
 			st.loadEnvs(blocks["env"])
 			st.loadProviders(blocks["provider"])
@@ -247,6 +255,28 @@ func (st *state) declareName(kind string, block *hcl.Block, labelIndex int, seen
 	seen[name] = block.DefRange
 
 	return true
+}
+
+func (st *state) loadStacksDir(attr *hcl.Attribute) {
+	st.stacksDir = filepath.Join(st.baseDir, "stacks")
+	if attr != nil {
+		dir, diags := evalString(attr, st.globalContext(nil), globalScope)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			return
+		}
+
+		// Like data source paths, the folder is relative to the file that
+		// sets it.
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(filepath.Dir(attr.Range.Filename), dir)
+		}
+		st.stacksDir = dir
+	}
+
+	if abs, err := filepath.Abs(st.stacksDir); err == nil {
+		st.stacksDir = abs
+	}
 }
 
 func (st *state) loadOpenTofu(blocks []*hcl.Block) {
@@ -550,6 +580,13 @@ func (st *state) loadSecrets(blocks []*hcl.Block) {
 		if !st.declareName("secret", block, 0, seen) {
 			continue
 		}
+		// A secret used in provider configuration becomes a variable of the
+		// same name, so it is subject to the same restrictions.
+		if name := block.Labels[0]; reservedVariableNames[name] {
+			st.errorf(block.LabelRanges[0].Ptr(), "Reserved secret name",
+				"A secret cannot be named %q, because OpenTofu does not allow a variable with that name.", name)
+			continue
+		}
 
 		content, diags := block.Body.Content(secretSchema)
 		st.diags = append(st.diags, diags...)
@@ -707,6 +744,8 @@ func (st *state) validateLayers() {
 			case "vars", "labels", "variables":
 				_, diags := block.Body.JustAttributes()
 				st.diags = append(st.diags, diags...)
+			case "variable":
+				st.validateVariableBlock(block)
 			case "app":
 				appContent, diags := block.Body.Content(relaxSchema(appSchema))
 				st.diags = append(st.diags, diags...)
@@ -717,6 +756,28 @@ func (st *state) validateLayers() {
 				}
 			}
 		}
+	}
+}
+
+// validateVariableBlock checks a variable block's name and type once, since
+// neither depends on the instance.
+func (st *state) validateVariableBlock(block *hcl.Block) {
+	name := block.Labels[0]
+	rng := block.LabelRanges[0]
+	switch {
+	case !hclsyntax.ValidIdentifier(name):
+		st.errorf(&rng, "Invalid variable name",
+			"%q is not a valid variable name. Names must start with a letter and contain only letters, digits, underscores and dashes.", name)
+	case reservedVariableNames[name]:
+		st.errorf(&rng, "Reserved variable name",
+			"OpenTofu does not allow a variable named %q, because it is a meta-argument of module blocks.", name)
+	}
+
+	content, diags := block.Body.Content(relaxSchema(variableSchema))
+	st.diags = append(st.diags, diags...)
+	if attr := content.Attributes["type"]; attr != nil {
+		_, diags := typeexpr.TypeConstraint(attr.Expr)
+		st.diags = append(st.diags, diags...)
 	}
 }
 
@@ -777,13 +838,13 @@ func (st *state) secretSourcesValue() cty.Value {
 	return cty.ObjectVal(sources)
 }
 
-// secretsValue builds the secret namespace. Every secret is an unknown string
-// marked with its name, so that the generated files never contain secret
-// values and the secrets an instance uses can be found from the marks.
+// secretsValue builds the secret namespace. Every secret is a placeholder
+// string marked with its name, so that the generated files never contain
+// secret values and the secrets an instance uses can be found from the marks.
 func (st *state) secretsValue() cty.Value {
 	secrets := map[string]cty.Value{}
 	for name := range st.secrets {
-		secrets[name] = cty.UnknownVal(cty.String).Mark(SecretRef{Name: name})
+		secrets[name] = cty.StringVal(SecretPlaceholder(name)).Mark(SecretRef{Name: name})
 	}
 
 	return cty.ObjectVal(secrets)

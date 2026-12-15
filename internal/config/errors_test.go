@@ -364,6 +364,107 @@ stack "app" {
 			line:    4,
 		},
 		{
+			name: "variable set in both a variables block and a variable block",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variables {
+    x = 1
+  }
+  variable "x" {
+    value = 2
+  }
+}`,
+			summary: "Duplicate variable",
+			line:    7,
+		},
+		{
+			name: "reserved variable name",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variables {
+    count = 1
+  }
+}`,
+			summary: "Reserved variable name",
+			line:    5,
+		},
+		{
+			name: "reserved variable block name",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variable "source" {
+    value = 1
+  }
+}`,
+			summary: "Reserved variable name",
+			line:    4,
+		},
+		{
+			name: "reserved app variable name",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./app"
+    variables {
+      version = "1"
+    }
+  }
+}`,
+			summary: "Reserved variable name",
+			line:    7,
+		},
+		{
+			name: "invalid variable type",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variable "x" {
+    type  = lisst(string)
+    value = []
+  }
+}`,
+			summary: "Invalid type specification",
+			line:    5,
+		},
+		{
+			name: "variable value of the wrong type",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variable "x" {
+    type  = list(number)
+    value = ["a"]
+  }
+}`,
+			summary: "Incorrect value type",
+			line:    6,
+		},
+		{
+			name: "variable without a value",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variable "x" {
+    type = string
+  }
+}`,
+			summary: "Missing required argument",
+		},
+		{
+			name: "reserved secret name",
+			src: `secret_source "vault" { command = ["vault"] }
+secret "version" {
+  source = secret_source.vault
+  key    = "V"
+}`,
+			summary: "Reserved secret name",
+			line:    2,
+		},
+		{
 			name: "unknown argument in an override",
 			src: `env "dev" {}
 stack "app" {
@@ -480,7 +581,7 @@ stack "app" {
 		if diags.HasErrors() {
 			t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
 		}
-		assertValues(t, "variables", map[string]cty.Value{"a": cty.StringVal("x")}, cfg.Instances[0].Variables)
+		assertValues(t, "variables", map[string]cty.Value{"a": cty.StringVal("x")}, variableValues(cfg.Instances[0].Variables))
 	})
 
 	t.Run("environment map marked as a whole", func(t *testing.T) {
@@ -578,4 +679,30 @@ stack "app" {
 			"b": cty.StringVal("higher"),
 		}, single.Attributes)
 	})
+}
+
+func TestVariableBlocksMergeAcrossLayers(t *testing.T) {
+	cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+defaults {
+  variable "x" {
+    type        = list(string)
+    description = "X."
+    value       = []
+  }
+}
+stack "app" {
+  envs = [envs.dev]
+  variable "x" {
+    value = ["a"]
+  }
+}`})
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+	}
+
+	x := cfg.Instances[0].Variables["x"]
+	want := cty.ListVal([]cty.Value{cty.StringVal("a")})
+	if !x.Type.Equals(cty.List(cty.String)) || x.Description != "X." || !x.Value.RawEquals(want) {
+		t.Errorf("x = %#v", x)
+	}
 }

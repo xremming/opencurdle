@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -34,7 +35,7 @@ func (st *state) evaluate() *Config {
 		"provider": st.providersValue(),
 	}
 
-	cfg := &Config{OpenTofu: st.opentofu}
+	cfg := &Config{StacksDir: st.stacksDir, OpenTofu: st.opentofu}
 	for _, id := range st.envOrder {
 		cfg.Envs = append(cfg.Envs, st.envs[id].env)
 	}
@@ -162,8 +163,15 @@ func (ev *instanceEval) run() *Instance {
 		return nil
 	}
 
+	// Variable blocks are the only repeatable blocks of a layer; each name
+	// appears once after merging.
 	blocks := map[string]*hcl.Block{}
+	var variableBlocks []*hcl.Block
 	for _, block := range content.Blocks {
+		if block.Type == "variable" {
+			variableBlocks = append(variableBlocks, block)
+			continue
+		}
 		blocks[block.Type] = block
 	}
 
@@ -213,10 +221,7 @@ func (ev *instanceEval) run() *Instance {
 
 	ev.evalSettings(inst, content.Attributes)
 
-	variables, _, ok := ev.attributeMap(blocks["variables"], layerScope)
-	if ok {
-		inst.Variables = variables
-	}
+	inst.Variables = ev.evalVariables(blocks["variables"], variableBlocks)
 
 	if block := blocks["backend"]; block != nil {
 		config, diags := evalBody(block.Body, ev.ctx(nil), layerScope.with("backend configuration"))
@@ -304,6 +309,72 @@ func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
 	}
 }
 
+// evalVariables combines the variables block, whose types are inferred, with
+// the variable blocks, which can declare a type and other settings.
+func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Block) map[string]*Variable {
+	out := map[string]*Variable{}
+
+	values, attrs, ok := ev.attributeMap(block, layerScope)
+	if ok {
+		for name, val := range values {
+			if reservedVariableNames[name] {
+				ev.errorf(attrs[name].NameRange.Ptr(), "Reserved variable name",
+					"OpenTofu does not allow a variable named %q, because it is a meta-argument of module blocks.", name)
+				continue
+			}
+			out[name] = &Variable{Value: val, Type: cty.NilType}
+		}
+	}
+
+	ctx := ev.ctx(nil)
+	for _, block := range variableBlocks {
+		name := block.Labels[0]
+		if attr := attrs[name]; attr != nil {
+			ev.errorf(block.LabelRanges[0].Ptr(), "Duplicate variable",
+				"The variable %q is also set in a variables block at %s. Set it in one place only.", name, attr.NameRange)
+			continue
+		}
+
+		content, diags := block.Body.Content(variableSchema)
+		if !ev.append(diags) {
+			continue
+		}
+
+		variable := &Variable{Type: cty.NilType}
+		want := cty.DynamicPseudoType
+		if attr := content.Attributes["type"]; attr != nil {
+			ty, diags := typeexpr.TypeConstraint(attr.Expr)
+			if !ev.append(diags) {
+				continue
+			}
+			variable.Type, want = ty, ty
+		}
+
+		val, diags := evalExpr(content.Attributes["value"].Expr, ctx, layerScope, want)
+		if !ev.append(diags) {
+			continue
+		}
+		variable.Value = val
+
+		if attr := content.Attributes["description"]; attr != nil {
+			description, diags := evalString(attr, ctx, layerScope)
+			if ev.append(diags) {
+				variable.Description = description
+			}
+		}
+		if attr := content.Attributes["sensitive"]; attr != nil {
+			sensitive, diags := evalBool(attr, ctx, layerScope)
+			if ev.append(diags) {
+				variable.Sensitive = sensitive
+			}
+		}
+
+		out[name] = variable
+	}
+
+	return out
+}
+
 func (ev *instanceEval) evalApp(block *hcl.Block) *App {
 	content, diags := block.Body.Content(appSchema)
 	if !ev.append(diags) {
@@ -341,10 +412,17 @@ func (ev *instanceEval) evalApp(block *hcl.Block) *App {
 	for _, nested := range content.Blocks {
 		switch nested.Type {
 		case "variables":
-			variables, _, ok := ev.attributeMap(nested, layerScope)
-			if ok {
-				app.Variables = variables
+			variables, attrs, ok := ev.attributeMap(nested, layerScope)
+			if !ok {
+				continue
 			}
+			for name := range variables {
+				if reservedVariableNames[name] {
+					ev.errorf(attrs[name].NameRange.Ptr(), "Reserved variable name",
+						"An app cannot take a variable named %q, because it is a meta-argument of module blocks.", name)
+				}
+			}
+			app.Variables = variables
 		case "outputs":
 			attrs, diags := nested.Body.JustAttributes()
 			if !ev.append(diags) {

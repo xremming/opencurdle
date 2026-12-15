@@ -30,8 +30,15 @@ defaults {
   }
 
   variables {
-    env     = env.id
-    tenants = local.tenants
+    env = env.id
+  }
+
+  # The tenants are declared with an explicit type, because the type inferred
+  # from a for expression would be an object with one attribute per tenant.
+  variable "tenants" {
+    type        = map(object({ name = string, domains = list(string) }))
+    description = "Every tenant, keyed by ID."
+    value       = local.tenants
   }
 }
 

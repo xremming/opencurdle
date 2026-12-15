@@ -3,6 +3,9 @@ package config
 import "github.com/hashicorp/hcl/v2"
 
 var rootSchema = &hcl.BodySchema{
+	Attributes: []hcl.AttributeSchema{
+		{Name: "stacks_dir"},
+	},
 	Blocks: []hcl.BlockHeaderSchema{
 		{Type: "opentofu"},
 		{Type: "data", LabelNames: []string{"type", "name"}},
@@ -63,9 +66,35 @@ var layerSchema = &hcl.BodySchema{
 		{Type: "vars"},
 		{Type: "labels"},
 		{Type: "variables"},
+		{Type: "variable", LabelNames: []string{"name"}},
 		{Type: "backend", LabelNames: []string{"type"}},
 		{Type: "app"},
 	},
+}
+
+// variableSchema describes a variable block, which declares a root module
+// variable with an explicit type or other settings that a variables block
+// cannot express.
+var variableSchema = &hcl.BodySchema{
+	Attributes: []hcl.AttributeSchema{
+		{Name: "type"},
+		{Name: "value", Required: true},
+		{Name: "description"},
+		{Name: "sensitive"},
+	},
+}
+
+// reservedVariableNames are names OpenTofu does not allow for variables,
+// because they are meta-arguments of module blocks.
+var reservedVariableNames = map[string]bool{
+	"count":      true,
+	"depends_on": true,
+	"for_each":   true,
+	"lifecycle":  true,
+	"locals":     true,
+	"providers":  true,
+	"source":     true,
+	"version":    true,
 }
 
 var appSchema = &hcl.BodySchema{

@@ -7,16 +7,20 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/xremming/opencurdle/internal/config"
+	"github.com/xremming/opencurdle/internal/render"
 )
 
 const usage = `Usage: opencurdle <command> [arguments]
 
 Commands:
-  inspect [dir]  Load the configuration in dir (default ".") and print the
-                 evaluated stack instances as JSON.
+  generate [dir]  Load the configuration in dir (default ".") and write the
+                  OpenTofu files of every stack instance into the stacks folder.
+  inspect [dir]   Load the configuration in dir (default ".") and print the
+                  evaluated stack instances as JSON.
 `
 
 func main() {
@@ -29,8 +33,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	switch args[0] {
-	case "inspect":
+	commands := map[string]func(dir string, stdout, stderr io.Writer) int{
+		"generate": generate,
+		"inspect":  inspect,
+	}
+
+	if command, ok := commands[args[0]]; ok {
 		if len(args) > 2 {
 			fmt.Fprint(stderr, usage)
 			return 2
@@ -39,7 +47,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(args) == 2 {
 			dir = args[1]
 		}
-		return inspect(dir, stdout, stderr)
+		return command(dir, stdout, stderr)
+	}
+
+	switch args[0] {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -49,7 +60,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func inspect(dir string, stdout, stderr io.Writer) int {
+// load loads the configuration in dir and prints its diagnostics. It returns
+// nil when the configuration has errors.
+func load(dir string, stderr io.Writer) *config.Config {
 	loader := config.NewLoader()
 	cfg, diags := loader.LoadDir(dir)
 	if len(diags) > 0 {
@@ -59,6 +72,46 @@ func inspect(dir string, stdout, stderr io.Writer) int {
 		}
 	}
 	if diags.HasErrors() {
+		return nil
+	}
+
+	return cfg
+}
+
+func generate(dir string, stdout, stderr io.Writer) int {
+	cfg := load(dir, stderr)
+	if cfg == nil {
+		return 1
+	}
+
+	files, err := render.Render(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "Failed to generate the stacks:\n%s\n", err)
+		return 1
+	}
+
+	changed, err := render.Write(cfg.StacksDir, files)
+	for _, path := range changed {
+		fmt.Fprintf(stdout, "Wrote %s.\n", filepath.Join(cfg.StacksDir, filepath.FromSlash(path)))
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "Failed to write the stacks: %s.\n", err)
+		return 1
+	}
+
+	instances := "stack instances"
+	if len(cfg.Instances) == 1 {
+		instances = "stack instance"
+	}
+	fmt.Fprintf(stdout, "Generated %d %s into %s; %d of %d files changed.\n",
+		len(cfg.Instances), instances, cfg.StacksDir, len(changed), len(files))
+
+	return 0
+}
+
+func inspect(dir string, stdout, stderr io.Writer) int {
+	cfg := load(dir, stderr)
+	if cfg == nil {
 		return 1
 	}
 

@@ -1,12 +1,18 @@
 package config
 
 import (
+	"strings"
+
 	"github.com/hashicorp/hcl/v2"
 	"github.com/zclconf/go-cty/cty"
 )
 
 // Config is a fully evaluated configuration.
 type Config struct {
+	// StacksDir is the absolute path of the folder that stack instances are
+	// generated in.
+	StacksDir string
+
 	OpenTofu      OpenTofu
 	Envs          []*Env
 	Providers     []*Provider
@@ -75,9 +81,12 @@ type Instance struct {
 	Parallelism           bool
 	IncludeWithDependents bool
 
-	Vars      map[string]cty.Value
-	Labels    map[string]string
-	Variables map[string]cty.Value
+	Vars   map[string]cty.Value
+	Labels map[string]string
+
+	// Variables holds the root module variables of the instance, from both
+	// variables blocks and variable blocks.
+	Variables map[string]*Variable
 
 	// Backend is nil when no layer configures a backend.
 	Backend *Backend
@@ -91,8 +100,21 @@ type Instance struct {
 	DeclRange hcl.Range
 }
 
-// InstanceProvider is a provider's configuration for one instance. Values
-// that come from secrets are unknown and carry a SecretRef mark.
+// Variable is a root module variable of an instance.
+type Variable struct {
+	Value cty.Value
+
+	// Type is the declared type, or cty.NilType when the type is to be
+	// inferred from Value.
+	Type cty.Type
+
+	Description string
+	Sensitive   bool
+}
+
+// InstanceProvider is a provider's configuration for one instance. Strings
+// that come from secrets contain secret placeholders (see SecretPlaceholder)
+// and carry a SecretRef mark.
 type InstanceProvider struct {
 	Name        string
 	Config      *Body
@@ -129,10 +151,93 @@ type InstanceSecret struct {
 	Key    string
 }
 
-// SecretRef marks values that come from a secret. Such values are unknown at
-// generation time, so that secrets are never written to generated files.
+// SecretRef marks values that come from a secret. A secret's value is not
+// known at generation time; expressions see a placeholder string instead (see
+// SecretPlaceholder), so that secrets are never written to generated files.
 type SecretRef struct {
 	Name string
+}
+
+// secretPlaceholderPrefix and secretPlaceholderSuffix delimit the name of a
+// secret inside a placeholder. NUL bytes have no use in configuration values,
+// so a placeholder is not confused with text a user wrote.
+const (
+	secretPlaceholderPrefix = "\x00opencurdle-secret:"
+	secretPlaceholderSuffix = "\x00"
+)
+
+// SecretPlaceholder returns the string that stands in for the value of the
+// named secret during evaluation. Placeholders survive string interpolation,
+// so "Bearer ${secret.token}" keeps its structure and the renderer can turn it
+// into a reference that OpenTofu resolves when it runs.
+func SecretPlaceholder(name string) string {
+	return secretPlaceholderPrefix + name + secretPlaceholderSuffix
+}
+
+// StringPart is a piece of a string that may contain secret placeholders:
+// either literal text or a reference to a secret.
+type StringPart struct {
+	Text string
+
+	// Secret is the name of the referenced secret, or empty for literal text.
+	Secret string
+}
+
+// SplitSecretPlaceholders splits s into literal text and secret references.
+// It reports whether s contained a malformed placeholder, which happens when
+// a function such as upper changed a placeholder's text.
+func SplitSecretPlaceholders(s string) ([]StringPart, bool) {
+	var parts []StringPart
+	for {
+		start := strings.Index(s, secretPlaceholderPrefix)
+		if start < 0 {
+			break
+		}
+		rest := s[start+len(secretPlaceholderPrefix):]
+		end := strings.Index(rest, secretPlaceholderSuffix)
+		if end < 0 {
+			return nil, true
+		}
+		if start > 0 {
+			parts = append(parts, StringPart{Text: s[:start]})
+		}
+		parts = append(parts, StringPart{Secret: rest[:end]})
+		s = rest[end+len(secretPlaceholderSuffix):]
+	}
+	if s != "" {
+		parts = append(parts, StringPart{Text: s})
+	}
+
+	for _, part := range parts {
+		if strings.Contains(part.Text, "\x00") {
+			return nil, true
+		}
+	}
+
+	return parts, false
+}
+
+// ReplaceSecretPlaceholders replaces every secret placeholder in s with the
+// result of replace. It returns the number of placeholders replaced and
+// whether s contained a malformed placeholder.
+func ReplaceSecretPlaceholders(s string, replace func(name string) string) (string, int, bool) {
+	parts, malformed := SplitSecretPlaceholders(s)
+	if malformed {
+		return "", 0, true
+	}
+
+	var out strings.Builder
+	count := 0
+	for _, part := range parts {
+		if part.Secret == "" {
+			out.WriteString(part.Text)
+			continue
+		}
+		out.WriteString(replace(part.Secret))
+		count++
+	}
+
+	return out.String(), count, false
 }
 
 // Body is an evaluated block body whose structure is not known in advance,
