@@ -635,6 +635,22 @@ stack "app" {
 			summary: "Failed to read data source",
 		},
 		{
+			name: "absolute data source path",
+			src: `data "json" "x" {
+  path = "/etc/acme/tenants.json"
+}`,
+			summary: "Absolute path",
+			detail:  `A data source path must be relative to the file that sets it, so that generating gives the same result on every machine. "/etc/acme/tenants.json" is absolute.`,
+			line:    2,
+		},
+		{
+			name:    "absolute stacks folder",
+			src:     `stacks_dir = "/srv/stacks"`,
+			summary: "Absolute path",
+			detail:  "The stacks folder must be relative to the file that sets it",
+			line:    1,
+		},
+		{
 			name: "duplicate backend in one layer",
 			src: `env "dev" {}
 stack "app" {

@@ -19,9 +19,25 @@ next to the generated ones, and OpenTofu's `.terraform` folder and
 
 Both files use OpenTofu's [JSON
 syntax](https://opentofu.org/docs/language/syntax/json/), with sorted keys and
-two-space indentation. The output is stable: generating twice from the same
-configuration gives byte-identical files, which keeps diffs in pull requests
-small.
+two-space indentation.
+
+## Same output everywhere
+
+`generate` and `check` give byte-identical files on every machine and in CI,
+which keeps diffs in pull requests small and lets `check` fail only for real
+changes:
+
+- Generating reads only the configuration's `.hcl` files and its [data
+  sources](/reference/configuration/#data). It runs no commands, uses no
+  network and reads no environment variables, except `CURDLE_DIR` to find the
+  configuration.
+- Secrets are only read when `init`, `plan` and `apply` run OpenTofu, and
+  never end up in the generated files.
+- Paths in the generated files, such as local app sources and the state of
+  other stacks, are relative and use forward slashes, so they do not depend
+  on where the repository is checked out or on the operating system.
+  `stacks_dir` and data source paths must be relative for the same reason.
+- Keys are sorted, and lists and blocks keep the order of the configuration.
 
 ## config.tf.json
 

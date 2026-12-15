@@ -175,7 +175,8 @@ func (r *renderer) variables(inst *config.Instance) (map[string]any, map[string]
 	decls := map[string]any{}
 	values := map[string]any{}
 
-	for name, v := range inst.Variables {
+	for _, name := range sortedKeys(inst.Variables) {
+		v := inst.Variables[name]
 		ty := v.Type
 		if ty == cty.NilType {
 			ty = inferType(v.Value)
@@ -199,7 +200,7 @@ func (r *renderer) variables(inst *config.Instance) (map[string]any, map[string]
 		values[name] = val
 	}
 
-	for name := range r.secrets {
+	for _, name := range sortedKeys(r.secrets) {
 		if _, ok := decls[name]; ok {
 			return nil, nil, fmt.Errorf("the secret %q has the same name as a variable; rename one of them", name)
 		}
@@ -232,8 +233,8 @@ func (r *renderer) app(cfg *config.Config, inst *config.Instance) (map[string]an
 		}
 	}
 
-	for name, v := range app.Arguments {
-		val, err := r.value(v, true)
+	for _, name := range sortedKeys(app.Arguments) {
+		val, err := r.value(app.Arguments[name], true)
 		if err != nil {
 			return nil, nil, fmt.Errorf("variable %q: %w", name, err)
 		}
@@ -272,8 +273,8 @@ func (r *renderer) body(b *config.Body) (map[string]any, error) {
 		return out, nil
 	}
 
-	for name, v := range b.Attributes {
-		val, err := r.value(v, true)
+	for _, name := range sortedKeys(b.Attributes) {
+		val, err := r.value(b.Attributes[name], true)
 		if err != nil {
 			return nil, fmt.Errorf("argument %q: %w", name, err)
 		}
@@ -383,8 +384,9 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 
 	case ty.IsMapType() || ty.IsObjectType():
 		out := map[string]any{}
-		for key, elem := range v.AsValueMap() {
-			val, err := r.convert(elem, template, from)
+		elems := v.AsValueMap()
+		for _, key := range sortedKeys(elems) {
+			val, err := r.convert(elems[key], template, from)
 			if err != nil {
 				return nil, err
 			}
@@ -546,8 +548,8 @@ func (r *renderer) object(b *config.Body) (map[string]any, error) {
 		return out, nil
 	}
 
-	for name, v := range b.Attributes {
-		val, err := r.value(v, true)
+	for _, name := range sortedKeys(b.Attributes) {
+		val, err := r.value(b.Attributes[name], true)
 		if err != nil {
 			return nil, fmt.Errorf("argument %q: %w", name, err)
 		}

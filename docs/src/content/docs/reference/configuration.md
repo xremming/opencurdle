@@ -35,7 +35,9 @@ stacks_dir = "generated"
 ```
 
 The folder that stack folders are generated into, relative to the file that
-sets it. Defaults to `stacks` next to the configuration.
+sets it. Defaults to `stacks` next to the configuration. An absolute path is
+an error, because the [generated files](/reference/generated-files/#same-output-everywhere)
+would then depend on where the repository is checked out.
 
 ### opentofu
 
@@ -85,7 +87,7 @@ arrays become tuples. `json` is the only type.
 
 | Argument | Description |
 |---|---|
-| `path` | Required. Cannot reference any names. |
+| `path` | Required. A path relative to the file that declares the data source; an absolute path is an error. Cannot reference any names. |
 
 ### locals
 

@@ -284,10 +284,10 @@ func (st *state) loadStacksDir(attr *hcl.Attribute) {
 
 		// Like data source paths, the folder is relative to the file that
 		// sets it.
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(filepath.Dir(attr.Range.Filename), dir)
+		if !st.relativePath(dir, attr.Expr.Range(), "The stacks folder") {
+			return
 		}
-		st.stacksDir = dir
+		st.stacksDir = filepath.Join(filepath.Dir(attr.Range.Filename), filepath.FromSlash(dir))
 	}
 
 	if abs, err := filepath.Abs(st.stacksDir); err == nil {
@@ -386,9 +386,10 @@ func (st *state) loadData(blocks []*hcl.Block) {
 		// Paths are relative to the file that declares them, like module
 		// sources in OpenTofu, so that a configuration can be loaded from
 		// any working directory.
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(filepath.Dir(block.DefRange.Filename), path)
+		if !st.relativePath(path, attr.Expr.Range(), "A data source path") {
+			continue
 		}
+		path = filepath.Join(filepath.Dir(block.DefRange.Filename), filepath.FromSlash(path))
 
 		val, err := readJSON(path)
 		if err != nil {
@@ -401,6 +402,21 @@ func (st *state) loadData(blocks []*hcl.Block) {
 		}
 		st.data[typ][name] = val
 	}
+}
+
+// relativePath reports whether path is relative, and reports an error if it
+// is not. Paths that generation reads or writes must be relative to the
+// configuration, because an absolute path would make the generated files
+// depend on where the repository is checked out.
+func (st *state) relativePath(path string, rng hcl.Range, what string) bool {
+	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "/") && !strings.HasPrefix(path, `\`) && filepath.VolumeName(path) == "" {
+		return true
+	}
+	st.errorf(&rng, "Absolute path",
+		"%s must be relative to the file that sets it, so that generating gives the same result on every machine. %q is absolute.",
+		what, path)
+
+	return false
 }
 
 func readJSON(path string) (cty.Value, error) {

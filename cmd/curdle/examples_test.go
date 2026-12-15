@@ -269,3 +269,67 @@ func fileExists(p string) bool {
 
 	return err == nil
 }
+
+// TestExampleIsHermetic generates the example from scratch somewhere else,
+// with a different working directory and an environment in which no command
+// can run, and expects exactly the committed files. Generation must give the
+// same result on every machine and in CI.
+func TestExampleIsHermetic(t *testing.T) {
+	want := readTree(t, filepath.Join(exampleDir, "stacks"))
+
+	copyDir := filepath.Join(t.TempDir(), "somewhere", "else", "multi-env")
+	if err := os.CopyFS(copyDir, os.DirFS(exampleDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(copyDir, "stacks")); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(t.TempDir())
+	t.Setenv("PATH", "")
+	t.Setenv("HOME", filepath.Join(t.TempDir(), "no-home"))
+	t.Setenv("CURDLE_DIR", filepath.Join(t.TempDir(), "not-a-configuration"))
+	t.Setenv("CURDLE_TOFU", "/nonexistent/tofu")
+	t.Setenv("TF_DATA_DIR", "/nonexistent")
+	t.Setenv("TF_VAR_project", "from-the-environment")
+	t.Setenv("TF_PLUGIN_CACHE_DIR", "/nonexistent")
+
+	code, _, stderr := runCommand(t, "generate", "--dir", copyDir)
+	if code != 0 {
+		t.Fatalf("generate: code %d, stderr %q", code, stderr)
+	}
+
+	got := readTree(t, filepath.Join(copyDir, "stacks"))
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("generated files differ from the committed ones (-want +got):\n%s", diff)
+	}
+}
+
+// readTree returns the content of every file under dir, by slash-separated
+// path.
+func readTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = string(content)
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return files
+}
