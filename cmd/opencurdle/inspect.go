@@ -91,11 +91,14 @@ func inspectConfig(cfg *config.Config) map[string]any {
 	}
 
 	return map[string]any{
-		"stacks_dir":       cfg.StacksDir,
-		"opentofu_version": cfg.OpenTofu.Version,
-		"plugin_cache_dir": cfg.OpenTofu.PluginCacheDir,
-		"envs":             envs,
-		"instances":        instances,
+		"stacks_dir": cfg.StacksDir,
+		"tool": map[string]any{
+			"name":             cfg.Tool.Name,
+			"version":          cfg.Tool.Version,
+			"plugin_cache_dir": cfg.Tool.PluginCacheDir,
+		},
+		"envs":      envs,
+		"instances": instances,
 	}
 }
 

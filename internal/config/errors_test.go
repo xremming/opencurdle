@@ -127,6 +127,28 @@ provider "aws" {
 			line:    4,
 		},
 		{
+			name: "opentofu and terraform blocks",
+			src: `terraform {}
+opentofu {
+  version = "~> 1.12"
+}`,
+			summary: "Conflicting tool blocks",
+			detail:  "the terraform block at",
+			line:    2,
+		},
+		{
+			name:    "two terraform blocks",
+			src:     "terraform {}\nterraform {}",
+			summary: "Duplicate terraform block",
+			line:    2,
+		},
+		{
+			name:   "reference in a terraform block",
+			src:    "locals {\n  v = \"1.9\"\n}\nterraform {\n  version = local.v\n}",
+			detail: "the terraform block",
+			line:   5,
+		},
+		{
 			name:    "provider with two labels",
 			src:     `provider "aws" "us_east_1" {}`,
 			summary: "Extraneous label for provider",

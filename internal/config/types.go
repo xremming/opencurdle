@@ -13,7 +13,7 @@ type Config struct {
 	// generated in.
 	StacksDir string
 
-	OpenTofu          OpenTofu
+	Tool              Tool
 	Envs              []*Env
 	RequiredProviders []*RequiredProvider
 	Providers         []*Provider
@@ -24,8 +24,18 @@ type Config struct {
 	Instances []*Instance
 }
 
-// OpenTofu holds the settings of the opentofu block.
-type OpenTofu struct {
+// The tools that can run the stacks. The generated files work with both.
+const (
+	ToolOpenTofu  = "opentofu"
+	ToolTerraform = "terraform"
+)
+
+// Tool holds the settings of the opentofu or terraform block, which chooses
+// the tool that runs the stacks.
+type Tool struct {
+	// Name is ToolOpenTofu or ToolTerraform, the type of the block.
+	Name string
+
 	// Version is the version constraint, or empty when none was given.
 	Version string
 
@@ -315,4 +325,22 @@ type Block struct {
 	Type   string
 	Labels []string
 	Body   *Body
+}
+
+// Command returns the name of the tool's executable.
+func (t Tool) Command() string {
+	if t.Name == ToolTerraform {
+		return "terraform"
+	}
+
+	return "tofu"
+}
+
+// DisplayName returns the tool's name for messages.
+func (t Tool) DisplayName() string {
+	if t.Name == ToolTerraform {
+		return "Terraform"
+	}
+
+	return "OpenTofu"
 }

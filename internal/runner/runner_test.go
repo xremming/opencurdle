@@ -115,7 +115,7 @@ func (h *harness) run(action Action, autoApprove bool, ids ...string) error {
 
 	var out strings.Builder
 	return Run(context.Background(), h.cfg, instances, action, Options{
-		Tofu:        filepath.Join(h.dir, "tofu"),
+		Executable:  filepath.Join(h.dir, "tofu"),
 		AutoApprove: autoApprove,
 		Environ:     h.environ,
 		Stdout:      &out,
@@ -289,10 +289,10 @@ func TestCancelledRunStartsNothing(t *testing.T) {
 	cancel()
 
 	err := Run(ctx, h.cfg, h.cfg.Instances[:1], Plan, Options{
-		Tofu:    filepath.Join(h.dir, "tofu"),
-		Environ: h.environ,
-		Stdout:  &strings.Builder{},
-		Stderr:  &strings.Builder{},
+		Executable: filepath.Join(h.dir, "tofu"),
+		Environ:    h.environ,
+		Stdout:     &strings.Builder{},
+		Stderr:     &strings.Builder{},
 	})
 	if err == nil {
 		t.Error("expected an error")
@@ -334,10 +334,10 @@ func TestRelativeTofuPath(t *testing.T) {
 	t.Chdir(h.dir)
 
 	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
-		Tofu:    "./tofu",
-		Environ: h.environ,
-		Stdout:  &strings.Builder{},
-		Stderr:  &strings.Builder{},
+		Executable: "./tofu",
+		Environ:    h.environ,
+		Stdout:     &strings.Builder{},
+		Stderr:     &strings.Builder{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -351,10 +351,42 @@ func TestMissingTofu(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 
 	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
-		Tofu:    filepath.Join(h.dir, "does-not-exist"),
-		Environ: h.environ,
+		Executable: filepath.Join(h.dir, "does-not-exist"),
+		Environ:    h.environ,
 	})
 	if err == nil || !strings.Contains(err.Error(), "cannot find OpenTofu") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestTerraform(t *testing.T) {
+	h := newHarness(t, "terraform {}\n"+twoEnvs)
+	h.writeScript("terraform", fakeTofu)
+	// The tool's command is looked up in PATH, which opencurdle reads from
+	// its own environment.
+	t.Setenv("PATH", h.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var out strings.Builder
+	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+		Environ: h.environ,
+		Stdout:  &out,
+		Stderr:  &out,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := h.lines(h.tofuLog); len(calls) != 1 {
+		t.Errorf("terraform calls = %v", calls)
+	}
+	if !strings.Contains(out.String(), `Running "terraform init -input=false" for dev/app`) {
+		t.Errorf("output = %q", out.String())
+	}
+
+	err = Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+		Executable: filepath.Join(h.dir, "does-not-exist"),
+		Environ:    h.environ,
+	})
+	if err == nil || !strings.Contains(err.Error(), "cannot find Terraform") {
 		t.Errorf("error = %v", err)
 	}
 }
@@ -408,11 +440,11 @@ func TestSignals(t *testing.T) {
 			result := make(chan error, 1)
 			go func() {
 				result <- Run(context.Background(), h.cfg, slow, Plan, Options{
-					Tofu:    filepath.Join(h.dir, "tofu"),
-					Environ: h.environ,
-					Stdout:  &strings.Builder{},
-					Stderr:  &strings.Builder{},
-					Signals: sigs,
+					Executable: filepath.Join(h.dir, "tofu"),
+					Environ:    h.environ,
+					Stdout:     &strings.Builder{},
+					Stderr:     &strings.Builder{},
+					Signals:    sigs,
 				})
 			}()
 

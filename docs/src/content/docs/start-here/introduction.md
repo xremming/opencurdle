@@ -4,7 +4,9 @@ description: What opencurdle is, the problem it solves, and the principles it fo
 ---
 
 opencurdle generates [OpenTofu](https://opentofu.org) configuration for
-infrastructure that is deployed to several environments.
+infrastructure that is deployed to several environments. The configuration
+works with [Terraform](https://developer.hashicorp.com/terraform) too, and
+opencurdle can [run either](/reference/configuration/#terraform).
 
 ## The problem
 

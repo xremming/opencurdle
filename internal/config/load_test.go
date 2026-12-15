@@ -60,8 +60,8 @@ func TestLoadInstances(t *testing.T) {
 func TestLoadGlobals(t *testing.T) {
 	cfg := loadFixture(t)
 
-	if cfg.OpenTofu.Version != "~> 1.12" {
-		t.Errorf("OpenTofu version = %q", cfg.OpenTofu.Version)
+	if cfg.Tool.Name != ToolOpenTofu || cfg.Tool.Version != "~> 1.12" {
+		t.Errorf("tool = %q, version %q", cfg.Tool.Name, cfg.Tool.Version)
 	}
 
 	type envSummary struct {
@@ -99,6 +99,42 @@ func TestLoadGlobals(t *testing.T) {
 
 	if len(cfg.SecretSources) != 1 || !slices.Equal(cfg.SecretSources[0].Command, []string{"vault-cli", "read", "$KEY"}) {
 		t.Errorf("secret sources = %+v", cfg.SecretSources)
+	}
+}
+
+func TestLoadTool(t *testing.T) {
+	tests := []struct {
+		name, src        string
+		want             Tool
+		command, display string
+	}{
+		{
+			name:    "default",
+			src:     "",
+			want:    Tool{Name: ToolOpenTofu},
+			command: "tofu",
+			display: "OpenTofu",
+		},
+		{
+			name:    "terraform",
+			src:     "terraform {\n  version = \"~> 1.9\"\n  plugin_cache_dir = \"\"\n}\n",
+			want:    Tool{Name: ToolTerraform, Version: "~> 1.9"},
+			command: "terraform",
+			display: "Terraform",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": tt.src + `env "dev" {}`})
+			if diags.HasErrors() {
+				t.Fatalf("loading failed:\n%s", formatDiags(loader, diags))
+			}
+			got := cfg.Tool
+			got.PluginCacheDir = ""
+			if got != tt.want || got.Command() != tt.command || got.DisplayName() != tt.display {
+				t.Errorf("tool = %+v (%s, %s), want %+v (%s, %s)", got, got.Command(), got.DisplayName(), tt.want, tt.command, tt.display)
+			}
+		})
 	}
 }
 

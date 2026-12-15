@@ -1,5 +1,5 @@
-// Package runner runs OpenTofu for stack instances, passing each instance the
-// secrets its providers need.
+// Package runner runs OpenTofu or Terraform for stack instances, passing each
+// instance the secrets its providers need.
 package runner
 
 import (
@@ -30,9 +30,10 @@ const (
 
 // Options configure a run.
 type Options struct {
-	// Tofu is the OpenTofu executable, looked up in PATH when it has no
-	// path separator.
-	Tofu string
+	// Executable is the OpenTofu or Terraform executable, matching the
+	// configuration's tool. It is looked up in PATH when it has no path
+	// separator, and defaults to the tool's usual command.
+	Executable string
 
 	// AutoApprove skips OpenTofu's interactive approval of apply.
 	AutoApprove bool
@@ -59,16 +60,20 @@ type Options struct {
 // stops at the first failure. Every secret the instances need is read before
 // OpenTofu starts, so that a missing secret fails the run early.
 func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, action Action, opts Options) error {
+	tool := cfg.Tool
+	if opts.Executable == "" {
+		opts.Executable = tool.Command()
+	}
 	// The command runs in each stack folder, so a relative path must be
 	// resolved against the working directory first.
-	tofu, err := exec.LookPath(opts.Tofu)
+	executable, err := exec.LookPath(opts.Executable)
 	if err == nil {
-		tofu, err = filepath.Abs(tofu)
+		executable, err = filepath.Abs(executable)
 	}
 	if err != nil {
-		return fmt.Errorf("cannot find OpenTofu: %w", err)
+		return fmt.Errorf("cannot find %s: %w", tool.DisplayName(), err)
 	}
-	opts.Tofu = tofu
+	opts.Executable = executable
 
 	sig := &signals{}
 	if opts.Signals != nil {
@@ -89,7 +94,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		environs[inst.ID] = environ
 	}
 	if len(errs) > 0 {
-		return fmt.Errorf("cannot start OpenTofu: %w", errors.Join(errs...))
+		return fmt.Errorf("cannot start %s: %w", tool.DisplayName(), errors.Join(errs...))
 	}
 	usePluginCache(cfg, instances, environs, resolver.base, opts)
 
@@ -119,9 +124,9 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 			if received := sig.received(); received != nil {
 				return fmt.Errorf("stopped before running %s, because opencurdle received %s", inst.ID, received)
 			}
-			fmt.Fprintf(opts.Stdout, "\nRunning \"tofu %s\" for %s in %s.\n", strings.Join(args, " "), inst.ID, display(dir))
-			if err := runTofu(dir, args, environs[inst.ID], opts, sig); err != nil {
-				return fmt.Errorf("stack instance %s: tofu %s: %w", inst.ID, args[0], err)
+			fmt.Fprintf(opts.Stdout, "\nRunning \"%s %s\" for %s in %s.\n", tool.Command(), strings.Join(args, " "), inst.ID, display(dir))
+			if err := runTool(dir, args, environs[inst.ID], opts, sig); err != nil {
+				return fmt.Errorf("stack instance %s: %s %s: %w", inst.ID, tool.Command(), args[0], err)
 			}
 		}
 	}
@@ -136,7 +141,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 // stack behaves the same without it. An instance whose environment block sets
 // the variable keeps its own value.
 func usePluginCache(cfg *config.Config, instances []*config.Instance, environs map[string][]string, base map[string]string, opts Options) {
-	dir := pluginCacheDir(cfg.OpenTofu.PluginCacheDir, base)
+	dir := pluginCacheDir(cfg.Tool.PluginCacheDir, base)
 	if dir == "" {
 		return
 	}
@@ -151,9 +156,9 @@ func usePluginCache(cfg *config.Config, instances []*config.Instance, environs m
 		return
 	}
 
-	// OpenTofu does not create the folder itself.
+	// Neither OpenTofu nor Terraform creates the folder itself.
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fmt.Fprintf(opts.Stderr, "Warning: cannot create the provider plugin cache: %s. OpenTofu runs without it.\n", err)
+		fmt.Fprintf(opts.Stderr, "Warning: cannot create the provider plugin cache: %s. %s runs without it.\n", err, cfg.Tool.DisplayName())
 		return
 	}
 	for _, id := range ids {
@@ -171,11 +176,11 @@ func parallelism(inst *config.Instance) []string {
 	return []string{"-parallelism=1"}
 }
 
-// runTofu runs OpenTofu to completion. It is deliberately not tied to the
-// run's context, because killing OpenTofu can leave state locked; signals
-// reach it through the signals watcher instead.
-func runTofu(dir string, args, environ []string, opts Options, sig *signals) error {
-	cmd := exec.Command(opts.Tofu, args...)
+// runTool runs OpenTofu or Terraform to completion. It is deliberately not
+// tied to the run's context, because killing it can leave state locked;
+// signals reach it through the signals watcher instead.
+func runTool(dir string, args, environ []string, opts Options, sig *signals) error {
+	cmd := exec.Command(opts.Executable, args...)
 	cmd.Dir = dir
 	cmd.Env = environ
 	cmd.Stdin = opts.Stdin
@@ -319,7 +324,7 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]
 			continue
 		}
 		if name, ok := strings.CutPrefix(envName, "TF_VAR_"); ok && slices.Contains(used, name) {
-			errs = append(errs, fmt.Errorf("the environment variable %s carries the secret %q to OpenTofu and cannot be set", envName, name))
+			errs = append(errs, fmt.Errorf("the environment variable %s carries the secret %q into provider configuration and cannot be set", envName, name))
 			continue
 		}
 		v, err := environmentValue(inst.Environment[envName], value)

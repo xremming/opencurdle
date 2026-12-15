@@ -18,8 +18,10 @@ import (
 
 const rootLong = `opencurdle generates OpenTofu root configurations for every stack in every
 env from an HCL configuration, and runs OpenTofu for them in dependency order.
+A terraform block in the configuration makes it run Terraform instead.
 
-Every generated stack folder is plain OpenTofu and works without opencurdle.
+Every generated stack folder is plain configuration that works without
+opencurdle.
 
 The configuration is the folder named by --dir or OPENCURDLE_DIR. Without
 either, opencurdle searches upwards from the current folder, up to the
@@ -36,9 +38,10 @@ when their stack sets include_with_dependents, or all of them with
 const runHelp = filtersHelp + `
 
 The generated files of the selected instances are updated first. OpenTofu
-comes from the OPENCURDLE_TOFU environment variable, or "tofu" from PATH, and
-the run stops at the first stack that fails. Secrets are read before OpenTofu
-starts; a secret already set in the environment as TF_VAR_<name>, or as the
+comes from the OPENCURDLE_TOFU environment variable, or "tofu" from PATH.
+With a terraform block, Terraform comes from OPENCURDLE_TERRAFORM, or
+"terraform" from PATH. The run stops at the first stack that fails. Secrets
+are read before OpenTofu or Terraform starts; a secret already set in the environment as TF_VAR_<name>, or as the
 environment variable that uses it, is not read again.`
 
 // exitError carries the exit status of a command that has already printed
@@ -138,9 +141,9 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 	}
 
 	apply := selecting("apply",
-		`Run "tofu init" and "tofu apply" for the selected stack instances`,
-		`Run "tofu init" and "tofu apply" for the selected stack instances, in
-dependency order. OpenTofu asks for approval in every stack unless
+		`Run "init" and "apply" for the selected stack instances`,
+		`Run "init" and "apply" for the selected stack instances, in dependency
+order. OpenTofu or Terraform asks for approval in every stack unless
 --auto-approve is given.
 `+runHelp,
 		runAction(runner.Apply))
@@ -148,8 +151,8 @@ dependency order. OpenTofu asks for approval in every stack unless
 
 	root.AddCommand(
 		plain("generate",
-			"Write the OpenTofu files of every stack instance",
-			"Write the OpenTofu files of every stack instance into the stacks folder.\nFiles whose content did not change are left untouched.",
+			"Write the generated files of every stack instance",
+			"Write the generated files of every stack instance into the stacks folder.\nFiles whose content did not change are left untouched.",
 			generate),
 		plain("check",
 			"Check that the generated files are up to date",
@@ -164,15 +167,15 @@ dependency order. OpenTofu asks for approval in every stack unless
 			"Print the selected stack instances in the order they run, one per line.\n"+filtersHelp,
 			list),
 		selecting("init",
-			`Run "tofu init" for the selected stack instances`,
-			`Run "tofu init" for the selected stack instances, in dependency order.`+"\n"+runHelp,
+			`Run "init" for the selected stack instances`,
+			`Run "init" for the selected stack instances, in dependency order.`+"\n"+runHelp,
 			runAction(runner.Init)),
 		selecting("plan",
-			`Run "tofu init" and "tofu plan" for the selected stack instances`,
-			`Run "tofu init" and "tofu plan" for the selected stack instances, in
-dependency order. Plans of stacks that depend on other selected stacks are
-based on the current state of those stacks, so they can change once those
-stacks are applied.
+			`Run "init" and "plan" for the selected stack instances`,
+			`Run "init" and "plan" for the selected stack instances, in dependency
+order. Plans of stacks that depend on other selected stacks are based on the
+current state of those stacks, so they can change once those stacks are
+applied.
 `+runHelp,
 			runAction(runner.Plan)),
 		apply,

@@ -138,7 +138,9 @@ opencurdle plan  [filters] [--with-deps]
 opencurdle apply [filters] [--with-deps] [--auto-approve]
 ```
 
-These commands run OpenTofu in the folders of the selected stack instances:
+These commands run OpenTofu, or Terraform with a [`terraform`
+block](/reference/configuration/#terraform), in the folders of the selected
+stack instances:
 
 1. The generated files of the selected instances are written, so OpenTofu
    always runs the current configuration.
@@ -155,6 +157,9 @@ These commands run OpenTofu in the folders of the selected stack instances:
    | `plan` | `tofu init -input=false`, then `tofu plan -input=false` |
    | `apply` | `tofu init -input=false`, then `tofu apply` |
 
+   With a `terraform` block, every command runs `terraform` instead of
+   `tofu`.
+
 4. The run stops at the first command that fails, and opencurdle exits with
    status 1.
 
@@ -165,7 +170,8 @@ approval in every stack. With `--auto-approve`, it runs `tofu apply
 Stacks with `parallelism = false` get `-parallelism=1` for `plan` and `apply`.
 
 OpenTofu is the `OPENCURDLE_TOFU` environment variable if it is set, and
-`tofu` from `PATH` otherwise.
+`tofu` from `PATH` otherwise. Terraform is `OPENCURDLE_TERRAFORM` or
+`terraform` from `PATH`.
 
 Pressing Ctrl-C lets the current OpenTofu command handle the interruption as
 usual and then stops the run before the next OpenTofu command, including the
@@ -199,11 +205,11 @@ folder with plain `tofu` and no cache gives the same result.
 opencurdle inspect
 ```
 
-Prints the evaluated configuration as JSON: the stacks folder, the OpenTofu
-version, the provider plugin cache folder, the envs, and every stack instance
-with its merged settings, params, labels, variables, providers, backend, app
-and secrets. Secret values appear as `${secret.<name>}`. Useful for finding
-out why a generated file looks the way it does, and for scripts:
+Prints the evaluated configuration as JSON: the stacks folder, the tool with
+its version and provider plugin cache folder, the envs, and every stack
+instance with its merged settings, params, labels, variables, providers,
+backend, app and secrets. Secret values appear as `${secret.<name>}`. Useful
+for finding out why a generated file looks the way it does, and for scripts:
 
 ```bash
 opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
@@ -215,5 +221,6 @@ opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 |---|---|---|
 | `OPENCURDLE_DIR` | every command | The configuration folder, when `--dir` is not given. See [Finding the configuration](#finding-the-configuration). |
 | `OPENCURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
+| `OPENCURDLE_TERRAFORM` | `init`, `plan`, `apply` | The Terraform executable, used instead with a [`terraform` block](/reference/configuration/#terraform). |
 | `TF_PLUGIN_CACHE_DIR` | `init`, `plan`, `apply` | When set, even to an empty value, OpenTofu uses it and opencurdle does not set up its [provider plugin cache](#provider-plugin-cache). |
 | `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |

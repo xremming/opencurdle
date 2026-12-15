@@ -6,8 +6,8 @@ import (
 	"regexp"
 )
 
-// pluginCacheVar is the environment variable that points OpenTofu, and
-// Terraform, at a shared provider plugin cache.
+// pluginCacheVar is the environment variable that points OpenTofu and
+// Terraform at a shared provider plugin cache.
 const pluginCacheVar = "TF_PLUGIN_CACHE_DIR"
 
 // pluginCacheDir returns the plugin cache folder that OpenTofu should run

@@ -9,6 +9,7 @@ var rootSchema = &hcl.BodySchema{
 	},
 	Blocks: []hcl.BlockHeaderSchema{
 		{Type: "opentofu"},
+		{Type: "terraform"},
 		{Type: "data", LabelNames: []string{"type", "name"}},
 		{Type: "locals"},
 		{Type: "defaults"},
@@ -21,7 +22,8 @@ var rootSchema = &hcl.BodySchema{
 	},
 }
 
-var opentofuSchema = &hcl.BodySchema{
+// toolSchema is the schema of the opentofu and terraform blocks.
+var toolSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
 		{Name: "version"},
 		{Name: "plugin_cache_dir"},

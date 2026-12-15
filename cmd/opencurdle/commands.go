@@ -291,9 +291,9 @@ func runAction(action runner.Action) func(opts *options) int {
 			return 1
 		}
 
-		tofu := os.Getenv("OPENCURDLE_TOFU")
-		if tofu == "" {
-			tofu = "tofu"
+		executable := os.Getenv("OPENCURDLE_TOFU")
+		if cfg.Tool.Name == config.ToolTerraform {
+			executable = os.Getenv("OPENCURDLE_TERRAFORM")
 		}
 
 		// Signals are handled by the runner, which stops between steps and
@@ -305,7 +305,7 @@ func runAction(action runner.Action) func(opts *options) int {
 
 		err = runner.Run(context.Background(), cfg, instances, action, runner.Options{
 			Signals:     sigs,
-			Tofu:        tofu,
+			Executable:  executable,
 			AutoApprove: opts.autoApprove,
 			Environ:     os.Environ(),
 			Stdin:       opts.stdin,

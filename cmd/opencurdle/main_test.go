@@ -241,6 +241,42 @@ func TestPlanCommand(t *testing.T) {
 	}
 }
 
+func TestTerraformCommand(t *testing.T) {
+	dir := t.TempDir()
+	src := "terraform {}\nenv \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls.log")
+	for name, script := range map[string]string{
+		"terraform": "#!/bin/sh\necho \"terraform $1\" >> \"" + log + "\"\n",
+		"tofu":      "#!/bin/sh\necho \"tofu $1\" >> \"" + log + "\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("OPENCURDLE_TOFU", filepath.Join(bin, "tofu"))
+	t.Setenv("OPENCURDLE_TERRAFORM", filepath.Join(bin, "terraform"))
+
+	code, stdout, stderr := runCommand(t, "init", "--dir", dir)
+	if code != 0 {
+		t.Fatalf("init: code %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, `Running "terraform init -input=false" for dev/app`) {
+		t.Errorf("stdout = %q", stdout)
+	}
+	content, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "terraform init\n" {
+		t.Errorf("calls = %q", content)
+	}
+}
+
 func TestApplyFlags(t *testing.T) {
 	if code, _, stderr := runCommand(t, "plan", "--auto-approve"); code != 2 || !strings.Contains(stderr, "auto-approve") {
 		t.Errorf("plan -auto-approve: code %d, stderr %q", code, stderr)

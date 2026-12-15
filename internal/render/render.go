@@ -69,8 +69,8 @@ func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, 
 	root := map[string]any{"//": generatedComment}
 
 	terraform := map[string]any{}
-	if cfg.OpenTofu.Version != "" {
-		terraform["required_version"] = cfg.OpenTofu.Version
+	if cfg.Tool.Version != "" {
+		terraform["required_version"] = cfg.Tool.Version
 	}
 
 	if inst.Backend != nil {

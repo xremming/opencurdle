@@ -16,7 +16,8 @@ underscores and dashes.
 | Block or argument | Count | Description |
 |---|---|---|
 | [`stacks_dir`](#stacks_dir) | optional | Where stack folders are generated. |
-| [`opentofu`](#opentofu) | at most one | The required OpenTofu version. |
+| [`opentofu`](#opentofu) | at most one | Runs the stacks with OpenTofu, the default. |
+| [`terraform`](#terraform) | at most one | Runs the stacks with Terraform instead. |
 | [`data "json" "<name>"`](#data) | any | A JSON file to read. |
 | [`locals`](#locals) | any | Values derived from data and other locals. |
 | [`defaults`](#defaults) | at most one | The lowest layer of every stack instance. |
@@ -49,6 +50,26 @@ opentofu {
 |---|---|
 | `version` | Optional. A version constraint, written as `terraform.required_version`. Cannot reference any names. |
 | `plugin_cache_dir` | Optional. The [provider plugin cache](/reference/cli/#provider-plugin-cache) that `init`, `plan` and `apply` give OpenTofu, relative to the file that sets it. Defaults to `.terraform/plugin-cache` in the stacks folder; `""` turns the cache off. Cannot reference any names. |
+
+The block is optional: without an `opentofu` or a `terraform` block,
+opencurdle runs OpenTofu and generates no version constraint.
+
+### terraform
+
+```hcl
+terraform {
+  version = "~> 1.12"
+}
+```
+
+Makes `init`, `plan` and `apply` run Terraform instead of OpenTofu. It takes
+the same arguments as the [`opentofu` block](#opentofu), and a configuration
+can have only one of the two.
+
+Only the tool that runs the stacks changes: the generated files are the same
+and work with both. Provider sources without a registry host, such as
+`hashicorp/aws`, resolve against each tool's own registry, and a provider or
+feature that only one of the tools has works only with that tool.
 
 ### data
 

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -110,7 +111,7 @@ type state struct {
 	baseDir string
 
 	stacksDir string
-	opentofu  OpenTofu
+	tool      Tool
 
 	// pluginCacheDir is the plugin_cache_dir of the opentofu block, or nil
 	// without one.
@@ -207,7 +208,7 @@ func (st *state) load(files []*hcl.File) *Config {
 	// the first failing phase avoids follow-up errors about values that could
 	// not be computed.
 	phases := []func(){
-		func() { st.loadOpenTofu(blocks["opentofu"]) },
+		func() { st.loadTool(blocks["opentofu"], blocks["terraform"]) },
 		func() { st.loadData(blocks["data"]) },
 		func() { st.loadLocals(blocks["locals"]) },
 		func() { st.loadStacksDir(content.Attributes["stacks_dir"]) },
@@ -294,23 +295,41 @@ func (st *state) loadStacksDir(attr *hcl.Attribute) {
 	}
 }
 
-func (st *state) loadOpenTofu(blocks []*hcl.Block) {
+// loadTool reads the opentofu or terraform block, which chooses the tool that
+// runs the stacks. Without either, the tool is OpenTofu.
+func (st *state) loadTool(opentofu, terraform []*hcl.Block) {
+	// The first block in the files wins, so errors point at the later ones.
+	blocks := append(slices.Clone(opentofu), terraform...)
+	slices.SortStableFunc(blocks, func(a, b *hcl.Block) int {
+		return cmp.Or(cmp.Compare(a.DefRange.Filename, b.DefRange.Filename), cmp.Compare(a.DefRange.Start.Byte, b.DefRange.Start.Byte))
+	})
+
+	st.tool.Name = ToolOpenTofu
 	for i, block := range blocks {
 		if i > 0 {
-			st.errorf(block.DefRange.Ptr(), "Duplicate opentofu block",
-				"Only one opentofu block is allowed. Another one was already defined at %s.", blocks[0].DefRange)
+			first := blocks[0]
+			if block.Type == first.Type {
+				st.errorf(block.DefRange.Ptr(), "Duplicate "+block.Type+" block",
+					"Only one %s block is allowed. Another one was already defined at %s.", block.Type, first.DefRange)
+			} else {
+				st.errorf(block.DefRange.Ptr(), "Conflicting tool blocks",
+					"A configuration is run either by OpenTofu or by Terraform, and the %s block at %s already chose %s.",
+					first.Type, first.DefRange, Tool{Name: first.Type}.DisplayName())
+			}
 			continue
 		}
 
-		content, diags := block.Body.Content(opentofuSchema)
+		st.tool.Name = block.Type
+		scope := noRefScope.with("the " + block.Type + " block")
+		content, diags := block.Body.Content(toolSchema)
 		st.diags = append(st.diags, diags...)
 		if attr := content.Attributes["version"]; attr != nil {
-			version, diags := evalString(attr, st.globalContext(nil), noRefScope.with("the opentofu block"))
+			version, diags := evalString(attr, st.globalContext(nil), scope)
 			st.diags = append(st.diags, diags...)
-			st.opentofu.Version = version
+			st.tool.Version = version
 		}
 		if attr := content.Attributes["plugin_cache_dir"]; attr != nil {
-			dir, diags := evalString(attr, st.globalContext(nil), noRefScope.with("the opentofu block"))
+			dir, diags := evalString(attr, st.globalContext(nil), scope)
 			st.diags = append(st.diags, diags...)
 			if diags.HasErrors() {
 				continue

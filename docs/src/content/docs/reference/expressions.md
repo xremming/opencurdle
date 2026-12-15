@@ -30,7 +30,7 @@ known by then:
 
 | Where | Can use |
 |---|---|
-| `opentofu` block, data source `path` | nothing |
+| `opentofu` and `terraform` blocks, data source `path` | nothing |
 | `locals` | `local`, `data` |
 | `stacks_dir`, env `name` and `description`, provider `source` and `version`, secret source `command` | `local`, `data` |
 | env `after`, stack `envs` | `local`, `data`, `envs` (without `stacks`) |
