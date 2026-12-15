@@ -1,6 +1,6 @@
 # Multi-env example
 
-A realistic opencurdle setup for a made-up company, Acme. It is also the
+A realistic OpenCurdle setup for a made-up company, Acme. It is also the
 generator's acceptance test: the committed `stacks/` folder is the expected
 output, and CI fails when generating it again gives a different result.
 
@@ -32,17 +32,17 @@ output, and CI fails when generating it again gives a different result.
 From the repository root:
 
 ```bash
-go run ./cmd/opencurdle list --dir examples/multi-env
-go run ./cmd/opencurdle graph --dir examples/multi-env prod/api | dot -Tsvg > graph.svg
-go run ./cmd/opencurdle check --dir examples/multi-env
+go run ./cmd/curdle list --dir examples/multi-env
+go run ./cmd/curdle graph --dir examples/multi-env prod/api | dot -Tsvg > graph.svg
+go run ./cmd/curdle check --dir examples/multi-env
 ```
 
 After an intended change to the generator or to this configuration, update the
 expected output with:
 
 ```bash
-go run ./cmd/opencurdle generate --dir examples/multi-env
+go run ./cmd/curdle generate --dir examples/multi-env
 ```
 
 Every folder under `stacks/` is plain OpenTofu: it works with `tofu` alone,
-without opencurdle.
+without OpenCurdle.

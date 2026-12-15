@@ -259,7 +259,7 @@ type OutputRead struct {
 // configuration values, so a placeholder is not confused with text a user
 // wrote.
 const (
-	placeholderPrefix = "\x00opencurdle-"
+	placeholderPrefix = "\x00curdle-"
 	placeholderSuffix = "\x00"
 	secretKind        = "secret:"
 	outputKind        = "output:"

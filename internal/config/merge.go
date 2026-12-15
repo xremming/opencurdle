@@ -16,7 +16,7 @@ var singletonBlocks = map[string]bool{
 	"backend": true,
 }
 
-// mergedBody presents several bodies as one, applying opencurdle's layering
+// mergedBody presents several bodies as one, applying OpenCurdle's layering
 // rules: attributes from higher layers replace those from lower layers
 // entirely, and blocks with the same type and labels merge recursively.
 //

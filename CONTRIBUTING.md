@@ -1,4 +1,4 @@
-# Contributing to opencurdle
+# Contributing to OpenCurdle
 
 ## Tools
 
@@ -56,7 +56,7 @@ generator or to the example's configuration, regenerate it and review the
 diff:
 
 ```bash
-go run ./cmd/opencurdle generate --dir examples/multi-env
+go run ./cmd/curdle generate --dir examples/multi-env
 ```
 
 ## Style

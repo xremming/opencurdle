@@ -154,8 +154,8 @@ func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type)
 // Placeholders appear in HCL's messages as quoted strings, with their NUL
 // bytes escaped.
 var (
-	quotedSecretPlaceholder = regexp.MustCompile(`\\x00opencurdle-secret:(.*?)\\x00`)
-	quotedOutputPlaceholder = regexp.MustCompile(`\\x00opencurdle-output:([^/]*)/(.*?)\\x01(.*?)\\x00`)
+	quotedSecretPlaceholder = regexp.MustCompile(`\\x00curdle-secret:(.*?)\\x00`)
+	quotedOutputPlaceholder = regexp.MustCompile(`\\x00curdle-output:([^/]*)/(.*?)\\x01(.*?)\\x00`)
 )
 
 // readablePlaceholders replaces the placeholders in a diagnostic's detail

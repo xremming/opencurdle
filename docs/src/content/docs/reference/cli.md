@@ -1,14 +1,14 @@
 ---
 title: Command line
-description: Every opencurdle command, its flags and its exit codes.
+description: Every OpenCurdle command, its flags and its exit codes.
 ---
 
 ```text
-opencurdle <command> [filters] [flags]
+curdle <command> [filters] [flags]
 ```
 
-Running `opencurdle` without a command, or `opencurdle help`, prints the list
-of commands. `opencurdle <command> --help` describes one command.
+Running `curdle` without a command, or `curdle help`, prints the list
+of commands. `curdle <command> --help` describes one command.
 
 ## Global flags
 
@@ -21,16 +21,16 @@ of commands. `opencurdle <command> --help` describes one command.
 The configuration folder is, in this order:
 
 1. the `--dir` flag;
-2. the `OPENCURDLE_DIR` environment variable;
+2. the `CURDLE_DIR` environment variable;
 3. the first folder found by searching upwards from the current folder.
 
 The search looks at the current folder and then at each parent folder, and
 stops at the first one that has one of these:
 
-- **`opencurdle.hcl`**: the folder is the configuration. The other `.hcl`
+- **`curdle.hcl`**: the folder is the configuration. The other `.hcl`
   files next to it belong to the configuration too.
 
-- **`.opencurdle`** or **`.config/opencurdle.hcl`**: a pointer to the
+- **`.curdle`** or **`.config/curdle.hcl`**: a pointer to the
   configuration, usually at the root of a repository whose configuration is
   in a subfolder:
 
@@ -38,13 +38,13 @@ stops at the first one that has one of these:
   dir = "infra"
   ```
 
-  `dir` is a literal path, relative to the folder that holds `.opencurdle` or
-  the `.config` folder. It must lead to a folder with `opencurdle.hcl`. A
+  `dir` is a literal path, relative to the folder that holds `.curdle` or
+  the `.config` folder. It must lead to a folder with `curdle.hcl`. A
   folder can have only one of the two pointer files.
 
 The search stops at the root of the repository, the first folder with a
 `.git` entry, and at the root of the filesystem. With a pointer at the
-repository root, opencurdle works from every folder of the repository,
+repository root, OpenCurdle works from every folder of the repository,
 including the generated stack folders. Shell completion uses the same search.
 
 Paths in the output, such as file names in errors, are relative to the
@@ -77,27 +77,27 @@ except those whose stack sets `include_with_dependents = true`. The
 `--with-deps` flag selects every dependency, direct or indirect. See
 [Selecting instances](/concepts/dependencies/#selecting-instances).
 
-Shell completion, set up with `opencurdle completion <shell>`, completes
+Shell completion, set up with `curdle completion <shell>`, completes
 filters from the configuration.
 
 ## generate
 
 ```text
-opencurdle generate
+curdle generate
 ```
 
 Writes the [generated files](/reference/generated-files/) of every stack
 instance into the stacks folder. Files whose content did not change are left
 untouched, so their modification times stay the same.
 
-`generate` warns about folders that opencurdle generated earlier but that no
+`generate` warns about folders that OpenCurdle generated earlier but that no
 stack instance matches any more. It never deletes them, because they may
 still describe real infrastructure.
 
 ## check
 
 ```text
-opencurdle check
+curdle check
 ```
 
 Compares what `generate` would write with the stacks folder, without writing
@@ -108,7 +108,7 @@ integration](/guides/continuous-integration/).
 ## list
 
 ```text
-opencurdle list [filters] [--with-deps]
+curdle list [filters] [--with-deps]
 ```
 
 Prints the selected stack instances one per line, in the order `init`, `plan`
@@ -117,7 +117,7 @@ and `apply` would run them.
 ## graph
 
 ```text
-opencurdle graph [filters] [--with-deps]
+curdle graph [filters] [--with-deps]
 ```
 
 Prints the dependency graph in [Graphviz](https://graphviz.org)'s DOT
@@ -127,15 +127,15 @@ a double border. With filters, the selected instances are highlighted and the
 others are grey.
 
 ```bash
-opencurdle graph prod/api | dot -Tsvg > graph.svg
+curdle graph prod/api | dot -Tsvg > graph.svg
 ```
 
 ## init, plan and apply
 
 ```text
-opencurdle init  [filters] [--with-deps]
-opencurdle plan  [filters] [--with-deps]
-opencurdle apply [filters] [--with-deps] [--auto-approve]
+curdle init  [filters] [--with-deps]
+curdle plan  [filters] [--with-deps]
+curdle apply [filters] [--with-deps] [--auto-approve]
 ```
 
 These commands run OpenTofu, or Terraform with a [`terraform`
@@ -160,7 +160,7 @@ stack instances:
    With a `terraform` block, every command runs `terraform` instead of
    `tofu`.
 
-4. The run stops at the first command that fails, and opencurdle exits with
+4. The run stops at the first command that fails, and OpenCurdle exits with
    status 1.
 
 Without `--auto-approve`, `apply` runs interactively and OpenTofu asks for
@@ -175,8 +175,8 @@ instance in the same run, it first prints a note: the reading instance's plan
 is based on the other instance's current state, so it does not show the
 changes planned for it.
 
-OpenTofu is the `OPENCURDLE_TOFU` environment variable if it is set, and
-`tofu` from `PATH` otherwise. Terraform is `OPENCURDLE_TERRAFORM` or
+OpenTofu is the `CURDLE_TOFU` environment variable if it is set, and
+`tofu` from `PATH` otherwise. Terraform is `CURDLE_TERRAFORM` or
 `terraform` from `PATH`.
 
 Pressing Ctrl-C lets the current OpenTofu command handle the interruption as
@@ -188,13 +188,13 @@ on to the running OpenTofu process.
 
 By default, `tofu init` downloads every provider into the stack folder's own
 `.terraform` folder, so stacks that use the same provider each download it
-again. opencurdle therefore runs OpenTofu with `TF_PLUGIN_CACHE_DIR` set to a
+again. OpenCurdle therefore runs OpenTofu with `TF_PLUGIN_CACHE_DIR` set to a
 cache shared by all stacks, `.terraform/plugin-cache` in the stacks folder,
 and creates that folder first. Set
 [`plugin_cache_dir`](/reference/configuration/#opentofu) in the `opentofu`
 block to use another folder or to turn the cache off.
 
-A cache you set up yourself is never replaced. opencurdle leaves the
+A cache you set up yourself is never replaced. OpenCurdle leaves the
 variable alone when it is already set, when a CLI configuration file sets
 `plugin_cache_dir`, and for stack instances whose `environment` block sets
 `TF_PLUGIN_CACHE_DIR`.
@@ -208,7 +208,7 @@ folder with plain `tofu` and no cache gives the same result.
 ## inspect
 
 ```text
-opencurdle inspect
+curdle inspect
 ```
 
 Prints the evaluated configuration as JSON: the stacks folder, the tool with
@@ -218,15 +218,15 @@ backend, app and secrets. Secret values appear as `${secret.<name>}`. Useful
 for finding out why a generated file looks the way it does, and for scripts:
 
 ```bash
-opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
+curdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 ```
 
 ## Environment variables
 
 | Variable | Used by | Description |
 |---|---|---|
-| `OPENCURDLE_DIR` | every command | The configuration folder, when `--dir` is not given. See [Finding the configuration](#finding-the-configuration). |
-| `OPENCURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
-| `OPENCURDLE_TERRAFORM` | `init`, `plan`, `apply` | The Terraform executable, used instead with a [`terraform` block](/reference/configuration/#terraform). |
-| `TF_PLUGIN_CACHE_DIR` | `init`, `plan`, `apply` | When set, even to an empty value, OpenTofu uses it and opencurdle does not set up its [provider plugin cache](#provider-plugin-cache). |
+| `CURDLE_DIR` | every command | The configuration folder, when `--dir` is not given. See [Finding the configuration](#finding-the-configuration). |
+| `CURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
+| `CURDLE_TERRAFORM` | `init`, `plan`, `apply` | The Terraform executable, used instead with a [`terraform` block](/reference/configuration/#terraform). |
+| `TF_PLUGIN_CACHE_DIR` | `init`, `plan`, `apply` | When set, even to an empty value, OpenTofu uses it and OpenCurdle does not set up its [provider plugin cache](#provider-plugin-cache). |
 | `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |

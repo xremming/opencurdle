@@ -30,7 +30,7 @@ func loadSource(t *testing.T, src string) *config.Config {
 	t.Helper()
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte(src), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -342,7 +342,7 @@ func TestWriteDOT(t *testing.T) {
 	}
 	out := first.String()
 	for _, want := range []string{
-		"digraph opencurdle {",
+		"digraph curdle {",
 		`subgraph "cluster_prod" {`,
 		`"prod/network" -> "prod/database";`,
 		`[ltail="cluster_staging", lhead="cluster_prod", style=dashed]`,

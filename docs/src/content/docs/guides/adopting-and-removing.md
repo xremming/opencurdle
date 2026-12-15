@@ -1,15 +1,15 @@
 ---
-title: Adopting and removing opencurdle
-description: Add opencurdle to an existing OpenTofu repository one stack at a time, and remove it again without losing anything.
+title: Adopting and removing OpenCurdle
+description: Add OpenCurdle to an existing OpenTofu repository one stack at a time, and remove it again without losing anything.
 ---
 
-opencurdle is designed so that adding it to a project and removing it from one
+OpenCurdle is designed so that adding it to a project and removing it from one
 are both small, safe changes. The generated folders are plain OpenTofu, and
-nothing in them depends on opencurdle being installed.
+nothing in them depends on OpenCurdle being installed.
 
 ## Adopting it in an existing repository
 
-You do not need to convert everything at once. opencurdle only touches the
+You do not need to convert everything at once. OpenCurdle only touches the
 two files it generates in each stack folder, `config.tf.json` and
 `variables.auto.tfvars.json`, and leaves every other file alone.
 
@@ -20,11 +20,11 @@ two files it generates in each stack folder, `config.tf.json` and
 
 2. **Generate into the existing folders.** A stack does not need an app, so
    the existing `.tf` files can stay where they are. Remove only the blocks
-   opencurdle now generates, such as the backend, `required_providers` and
+   OpenCurdle now generates, such as the backend, `required_providers` and
    provider blocks, because OpenTofu does not allow them twice. See [OpenTofu
    files in stack folders](/concepts/stack-files/).
 
-3. **Plan.** `opencurdle plan /<stack>` should show no changes. If it does,
+3. **Plan.** `curdle plan /<stack>` should show no changes. If it does,
    compare the generated configuration with the old one, adjust the
    configuration and generate again.
 
@@ -34,25 +34,25 @@ Moving a stack's resources into an [app](/concepts/apps/) is a separate,
 later step, and only worth it when several envs can share the app. Stacks
 that exist once, or that differ between envs, can keep their `.tf` files.
 
-`opencurdle inspect` prints the fully merged settings of every instance as
+`curdle inspect` prints the fully merged settings of every instance as
 JSON, which helps when a generated file does not look the way you expect.
 
 ### Comparing with another generator
 
 If the existing folders come from another generator, the test
-`TestCompareWithExistingOutput` in the opencurdle repository compares
-opencurdle's output for your configuration with the existing files as JSON,
+`TestCompareWithExistingOutput` in the OpenCurdle repository compares
+OpenCurdle's output for your configuration with the existing files as JSON,
 and lists every difference by its JSON pointer. It runs only when
-`OPENCURDLE_COMPARE_CONFIG` is set:
+`CURDLE_COMPARE_CONFIG` is set:
 
 ```bash
-OPENCURDLE_COMPARE_CONFIG=/path/to/infra \
-  go test ./cmd/opencurdle -run TestCompareWithExistingOutput
+CURDLE_COMPARE_CONFIG=/path/to/infra \
+  go test ./cmd/curdle -run TestCompareWithExistingOutput
 ```
 
-- `OPENCURDLE_COMPARE_STACKS` is the folder with the existing files. It
+- `CURDLE_COMPARE_STACKS` is the folder with the existing files. It
   defaults to the configuration's stacks folder.
-- `OPENCURDLE_COMPARE_DIFFERENCES` is a JSON file of intended differences,
+- `CURDLE_COMPARE_DIFFERENCES` is a JSON file of intended differences,
   each with a `file` and a `path` glob pattern and a `reason`. It defaults to
   `compare-differences.json` in the configuration folder, if that exists.
   Entries that match nothing fail the test, so the list stays exact. In the
@@ -72,10 +72,10 @@ OPENCURDLE_COMPARE_CONFIG=/path/to/infra \
 
 ## Removing it
 
-To stop using opencurdle:
+To stop using OpenCurdle:
 
-1. Run `opencurdle check` to make sure the generated files are up to date.
-2. Delete the opencurdle configuration (the `.hcl` files).
+1. Run `curdle check` to make sure the generated files are up to date.
+2. Delete the OpenCurdle configuration (the `.hcl` files).
 3. Keep the generated folders. They are ordinary OpenTofu configuration and
    keep working with the same state.
 
@@ -83,20 +83,20 @@ From then on, edit the folders by hand. You may want to convert the JSON
 files to `.tf` files and remove the `"//"` comment that asks people not to
 edit them.
 
-If you used opencurdle to run OpenTofu, remember what it did for you: it set
+If you used OpenCurdle to run OpenTofu, remember what it did for you: it set
 the variables of `environment` blocks and `TF_VAR_<secret>` variables from your
 secret sources. See [Running without
-opencurdle](/concepts/providers-and-secrets/#running-without-opencurdle).
+OpenCurdle](/concepts/providers-and-secrets/#running-without-opencurdle).
 
 ## Removing a stack instance
 
 When a stack is removed from the configuration, or an env from a stack's
-`envs`, opencurdle does not delete its folder, because the folder may still
+`envs`, OpenCurdle does not delete its folder, because the folder may still
 describe real infrastructure. `generate` warns about it and `check` fails
 until the folder is gone:
 
 ```text
-Warning: stacks/dev_cache was generated by opencurdle but matches no stack instance.
+Warning: stacks/dev_cache was generated by OpenCurdle but matches no stack instance.
 ```
 
 Destroy the resources or move their state first, then delete the folder.

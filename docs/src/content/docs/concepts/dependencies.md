@@ -83,7 +83,7 @@ the dependency graph:
 Instances are grouped into layers: an instance without dependencies is in
 layer 0, and every other instance is one layer above its highest dependency.
 Instances run layer by layer, and alphabetically by ID within a layer.
-`opencurdle list` prints this order, and `opencurdle graph` draws the graph.
+`curdle list` prints this order, and `curdle graph` draws the graph.
 
 `init`, `plan` and `apply` currently run one stack instance at a time, and
 stop at the first failure.
@@ -109,7 +109,7 @@ stack "projects" {
 }
 ```
 
-With `prod` after `global`, `opencurdle plan prod/api` plans
+With `prod` after `global`, `curdle plan prod/api` plans
 `global/projects` first, then `prod/api`, but not the other instances between
 them.
 
@@ -150,7 +150,7 @@ always the ones `needs` lists. When an [override](/concepts/layers/) removes
 a stack from `needs`, the outputs of that stack cannot be used in that env
 either.
 
-The values are only known once the other stack is applied, so opencurdle
+The values are only known once the other stack is applied, so OpenCurdle
 does not read them itself. It writes a `terraform_remote_state` data source
 into the generated files, which reads the other instance's state with that
 instance's backend configuration, and refers to the output through it:
@@ -164,7 +164,7 @@ keeps its state in its own folder, and the data source reads it from there.
 
 - The other stack must have the output in its root module: listed in its
   app's [`outputs`](/concepts/apps/#outputs) block, or declared in an
-  [OpenTofu file in its folder](/concepts/stack-files/). opencurdle does not
+  [OpenTofu file in its folder](/concepts/stack-files/). OpenCurdle does not
   check the name; OpenTofu reports a missing output when it plans.
 - An output can be used as it is, inserted into a string, or narrowed with
   attribute and index steps whose keys are written out, such as
@@ -178,7 +178,7 @@ keeps its state in its own folder, and the data source reads it from there.
 A plan reads the current state of the stacks whose outputs it uses. When a
 plan covers a stack and a stack whose outputs it reads, the reading stack's
 plan does not see the changes planned for the other one, and it fails if the
-other one has never been applied. `opencurdle plan` prints a note when this
+other one has never been applied. `curdle plan` prints a note when this
 happens. `apply` is not affected, because it applies each instance before it
 plans the next.
 :::

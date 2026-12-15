@@ -11,15 +11,15 @@ import (
 	"github.com/hashicorp/hcl/v2"
 )
 
-// MarkerFile is the file that marks a folder as an opencurdle configuration.
+// MarkerFile is the file that marks a folder as an OpenCurdle configuration.
 // Every .hcl file next to it belongs to the configuration.
-const MarkerFile = "opencurdle.hcl"
+const MarkerFile = "curdle.hcl"
 
 // pointerFiles are the files, relative to a folder, that point to a
 // configuration elsewhere: the plain dotfile and the .config folder of the
 // dotconfig convention. Neither ends in .hcl at the top level, so a pointer is
 // never loaded as part of a configuration.
-var pointerFiles = []string{".opencurdle", filepath.Join(".config", "opencurdle.hcl")}
+var pointerFiles = []string{".curdle", filepath.Join(".config", "curdle.hcl")}
 
 var pointerSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
@@ -62,7 +62,7 @@ func (l *Loader) FindDir(start string) (string, hcl.Diagnostics) {
 		parent := filepath.Dir(dir)
 		if exists(filepath.Join(dir, ".git")) || parent == dir {
 			return "", errorDiag("No configuration found",
-				"No folder from %s up to %s has %s, %s or %s. Run opencurdle inside the configuration folder, add a pointer file, or name the folder with --dir.",
+				"No folder from %s up to %s has %s, %s or %s. Run curdle inside the configuration folder, add a pointer file, or name the folder with --dir.",
 				from, dir, MarkerFile, pointerFiles[0], pointerFiles[1])
 		}
 		dir = parent

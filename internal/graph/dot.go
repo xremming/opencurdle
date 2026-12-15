@@ -16,7 +16,7 @@ import (
 // are grey. Stacks that set include_with_dependents have a double border.
 func (g *Graph) WriteDOT(w io.Writer, selected []string) error {
 	var b strings.Builder
-	b.WriteString("digraph opencurdle {\n")
+	b.WriteString("digraph curdle {\n")
 	b.WriteString("  compound=true;\n")
 	b.WriteString("  rankdir=LR;\n")
 	b.WriteString("  node [shape=box];\n")

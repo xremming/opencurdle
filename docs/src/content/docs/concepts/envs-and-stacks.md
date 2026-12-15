@@ -3,7 +3,7 @@ title: Envs and stacks
 description: Envs are deployment targets, stacks are pieces of infrastructure, and every stack becomes one instance per env.
 ---
 
-opencurdle's model has three parts: **envs**, **stacks** and the **stack
+OpenCurdle's model has three parts: **envs**, **stacks** and the **stack
 instances** that combine them.
 
 ## Envs
@@ -71,9 +71,9 @@ stack "database" {
 
 ## Stack instances
 
-opencurdle expands every stack into one instance per env in its `envs`. The
+OpenCurdle expands every stack into one instance per env in its `envs`. The
 instance's ID is `<env>/<stack>`, such as `prod/database`. IDs are what you
-use in [filters](/reference/cli/#filters), and what errors and `opencurdle list`
+use in [filters](/reference/cli/#filters), and what errors and `curdle list`
 show.
 
 Each instance gets its settings by merging four layers: `defaults`, its env,

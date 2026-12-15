@@ -1,4 +1,4 @@
-# Every tool used to build, lint and test opencurdle, pinned once. The git
+# Every tool used to build, lint and test OpenCurdle, pinned once. The git
 # hooks (lefthook.yml) and CI (.github/workflows/ci.yml) run the tasks below,
 # so a local run checks exactly what CI checks.
 
@@ -53,7 +53,7 @@ run = "go test -race ./..."
 
 [tasks."check:example"]
 description = "Check that the example's committed generated files are up to date."
-run = "go run ./cmd/opencurdle check --dir examples/multi-env"
+run = "go run ./cmd/curdle check --dir examples/multi-env"
 
 [tasks."docs:build"]
 description = "Build the documentation site, which also checks its links."

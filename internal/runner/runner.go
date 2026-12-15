@@ -48,7 +48,7 @@ type Options struct {
 	// Display shortens paths for messages. It may be nil.
 	Display func(path string) string
 
-	// Signals delivers the signals opencurdle received. After any of them
+	// Signals delivers the signals OpenCurdle received. After any of them
 	// the run stops before its next step. Every signal except os.Interrupt
 	// is also forwarded to the running OpenTofu process. An interrupt from
 	// Ctrl-C already reaches OpenTofu through the terminal, and a second one
@@ -125,7 +125,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 				return err
 			}
 			if received := sig.received(); received != nil {
-				return fmt.Errorf("stopped before running %s, because opencurdle received %s", inst.ID, received)
+				return fmt.Errorf("stopped before running %s, because OpenCurdle received %s", inst.ID, received)
 			}
 			fmt.Fprintf(opts.Stdout, "\nRunning \"%s %s\" for %s in %s.\n", tool.Command(), strings.Join(args, " "), inst.ID, display(dir))
 			if err := runTool(dir, args, environs[inst.ID], opts, sig); err != nil {

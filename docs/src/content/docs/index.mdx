@@ -1,14 +1,14 @@
 ---
-title: opencurdle
+title: OpenCurdle
 description: Generate self-contained OpenTofu stacks for many environments from one HCL configuration.
 template: splash
 hero:
-  tagline: Describe your environments and stacks once in HCL. opencurdle generates a plain OpenTofu root module for every stack in every environment, and runs them in the right order.
+  tagline: Describe your environments and stacks once in HCL. OpenCurdle generates a plain OpenTofu root module for every stack in every environment, and runs them in the right order.
   actions:
     - text: Get started
       link: /start-here/getting-started/
       icon: right-arrow
-    - text: Why opencurdle?
+    - text: Why OpenCurdle?
       link: /start-here/introduction/
       variant: minimal
 ---
@@ -18,7 +18,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 <CardGrid>
     <Card title="Plain OpenTofu output" icon="document">
         Every generated folder is an ordinary OpenTofu root module. You can `cd`
-        into it and run `tofu` without opencurdle installed.
+        into it and run `tofu` without OpenCurdle installed.
     </Card>
     <Card title="Layers instead of copies" icon="seti:config">
         Defaults, environments, stacks and per-environment overrides merge into

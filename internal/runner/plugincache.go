@@ -30,7 +30,7 @@ func pluginCacheDir(configured string, env map[string]string) string {
 
 // pluginCacheSetting matches a plugin_cache_dir argument in HCL or JSON. A
 // match inside a block or a block comment is a false positive, which only
-// means that opencurdle leaves the cache to the user.
+// means that OpenCurdle leaves the cache to the user.
 var pluginCacheSetting = regexp.MustCompile(`(?m)(^|[{,])\s*"?plugin_cache_dir"?\s*[=:]`)
 
 // cliConfigSetsPluginCache reports whether a CLI configuration file that

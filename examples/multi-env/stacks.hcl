@@ -77,7 +77,7 @@ stack "monitoring" {
     source = "./apps/monitoring"
 
     # The module fills in the placeholders itself, so they must reach it as
-    # written: "$${" keeps opencurdle and OpenTofu from interpolating them.
+    # written: "$${" keeps OpenCurdle and OpenTofu from interpolating them.
     alert_template = "Alert in $${env}: $${summary}"
     watched_envs   = ["dev", "staging", "prod"]
   }

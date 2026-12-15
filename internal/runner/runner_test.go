@@ -59,7 +59,7 @@ func newHarness(t *testing.T, src string, extraEnv ...string) *harness {
 	secrets := h.writeScript("secrets", fakeSecrets)
 
 	src = strings.ReplaceAll(src, "SECRETS", secrets)
-	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte(src), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,7 +362,7 @@ func TestMissingTofu(t *testing.T) {
 func TestTerraform(t *testing.T) {
 	h := newHarness(t, "terraform {}\n"+twoEnvs)
 	h.writeScript("terraform", fakeTofu)
-	// The tool's command is looked up in PATH, which opencurdle reads from
+	// The tool's command is looked up in PATH, which OpenCurdle reads from
 	// its own environment.
 	t.Setenv("PATH", h.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 

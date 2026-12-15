@@ -1,9 +1,9 @@
 ---
 title: Expressions
-description: The names and functions available in opencurdle expressions, and where each name can be used.
+description: The names and functions available in OpenCurdle expressions, and where each name can be used.
 ---
 
-opencurdle uses HCL expressions, the same syntax as OpenTofu: string
+OpenCurdle uses HCL expressions, the same syntax as OpenTofu: string
 templates, conditionals, `for` expressions, splats and function calls.
 
 ## Names

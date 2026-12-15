@@ -38,7 +38,7 @@ func loadSource(t *testing.T, src string) *config.Config {
 	t.Helper()
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte(src), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

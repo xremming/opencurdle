@@ -104,7 +104,7 @@ var reservedVariableNames = map[string]bool{
 	"version":    true,
 }
 
-// appSchema holds the arguments of an app block that opencurdle itself uses.
+// appSchema holds the arguments of an app block that OpenCurdle itself uses.
 // Every other attribute is an argument of the app module, as in an OpenTofu
 // module block.
 var appSchema = &hcl.BodySchema{

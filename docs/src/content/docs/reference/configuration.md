@@ -1,9 +1,9 @@
 ---
 title: Configuration
-description: Every block and argument of the opencurdle configuration language.
+description: Every block and argument of the OpenCurdle configuration language.
 ---
 
-A configuration is a folder of `.hcl` files. opencurdle reads every `.hcl`
+A configuration is a folder of `.hcl` files. OpenCurdle reads every `.hcl`
 file directly in the folder, not in subfolders, and treats them as one
 configuration. How you split blocks between files is up to you.
 
@@ -52,7 +52,7 @@ opentofu {
 | `plugin_cache_dir` | Optional. The [provider plugin cache](/reference/cli/#provider-plugin-cache) that `init`, `plan` and `apply` give OpenTofu, relative to the file that sets it. Defaults to `.terraform/plugin-cache` in the stacks folder; `""` turns the cache off. Cannot reference any names. |
 
 The block is optional: without an `opentofu` or a `terraform` block,
-opencurdle runs OpenTofu and generates no version constraint.
+OpenCurdle runs OpenTofu and generates no version constraint.
 
 ### terraform
 

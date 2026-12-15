@@ -165,7 +165,7 @@ its `alias` argument:
 ### Passing aliases to the app
 
 OpenTofu never passes aliased configurations to a module by itself. When a
-stack lists aliases, opencurdle passes them to its [app](/concepts/apps/)
+stack lists aliases, OpenCurdle passes them to its [app](/concepts/apps/)
 under their own addresses, and the app keeps inheriting the default
 configurations:
 
@@ -289,7 +289,7 @@ declares that variable as sensitive:
 }
 ```
 
-When opencurdle runs OpenTofu, it reads the secret and passes it as
+When OpenCurdle runs OpenTofu, it reads the secret and passes it as
 `TF_VAR_identity_admin_password`.
 
 ### Secrets in environment variables
@@ -309,7 +309,7 @@ stack "dns" {
 }
 ```
 
-Nothing about this appears in the generated files. opencurdle sets
+Nothing about this appears in the generated files. OpenCurdle sets
 `CLOUDFLARE_API_TOKEN` on the OpenTofu process. Like `labels`, `environment`
 blocks merge key by key across layers, so `defaults` can set a variable for
 every stack. Environment variables also reach providers that a stack's own
@@ -333,13 +333,13 @@ Values already in your environment win:
   provider configuration and in environment variables, and the secret is not
   read.
 - If an environment variable from an `environment` block, such as
-  `CLOUDFLARE_API_TOKEN`, is already set, opencurdle leaves it alone and does
+  `CLOUDFLARE_API_TOKEN`, is already set, OpenCurdle leaves it alone and does
   not read the secrets in it.
 
-### Running without opencurdle
+### Running without OpenCurdle
 
 A generated folder works with plain `tofu`, but then you provide what
-opencurdle would have: the `TF_VAR_<secret>` variables for secrets in provider
+OpenCurdle would have: the `TF_VAR_<secret>` variables for secrets in provider
 configuration, and the variables of `environment` blocks.
 
 ```bash

@@ -17,7 +17,7 @@ same infrastructure with different settings.
 
 ## Stacks, apps and modules
 
-opencurdle separates three levels:
+OpenCurdle separates three levels:
 
 - A **stack** is what you deploy: a unit with its own state, expanded into one
   instance per env.
@@ -115,7 +115,7 @@ errors too; module arguments are always attributes.
 
 ### Literal `${` in arguments
 
-OpenTofu reads string values in module arguments as templates, so opencurdle
+OpenTofu reads string values in module arguments as templates, so OpenCurdle
 escapes `${` and `%{` in them. To pass a literal `${...}` placeholder to a
 module, write `$${...}` in HCL, as you would in OpenTofu:
 
@@ -128,13 +128,13 @@ app {
 
 The module receives `Alert in ${env}: ${summary}`. There is no way to write an
 OpenTofu expression such as `${var.x}` into an argument; arguments are always
-values that opencurdle computes when it generates the files.
+values that OpenCurdle computes when it generates the files.
 
 ## Providers
 
 The app inherits the stack's default provider configurations, as OpenTofu
 modules do. When the stack uses [provider
-aliases](/concepts/providers-and-secrets/#aliases), opencurdle passes them to
+aliases](/concepts/providers-and-secrets/#aliases), OpenCurdle passes them to
 the app explicitly, and the app's `providers` map can choose different
 names. See [Passing aliases to the
 app](/concepts/providers-and-secrets/#passing-aliases-to-the-app).

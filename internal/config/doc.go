@@ -1,4 +1,4 @@
-// Package config loads and evaluates opencurdle configurations.
+// Package config loads and evaluates OpenCurdle configurations.
 //
 // A configuration is a directory of .hcl files containing these top-level
 // blocks:

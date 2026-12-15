@@ -33,7 +33,7 @@ jobs:
             ~/.cache/go-build
             ~/go/pkg/mod
             ~/.cache/golangci-lint
-            ~/.cache/opencurdle/tofu-plugins
+            ~/.cache/curdle/tofu-plugins
           key: lint-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml', 'examples/multi-env/apps/**/*.tf') }}
           restore-keys: lint-${{ runner.os }}-
 

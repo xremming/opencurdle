@@ -41,7 +41,7 @@ func TestExample(t *testing.T) {
 	}
 
 	for _, problem := range compareStacks(t, files, cfg.StacksDir, nil) {
-		t.Errorf("%s; run \"go test ./cmd/opencurdle -run TestExample -update\" to accept intended changes", problem)
+		t.Errorf("%s; run \"go test ./cmd/curdle -run TestExample -update\" to accept intended changes", problem)
 	}
 
 	orphans, err := render.Orphans(cfg.StacksDir, files)
@@ -91,14 +91,14 @@ func TestExampleOrder(t *testing.T) {
 	}
 }
 
-// TestCompareWithExistingOutput compares opencurdle's output for a private
+// TestCompareWithExistingOutput compares OpenCurdle's output for a private
 // configuration with files another generator produced, to check a migration
-// without committing either. It only runs when OPENCURDLE_COMPARE_CONFIG
-// names the folder of the opencurdle configuration:
+// without committing either. It only runs when CURDLE_COMPARE_CONFIG
+// names the folder of the OpenCurdle configuration:
 //
-//   - OPENCURDLE_COMPARE_STACKS is the folder with the existing files. It
+//   - CURDLE_COMPARE_STACKS is the folder with the existing files. It
 //     defaults to the configuration's stacks folder.
-//   - OPENCURDLE_COMPARE_DIFFERENCES is a JSON file listing the intended
+//   - CURDLE_COMPARE_DIFFERENCES is a JSON file listing the intended
 //     differences, as objects with "file" and "path" glob patterns and a
 //     "reason". "file" matches paths relative to the stacks folder, and
 //     "path" matches JSON pointers, or "" for a file that only one side has.
@@ -106,9 +106,9 @@ func TestExampleOrder(t *testing.T) {
 //     if that exists. Entries that match nothing fail the test, so that the
 //     list stays exact.
 func TestCompareWithExistingOutput(t *testing.T) {
-	configDir := os.Getenv("OPENCURDLE_COMPARE_CONFIG")
+	configDir := os.Getenv("CURDLE_COMPARE_CONFIG")
 	if configDir == "" {
-		t.Skip("OPENCURDLE_COMPARE_CONFIG is not set")
+		t.Skip("CURDLE_COMPARE_CONFIG is not set")
 	}
 
 	cfg := loadConfig(t, configDir)
@@ -117,11 +117,11 @@ func TestCompareWithExistingOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stacksDir := os.Getenv("OPENCURDLE_COMPARE_STACKS")
+	stacksDir := os.Getenv("CURDLE_COMPARE_STACKS")
 	if stacksDir == "" {
 		stacksDir = cfg.StacksDir
 	}
-	differencesFile := os.Getenv("OPENCURDLE_COMPARE_DIFFERENCES")
+	differencesFile := os.Getenv("CURDLE_COMPARE_DIFFERENCES")
 	if differencesFile == "" {
 		if p := filepath.Join(configDir, "compare-differences.json"); fileExists(p) {
 			differencesFile = p
@@ -158,7 +158,7 @@ func TestCompareWithExistingOutput(t *testing.T) {
 	}
 }
 
-// allowance is an intended difference between opencurdle's output and the
+// allowance is an intended difference between OpenCurdle's output and the
 // existing files.
 type allowance struct {
 	File   string `json:"file"`

@@ -1,4 +1,4 @@
-// Command opencurdle generates and runs OpenTofu stacks from an HCL
+// Command curdle generates and runs OpenTofu stacks from an HCL
 // configuration.
 package main
 
@@ -16,17 +16,17 @@ import (
 	"github.com/xremming/opencurdle/internal/runner"
 )
 
-const rootLong = `opencurdle generates OpenTofu root configurations for every stack in every
+const rootLong = `OpenCurdle generates OpenTofu root configurations for every stack in every
 env from an HCL configuration, and runs OpenTofu for them in dependency order.
 A terraform block in the configuration makes it run Terraform instead.
 
 Every generated stack folder is plain configuration that works without
-opencurdle.
+OpenCurdle.
 
-The configuration is the folder named by --dir or OPENCURDLE_DIR. Without
-either, opencurdle searches upwards from the current folder, up to the
-repository root, for a folder with opencurdle.hcl, or for a .opencurdle or
-.config/opencurdle.hcl file whose dir argument names the configuration folder.`
+The configuration is the folder named by --dir or CURDLE_DIR. Without
+either, OpenCurdle searches upwards from the current folder, up to the
+repository root, for a folder with curdle.hcl, or for a .curdle or
+.config/curdle.hcl file whose dir argument names the configuration folder.`
 
 const filtersHelp = `
 Filters select stack instances: "prod/" selects every stack in the prod env,
@@ -38,8 +38,8 @@ when their stack sets include_with_dependents, or all of them with
 const runHelp = filtersHelp + `
 
 The generated files of the selected instances are updated first. OpenTofu
-comes from the OPENCURDLE_TOFU environment variable, or "tofu" from PATH.
-With a terraform block, Terraform comes from OPENCURDLE_TERRAFORM, or
+comes from the CURDLE_TOFU environment variable, or "tofu" from PATH.
+With a terraform block, Terraform comes from CURDLE_TERRAFORM, or
 "terraform" from PATH. The run stops at the first stack that fails. Secrets
 are read before OpenTofu or Terraform starts; a secret already set in the environment as TF_VAR_<name>, or as the
 environment variable that uses it, is not read again.`
@@ -83,7 +83,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case errors.As(err, &exit):
 		return exit.code
 	default:
-		fmt.Fprintf(stderr, "%s.\nRun \"opencurdle --help\" for usage.\n", capitalize(err.Error()))
+		fmt.Fprintf(stderr, "%s.\nRun \"curdle --help\" for usage.\n", capitalize(err.Error()))
 		return 2
 	}
 }
@@ -92,7 +92,7 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 	var dir string
 
 	root := &cobra.Command{
-		Use:   "opencurdle",
+		Use:   "curdle",
 		Short: "Generate and run OpenTofu stacks from an HCL configuration",
 		Long:  rootLong,
 

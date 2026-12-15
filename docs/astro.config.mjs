@@ -6,7 +6,7 @@ import starlightLinksValidator from 'starlight-links-validator';
 export default defineConfig({
 	integrations: [
 		starlight({
-			title: 'opencurdle',
+			title: 'OpenCurdle',
 			plugins: [starlightLinksValidator()],
 			description:
 				'Generate self-contained OpenTofu stacks for many environments from one HCL configuration.',

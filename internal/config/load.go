@@ -675,7 +675,7 @@ func (st *state) splitProviderBody(block *hcl.Block) (hcl.Body, string, bool) {
 				"A provider block only configures the provider. Set its %s in a required_provider block.", name)
 		default:
 			st.errorf(attr.NameRange.Ptr(), "Unsupported argument",
-				"opencurdle does not support %s in provider blocks.", name)
+				"OpenCurdle does not support %s in provider blocks.", name)
 		}
 	}
 	if !valid {

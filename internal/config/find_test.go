@@ -41,13 +41,13 @@ func writeTree(t *testing.T, files map[string]string) string {
 
 func TestFindDir(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		".git/":                        "",
-		".opencurdle":                  `dir = "infra"`,
-		"infra/opencurdle.hcl":         "",
-		"infra/apps/api/main.tf":       "",
-		"src/deep/folder/":             "",
-		"other/.config/opencurdle.hcl": `dir = "../infra"`,
-		"other/sub/":                   "",
+		".git/":                    "",
+		".curdle":                  `dir = "infra"`,
+		"infra/curdle.hcl":         "",
+		"infra/apps/api/main.tf":   "",
+		"src/deep/folder/":         "",
+		"other/.config/curdle.hcl": `dir = "../infra"`,
+		"other/sub/":               "",
 	})
 	infra := filepath.Join(root, "infra")
 
@@ -73,34 +73,34 @@ func TestFindDirErrors(t *testing.T) {
 	}{
 		{
 			name:    "nothing up to the repository root",
-			files:   map[string]string{"repo/.git/": "", "repo/a/b/": "", "opencurdle.hcl": ""},
+			files:   map[string]string{"repo/.git/": "", "repo/a/b/": "", "curdle.hcl": ""},
 			start:   "repo/a/b",
 			summary: "No configuration found",
 			detail:  "--dir",
 		},
 		{
 			name:    "pointer to a folder without a marker",
-			files:   map[string]string{".git/": "", ".opencurdle": `dir = "infra"`, "infra/main.hcl": ""},
+			files:   map[string]string{".git/": "", ".curdle": `dir = "infra"`, "infra/main.hcl": ""},
 			summary: "Invalid configuration pointer",
 		},
 		{
 			name: "two pointers",
 			files: map[string]string{
-				".git/":                  "",
-				".opencurdle":            `dir = "infra"`,
-				".config/opencurdle.hcl": `dir = "infra"`,
-				"infra/opencurdle.hcl":   "",
+				".git/":              "",
+				".curdle":            `dir = "infra"`,
+				".config/curdle.hcl": `dir = "infra"`,
+				"infra/curdle.hcl":   "",
 			},
 			summary: "Conflicting configuration pointers",
 		},
 		{
 			name:    "pointer without dir",
-			files:   map[string]string{".git/": "", ".opencurdle": `folder = "infra"`},
+			files:   map[string]string{".git/": "", ".curdle": `folder = "infra"`},
 			summary: "Missing required argument",
 		},
 		{
 			name:    "pointer with a reference",
-			files:   map[string]string{".git/": "", ".opencurdle": `dir = local.infra`},
+			files:   map[string]string{".git/": "", ".curdle": `dir = local.infra`},
 			summary: "Reference not allowed here",
 		},
 	}

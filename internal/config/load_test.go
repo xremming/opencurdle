@@ -125,7 +125,7 @@ func TestLoadTool(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": tt.src + `env "dev" {}`})
+			cfg, diags, loader := loadSource(t, map[string]string{"curdle.hcl": tt.src + `env "dev" {}`})
 			if diags.HasErrors() {
 				t.Fatalf("loading failed:\n%s", formatDiags(loader, diags))
 			}
@@ -346,7 +346,7 @@ func variableValues(vars map[string]*Variable) map[string]cty.Value {
 // the attributes that identify stacks or envs must not change what a
 // reference to the provider is.
 func TestProviderAliasesNamedLikeOtherKinds(t *testing.T) {
-	cfg, diags, _ := loadSource(t, map[string]string{"opencurdle.hcl": `
+	cfg, diags, _ := loadSource(t, map[string]string{"curdle.hcl": `
 env "dev" {}
 
 required_provider "aws" {

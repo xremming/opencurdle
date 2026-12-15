@@ -8,7 +8,7 @@ end up in different places:
 
 | Block | What it is | Read as | Written to generated files |
 |---|---|---|---|
-| `params { }` | opencurdle's own data | `params.<name>` | no, only where you use it |
+| `params { }` | OpenCurdle's own data | `params.<name>` | no, only where you use it |
 | `labels { }` | string metadata, merged key by key | `stack.labels` | no, only where you use it |
 | `variables { }`, `variable "<name>" { }` | OpenTofu root variables | `var.<name>` in OpenTofu | yes |
 

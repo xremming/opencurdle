@@ -1,12 +1,12 @@
 ---
 title: Introduction
-description: What opencurdle is, the problem it solves, and the principles it follows.
+description: What OpenCurdle is, the problem it solves, and the principles it follows.
 ---
 
-opencurdle generates [OpenTofu](https://opentofu.org) configuration for
+OpenCurdle generates [OpenTofu](https://opentofu.org) configuration for
 infrastructure that is deployed to several environments. The configuration
 works with [Terraform](https://developer.hashicorp.com/terraform) too, and
-opencurdle can [run either](/reference/configuration/#terraform).
+OpenCurdle can [run either](/reference/configuration/#terraform).
 
 ## The problem
 
@@ -22,11 +22,11 @@ different project, the same module call with slightly different arguments.
 Keeping them in sync is tedious and error-prone. Tools that generate them
 often become something you cannot work without.
 
-## What opencurdle does
+## What OpenCurdle does
 
 You describe your **envs** (deployment targets such as `dev` or `prod`) and
 your **stacks** (pieces of infrastructure, each with its own state) in HCL.
-opencurdle expands every stack into one **instance** per env it is deployed to,
+OpenCurdle expands every stack into one **instance** per env it is deployed to,
 merges the settings that apply to it, and writes a folder of OpenTofu JSON
 files for it. With a flat folder layout, such as `dir =
 "${env.id}_${stack.name}"`, that looks like this:
@@ -52,14 +52,14 @@ select, in dependency order, with secrets read from a command such as `pass`.
 
 **Every generated folder is self-contained.** A generated folder is an
 ordinary OpenTofu root module. You can run `tofu plan` in it without
-opencurdle installed, review it in a pull request, and read it without knowing
-opencurdle exists. opencurdle never becomes load-bearing.
+OpenCurdle installed, review it in a pull request, and read it without knowing
+OpenCurdle exists. OpenCurdle never becomes load-bearing.
 
 **Easy to add, easy to remove.** Because the output is committed plain
-OpenTofu, you can adopt opencurdle in an existing repository one stack at a
+OpenTofu, you can adopt OpenCurdle in an existing repository one stack at a
 time, and stop using it by deleting its configuration and keeping the
 generated folders. See [Adopting and removing
-opencurdle](/guides/adopting-and-removing/).
+OpenCurdle](/guides/adopting-and-removing/).
 
 **Configuration, not code.** The configuration is HCL with the expressions
 you know from OpenTofu and a subset of its

@@ -4,7 +4,7 @@
 # cache so that repeated runs do not download them again.
 set -eu
 
-: "${TF_PLUGIN_CACHE_DIR:=${XDG_CACHE_HOME:-$HOME/.cache}/opencurdle/tofu-plugins}"
+: "${TF_PLUGIN_CACHE_DIR:=${XDG_CACHE_HOME:-$HOME/.cache}/curdle/tofu-plugins}"
 export TF_PLUGIN_CACHE_DIR
 mkdir -p "$TF_PLUGIN_CACHE_DIR"
 
