@@ -5,10 +5,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/xremming/opencurdle/internal/config"
+	"github.com/xremming/opencurdle/internal/render"
 )
 
 // inspectConfig converts a configuration into plain values for printing.
@@ -127,7 +127,9 @@ func plainVariables(vars map[string]*config.Variable) map[string]any {
 	for name, v := range vars {
 		entry := map[string]any{"value": plainValue(v.Value)}
 		if v.Type != cty.NilType {
-			entry["type"] = typeexpr.TypeString(v.Type)
+			if typeString, err := render.TypeString(v.Type, v.Defaults); err == nil {
+				entry["type"] = typeString
+			}
 		}
 		if v.Description != "" {
 			entry["description"] = v.Description

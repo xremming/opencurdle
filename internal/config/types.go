@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/zclconf/go-cty/cty"
 )
 
@@ -163,6 +164,11 @@ type Variable struct {
 	// Type is the declared type, or cty.NilType when the type is to be
 	// inferred from Value.
 	Type cty.Type
+
+	// Defaults holds the defaults of optional object attributes in Type,
+	// such as 8080 in optional(number, 8080). It is nil without any.
+	// Value already has them applied.
+	Defaults *typeexpr.Defaults
 
 	Description string
 	Sensitive   bool

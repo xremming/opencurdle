@@ -41,6 +41,19 @@ stack "database" {
     deletion_protection = env.id == "prod"
   }
 
+  # Optional attributes keep their optional() modifiers in the generated
+  # declaration, and missing ones get their defaults in the variables file.
+  variable "maintenance" {
+    type = object({
+      day     = string
+      hour    = optional(number, 3)
+      notify  = optional(list(string))
+      windows = optional(list(object({ start = string, hours = optional(number, 1) })), [])
+    })
+    description = "When the database may be restarted."
+    value       = { day = "sunday", windows = [{ start = "02:00" }] }
+  }
+
   override "prod" {
     parallelism = false
 

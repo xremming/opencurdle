@@ -965,7 +965,7 @@ func (st *state) validateVariableBlock(block *hcl.Block) {
 	content, diags := block.Body.Content(relaxSchema(variableSchema))
 	st.diags = append(st.diags, diags...)
 	if attr := content.Attributes["type"]; attr != nil {
-		_, diags := typeexpr.TypeConstraint(attr.Expr)
+		_, _, diags := typeexpr.TypeConstraintWithDefaults(attr.Expr)
 		st.diags = append(st.diags, diags...)
 	}
 }

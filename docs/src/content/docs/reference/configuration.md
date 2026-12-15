@@ -318,12 +318,26 @@ variable "tenants" {
 | Argument | Description |
 |---|---|
 | `value` | Required, from any layer. The value is converted to `type`. |
-| `type` | Optional. An OpenTofu type constraint. Inferred from the value when omitted. |
+| `type` | Optional. An OpenTofu type constraint, including optional object attributes with `optional(T)` or `optional(T, default)`. Inferred from the value when omitted. |
 | `description` | Optional. |
 | `sensitive` | Optional. Marks the variable as sensitive. |
 
 A name cannot be set in both a `variables` block and a `variable` block, and
 cannot be an OpenTofu module meta-argument.
+
+Optional attributes work as in OpenTofu. The generated declaration keeps the
+type as written, `optional(...)` modifiers and defaults included, and the
+value in the variables file has the defaults applied:
+
+```hcl
+variable "maintenance" {
+  type  = object({ day = string, hour = optional(number, 3), notify = optional(list(string)) })
+  value = { day = "sunday" }
+}
+```
+
+writes `{"day": "sunday", "hour": 3, "notify": null}` into
+`variables.auto.tfvars.json`.
 
 ### backend
 

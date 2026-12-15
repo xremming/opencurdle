@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
@@ -182,7 +181,11 @@ func (r *renderer) variables(inst *config.Instance) (map[string]any, map[string]
 			ty = inferType(v.Value)
 		}
 
-		decl := map[string]any{"type": typeexpr.TypeString(ty)}
+		typeString, err := TypeString(ty, v.Defaults)
+		if err != nil {
+			return nil, nil, fmt.Errorf("variable %q: %w", name, err)
+		}
+		decl := map[string]any{"type": typeString}
 		if v.Description != "" {
 			decl["description"] = v.Description
 		}

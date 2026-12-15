@@ -44,6 +44,10 @@
     "env": {
       "type": "string"
     },
+    "maintenance": {
+      "description": "When the database may be restarted.",
+      "type": "object({day=string,hour=optional(number, 3),notify=optional(list(string)),windows=optional(list(object({hours=optional(number, 1),start=string})), [])})"
+    },
     "tenants": {
       "description": "Every tenant, keyed by ID.",
       "type": "map(object({domains=list(string),name=string}))"

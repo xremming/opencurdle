@@ -382,18 +382,29 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 		}
 
 		variable := &Variable{Type: cty.NilType}
-		want := cty.DynamicPseudoType
 		if attr := content.Attributes["type"]; attr != nil {
-			ty, diags := typeexpr.TypeConstraint(attr.Expr)
+			ty, defaults, diags := typeexpr.TypeConstraintWithDefaults(attr.Expr)
 			if !ev.append(diags) {
 				continue
 			}
-			variable.Type, want = ty, ty
+			variable.Type, variable.Defaults = ty, defaults
 		}
 
-		val, diags := evalExpr(content.Attributes["value"].Expr, ctx, layerScope, want)
+		valueExpr := content.Attributes["value"].Expr
+		val, diags := evalExpr(valueExpr, ctx, layerScope, cty.DynamicPseudoType)
 		if !ev.append(diags) {
 			continue
+		}
+		// Defaults are applied before the conversion, as OpenTofu does, so
+		// that a missing optional attribute gets its default instead of null.
+		if variable.Type != cty.NilType {
+			if variable.Defaults != nil {
+				val = variable.Defaults.Apply(val)
+			}
+			val, diags = convertValue(val, variable.Type, valueExpr, ctx)
+			if !ev.append(diags) {
+				continue
+			}
 		}
 		variable.Value = val
 

@@ -135,20 +135,27 @@ func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type)
 		return val, diags
 	}
 
+	converted, convDiags := convertValue(val, want, expr, ctx)
+
+	return converted, append(diags, convDiags...)
+}
+
+// convertValue converts the value of expr to want, reporting a failure at
+// expr.
+func convertValue(val cty.Value, want cty.Type, expr hcl.Expression, ctx *hcl.EvalContext) (cty.Value, hcl.Diagnostics) {
 	converted, err := convert.Convert(val, want)
 	if err != nil {
-		diags = append(diags, &hcl.Diagnostic{
+		return cty.DynamicVal, hcl.Diagnostics{{
 			Severity:    hcl.DiagError,
 			Summary:     "Incorrect value type",
 			Detail:      fmt.Sprintf("Invalid value: %s.", err),
 			Subject:     expr.Range().Ptr(),
 			Expression:  expr,
 			EvalContext: ctx,
-		})
-		return cty.DynamicVal, diags
+		}}
 	}
 
-	return converted, diags
+	return converted, nil
 }
 
 // Placeholders appear in HCL's messages as quoted strings, with their NUL
