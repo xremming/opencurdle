@@ -1,0 +1,133 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// writeConfig writes a configuration folder with the given files and returns
+// its path.
+func writeConfig(t *testing.T, files map[string]string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return dir
+}
+
+func TestFormat(t *testing.T) {
+	unformatted := "env \"dev\" {}\nstack \"api\" {\n  envs = [envs.dev]\n  dir = \"api\"\n}\n"
+	formatted := "env \"dev\" {}\nstack \"api\" {\n  envs = [envs.dev]\n  dir  = \"api\"\n}\n"
+	dir := writeConfig(t, map[string]string{"curdle.hcl": unformatted, "notes.txt": "dir = 1\n"})
+	file := filepath.Join(dir, "curdle.hcl")
+
+	code, stdout, stderr := runCommand(t, "fmt", "--check", "--dir", dir)
+	if code != 1 || !strings.Contains(stdout, "curdle.hcl is not formatted.") || !strings.Contains(stdout, "+  dir  = \"api\"") {
+		t.Errorf("fmt --check: code %d, stdout %q", code, stdout)
+	}
+	if !strings.Contains(stderr, "Found 1 configuration file that is not formatted.") {
+		t.Errorf("fmt --check: stderr %q", stderr)
+	}
+	if content, _ := os.ReadFile(file); string(content) != unformatted {
+		t.Errorf("fmt --check changed the file:\n%s", content)
+	}
+
+	code, stdout, stderr = runCommand(t, "fmt", "--dir", dir)
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "Formatted ") {
+		t.Errorf("fmt: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if content, _ := os.ReadFile(file); string(content) != formatted {
+		t.Errorf("fmt wrote:\n%s", content)
+	}
+	if content, _ := os.ReadFile(filepath.Join(dir, "notes.txt")); string(content) != "dir = 1\n" {
+		t.Errorf("fmt changed a file that is not configuration:\n%s", content)
+	}
+
+	if code, stdout, stderr := runCommand(t, "fmt", "--check", "--dir", dir); code != 0 || stdout != "" || stderr != "" {
+		t.Errorf("fmt --check after fmt: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestFormatLeavesSyntaxErrorsAlone(t *testing.T) {
+	broken := "stack \"api\" {\n  envs = [\n"
+	dir := writeConfig(t, map[string]string{"curdle.hcl": broken})
+
+	code, _, stderr := runCommand(t, "fmt", "--dir", dir, "--diagnostics", "compact")
+	if code != 1 || !strings.Contains(stderr, "curdle.hcl:") || !strings.Contains(stderr, ": error: ") {
+		t.Errorf("fmt: code %d, stderr %q", code, stderr)
+	}
+	if content, _ := os.ReadFile(filepath.Join(dir, "curdle.hcl")); string(content) != broken {
+		t.Errorf("fmt changed a file with syntax errors:\n%s", content)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	code, stdout, stderr := runCommand(t, "validate", "--dir", exampleDir)
+	if code != 0 || stderr != "" || stdout != "The configuration is valid: 23 stack instances.\n" {
+		t.Errorf("validate: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+func TestDiagnosticFormats(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"curdle.hcl": `env "dev" {}
+stack "api" {
+  envs = [envs.dev]
+  app {
+    source = "./apps/api"
+    value  = needs.database.url
+  }
+}
+`})
+	file := filepath.Join(dir, "curdle.hcl")
+
+	tests := []struct {
+		format         string
+		stdout, stderr string
+	}{
+		{
+			format: "compact",
+			stderr: file + ":6:14: error: Stack not in needs: This stack instance does not need database, so it cannot read its outputs. " +
+				"Add the stack to needs first. This happened while evaluating the stack instance dev/api.\n",
+		},
+		{
+			format: "json",
+			stderr: `{"severity":"error","summary":"Stack not in needs","detail":"This stack instance does not need database, so it cannot read its outputs. ` +
+				`Add the stack to needs first.\n\nThis happened while evaluating the stack instance dev/api.",` +
+				`"range":{"filename":"` + file + `","start":{"line":6,"column":14,"byte":94},"end":{"line":6,"column":32,"byte":112}}}` + "\n",
+		},
+		{
+			format: "github",
+			stdout: "::error file=" + githubProperty(file) + ",line=6,col=14,endLine=6,endColumn=32,title=Stack not in needs::" +
+				"This stack instance does not need database, so it cannot read its outputs. Add the stack to needs first." +
+				"%0A%0AThis happened while evaluating the stack instance dev/api.\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.format, func(t *testing.T) {
+			code, stdout, stderr := runCommand(t, "validate", "--dir", dir, "--diagnostics", tt.format)
+			if code != 1 || stdout != tt.stdout || stderr != tt.stderr {
+				t.Errorf("code %d\nstdout %q\nwant   %q\nstderr %q\nwant   %q", code, stdout, tt.stdout, stderr, tt.stderr)
+			}
+		})
+	}
+
+	if code, _, stderr := runCommand(t, "validate", "--dir", dir, "--diagnostics", "xml"); code != 2 || !strings.Contains(stderr, "--diagnostics must be one of") {
+		t.Errorf("unknown format: code %d, stderr %q", code, stderr)
+	}
+}
+
+func TestGithubEscaping(t *testing.T) {
+	if got := githubProperty("a:b,c%d\ne"); got != "a%3Ab%2Cc%25d%0Ae" {
+		t.Errorf("githubProperty = %q", got)
+	}
+	if got := githubData("a:b,c%d\r\ne"); got != "a:b,c%25d%0D%0Ae" {
+		t.Errorf("githubData = %q", got)
+	}
+}

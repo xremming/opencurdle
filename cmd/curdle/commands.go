@@ -25,12 +25,20 @@ import (
 // options holds the parsed arguments of a command.
 type options struct {
 	dir         string
+	diagnostics string
 	withDeps    bool
 	autoApprove bool
+	check       bool
 	filters     []string
 
 	stdin          io.Reader
 	stdout, stderr io.Writer
+}
+
+// diagnosticWriter returns a writer for diagnostics in the format chosen
+// with --diagnostics. files provides the source for the text format.
+func (opts *options) diagnosticWriter(files func() map[string]*hcl.File) *diagnosticWriter {
+	return &diagnosticWriter{format: opts.diagnostics, stdout: opts.stdout, stderr: opts.stderr, files: files}
 }
 
 // load loads the configuration and prints its diagnostics. It returns nil
@@ -38,12 +46,9 @@ type options struct {
 // diagnostics with the configuration's source.
 func load(opts *options) (*config.Config, func(hcl.Diagnostics)) {
 	loader := config.NewLoader()
+	writer := opts.diagnosticWriter(loader.Files)
 	printDiags := func(diags hcl.Diagnostics) {
-		if len(diags) == 0 {
-			return
-		}
-		writer := hcl.NewDiagnosticTextWriter(opts.stderr, loader.Files(), 100, false)
-		if err := writer.WriteDiagnostics(diags); err != nil {
+		if err := writer.write(diags); err != nil {
 			fmt.Fprintf(opts.stderr, "Failed to write diagnostics: %s.\n", err)
 		}
 	}
@@ -96,13 +101,29 @@ func loadAndRender(opts *options) (*config.Config, []render.File) {
 		return nil, nil
 	}
 
-	files, err := render.Render(cfg)
-	if err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to generate the stacks:\n%s\n", err)
+	files, ok := renderFiles(opts, cfg)
+	if !ok {
 		return nil, nil
 	}
 
 	return cfg, files
+}
+
+// renderFiles renders the files of every instance. When that fails, it
+// reports the reason as a diagnostic, so that it reaches tools in the format
+// they read, and returns false.
+func renderFiles(opts *options, cfg *config.Config) ([]render.File, bool) {
+	files, err := render.Render(cfg)
+	if err != nil {
+		_ = opts.diagnosticWriter(nil).write(hcl.Diagnostics{{
+			Severity: hcl.DiagError,
+			Summary:  "Failed to generate the stacks",
+			Detail:   capitalize(err.Error()) + ".",
+		}})
+		return nil, false
+	}
+
+	return files, true
 }
 
 func generate(opts *options) int {
@@ -265,9 +286,8 @@ func runAction(action runner.Action) func(opts *options) int {
 			return 1
 		}
 
-		files, err := render.Render(cfg)
-		if err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to generate the stacks:\n%s\n", err)
+		files, ok := renderFiles(opts, cfg)
+		if !ok {
 			return 1
 		}
 

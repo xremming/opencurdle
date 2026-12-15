@@ -19,6 +19,9 @@ pre-commit:
     tofu-fmt:
       glob: "examples/**/*.tf"
       run: tofu fmt -check -recursive examples/multi-env/apps
+    hcl-fmt:
+      glob: "examples/**/*.hcl"
+      run: mise run lint:hcl
     example:
       glob: "{*.go,examples/**}"
       run: mise run check:example

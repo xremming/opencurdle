@@ -55,6 +55,12 @@ jobs:
       - name: Install OpenCurdle
         run: go install github.com/xremming/opencurdle/cmd/curdle@latest
 
+      - name: Validate the configuration
+        run: curdle validate --dir infra --diagnostics github
+
+      - name: Check the formatting of the configuration
+        run: curdle fmt --check --dir infra
+
       - name: Check the generated stack folders
         run: curdle check --dir infra
 ```
@@ -62,8 +68,8 @@ jobs:
 Pin OpenCurdle to a specific version instead of `@latest` once you depend on
 it, so that a new release cannot change the generated files unexpectedly.
 
-## Validating the dependency graph
-
-`check` does not build the dependency graph, so it does not detect cycles
-between stack instances that involve `needs`. Add `curdle list --dir
-infra` to the job to catch them too.
+`validate` builds the dependency graph, which `check` does not, so it also
+catches cycles between stack instances that involve `needs`. With
+`--diagnostics github`, configuration errors appear as annotations on the
+lines of the pull request that caused them; see
+[Diagnostics](/reference/cli/#diagnostics).

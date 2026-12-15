@@ -109,10 +109,14 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 	newOptions := func(cmd *cobra.Command, args []string) *options {
 		withDeps, _ := cmd.Flags().GetBool("with-deps")
 		autoApprove, _ := cmd.Flags().GetBool("auto-approve")
+		check, _ := cmd.Flags().GetBool("check")
+		diagnostics, _ := cmd.Flags().GetString("diagnostics")
 		return &options{
 			dir:         dir,
+			diagnostics: diagnostics,
 			withDeps:    withDeps,
 			autoApprove: autoApprove,
+			check:       check,
 			filters:     args,
 			stdin:       stdin,
 			stdout:      cmd.OutOrStdout(),
@@ -149,11 +153,29 @@ order. OpenTofu or Terraform asks for approval in every stack unless
 		runAction(runner.Apply))
 	apply.Flags().Bool("auto-approve", false, "apply without asking for approval in every stack")
 
+	format := plain("fmt",
+		"Format the configuration files",
+		`Rewrite the .hcl files of the configuration in the canonical HCL style, the
+style "tofu fmt" uses for .tf files. Files with syntax errors are left alone.
+With --check, nothing is written: the files that are not formatted are
+printed with a diff, and the exit status is 1 if there are any.`,
+		formatCommand)
+	format.Flags().Bool("check", false, "report unformatted files instead of rewriting them")
+	withDiagnostics(format)
+
+	validateCmd := plain("validate",
+		"Check the configuration for errors",
+		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
+		validate)
+	withDiagnostics(validateCmd)
+
 	root.AddCommand(
 		plain("generate",
 			"Write the generated files of every stack instance",
 			"Write the generated files of every stack instance into the stacks folder.\nFiles whose content did not change are left untouched.",
 			generate),
+		validateCmd,
+		format,
 		plain("check",
 			"Check that the generated files are up to date",
 			"Compare the generated files with the stacks folder without writing anything,\nand exit with status 1 if any file differs or a folder matches no stack\ninstance.",
@@ -186,6 +208,22 @@ applied.
 	)
 
 	return root
+}
+
+// withDiagnostics adds the --diagnostics flag to cmd. Only validate and fmt
+// have it: they are what editors and CI run to report configuration errors,
+// and on other commands only part of the output would change.
+func withDiagnostics(cmd *cobra.Command) {
+	cmd.Flags().String("diagnostics", "text",
+		"print configuration errors as `FORMAT`: text, compact (file:line:column: message), json (one object per line) or github (workflow annotations)")
+	_ = cmd.RegisterFlagCompletionFunc("diagnostics", cobra.FixedCompletions(diagnosticFormats, cobra.ShellCompDirectiveNoFileComp))
+	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+		format, _ := cmd.Flags().GetString("diagnostics")
+		if !slices.Contains(diagnosticFormats, format) {
+			return fmt.Errorf("--diagnostics must be one of %s, but got %q", strings.Join(diagnosticFormats, ", "), format)
+		}
+		return nil
+	}
 }
 
 // noArgs rejects arguments with a clearer message than cobra.NoArgs, which

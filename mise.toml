@@ -14,10 +14,11 @@ opentofu = "1.13.11"
 rumdl = "0.4.2"
 
 [tasks.fmt]
-description = "Format Go code and the example's OpenTofu files."
+description = "Format Go code and the example's OpenTofu and curdle files."
 run = [
   "golangci-lint fmt",
   "tofu fmt -recursive examples/multi-env/apps",
+  "go run ./cmd/curdle fmt --dir examples/multi-env",
 ]
 
 [tasks."lint:go"]
@@ -43,9 +44,13 @@ run = "typos"
 description = "Check the formatting of the example apps and validate them."
 run = "tofu fmt -check -recursive examples/multi-env/apps && scripts/validate-apps.sh"
 
+[tasks."lint:hcl"]
+description = "Check the formatting of the example's configuration."
+run = "go run ./cmd/curdle fmt --check --dir examples/multi-env"
+
 [tasks.lint]
 description = "Run every linter."
-depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu"]
+depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu", "lint:hcl"]
 
 [tasks.test]
 description = "Run the Go tests with the race detector."

@@ -50,12 +50,32 @@ including the generated stack folders. Shell completion uses the same search.
 Paths in the output, such as file names in errors, are relative to the
 current folder when they are inside it or inside the same repository.
 
+## Diagnostics
+
+Errors in the configuration are printed as diagnostics, each with a summary,
+an explanation and the place in the configuration it refers to. Other
+commands print them as text; [`validate`](#validate) and [`fmt`](#fmt) take
+`--diagnostics <format>` to print them for tools instead:
+
+| Format | Output |
+|---|---|
+| `text` | Blocks with the source line, for people. Printed to standard error. |
+| `compact` | One line per diagnostic, `file:line:column: error: summary: detail`, the format compilers use. Printed to standard error. |
+| `json` | One JSON object per line, with `severity`, `summary`, `detail` and a `range` of `filename`, `start` and `end`. The shape matches the diagnostics of `tofu validate -json`. Printed to standard error. |
+| `github` | GitHub Actions [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands), which show each diagnostic as an annotation on its file and line. Printed to standard output, because the runner only reads them there. |
+
+`compact` is what editor linters and problem matchers usually expect, such as
+Vim's quickfix list, nvim-lint or a VS Code task. Run [`curdle
+validate`](#validate) from the editor when a file is saved. File names are
+relative to the current folder, so run OpenCurdle from the repository root in
+CI for GitHub to match annotations to files.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date, or a failed OpenTofu run. |
+| 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date or that `fmt --check` found unformatted, or a failed OpenTofu run. |
 | 2 | Usage error: an unknown command or flag, or arguments to a command that takes none. |
 
 ## Filters
@@ -104,6 +124,31 @@ Compares what `generate` would write with the stacks folder, without writing
 anything. Prints a unified diff for every missing or different file and lists
 leftover folders. Exits with status 1 if anything differs. See [Continuous
 integration](/guides/continuous-integration/).
+
+## validate
+
+```text
+curdle validate [--diagnostics <format>]
+```
+
+Loads the configuration, builds the dependency graph and generates every
+stack instance in memory, without writing anything. Exits with status 1 if
+any step finds an error. It catches everything `generate`, `list` and `plan`
+would report about the configuration, such as cycles between stack
+instances, so it suits editors, git hooks and CI.
+
+## fmt
+
+```text
+curdle fmt [--check] [--diagnostics <format>]
+```
+
+Rewrites the configuration's `.hcl` files in the canonical HCL style, the
+style `tofu fmt` uses for `.tf` files: two-space indentation and aligned `=`
+signs. Files with syntax errors are reported and left alone.
+
+With `--check`, nothing is written. Every file that is not formatted is
+printed with a diff, and the exit status is 1 if there are any.
 
 ## list
 
