@@ -61,6 +61,9 @@ go run ./cmd/curdle generate --dir examples/multi-env
 
 ## Style
 
+- The project is OpenCurdle and the command is `curdle`, as with OpenTofu and
+  `tofu`. Prose, comments and messages say OpenCurdle; `curdle` appears only
+  where it is typed, such as in commands and file names like `curdle.hcl`.
 - Comments, log messages and documentation use full sentences with capital
   letters and periods. Comments explain why, not what.
 - Error messages follow Go's style: lowercase, without a trailing period.

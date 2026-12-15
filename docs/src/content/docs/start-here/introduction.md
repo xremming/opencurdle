@@ -70,6 +70,16 @@ and no templating language.
 configuration and `environment` blocks, and are passed to OpenTofu
 through environment variables when it runs.
 
+## Why the name?
+
+Tofu is made by curdling soy milk: a coagulant turns hot soy milk into curds,
+which are pressed into blocks. OpenCurdle plays that part for OpenTofu: it
+turns an HCL configuration into the plain OpenTofu stacks that `tofu` runs.
+
+The names follow OpenTofu's. The project is called OpenCurdle and the command
+is `curdle`, just as OpenTofu's command is `tofu`. These docs use OpenCurdle
+for the project and `curdle` only for what you type.
+
 ## Next steps
 
 - [Getting started](/start-here/getting-started/) walks through a first
