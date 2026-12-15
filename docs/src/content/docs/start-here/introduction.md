@@ -65,7 +65,7 @@ you know from OpenTofu and a subset of its
 and no templating language.
 
 **Secrets never touch the disk.** Secrets are only allowed in provider
-configuration and provider environment variables, and are passed to OpenTofu
+configuration and `environment` blocks, and are passed to OpenTofu
 through environment variables when it runs.
 
 ## Next steps

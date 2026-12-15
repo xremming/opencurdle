@@ -42,7 +42,7 @@
     "required_providers": {
       "github": {
         "source": "integrations/github",
-        "version": "~> 6.6"
+        "version": "~> 5.45"
       },
       "google": {
         "source": "hashicorp/google",

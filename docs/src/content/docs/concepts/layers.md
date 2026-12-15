@@ -49,12 +49,12 @@ reference](/reference/configuration/#layer-settings).
 ## Merge rules
 
 **Attributes replace each other entirely.** A higher layer's `needs`,
-`providers` or `dir` replaces the lower one; lists and maps are not combined.
+`providers`, `required_providers` or `dir` replaces the lower one; lists and maps are not combined.
 To remove the `needs` of one instance, set `needs = []` in its override; env
 order from `after` still applies.
 
 **Blocks with the same type and labels merge.** `params`, `labels`,
-`variables`, `app`, `outputs` inside `app`, `variable "<name>"` and a `backend`
+`environment`, `variables`, `app`, `outputs` inside `app`, `variable "<name>"` and a `backend`
 of the same type merge attribute by attribute. That is why an override can
 change one app argument and keep the rest:
 

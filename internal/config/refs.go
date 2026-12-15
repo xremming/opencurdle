@@ -13,16 +13,17 @@ import (
 // language. A reference to one of them in a place where it is not available
 // gets an explanation instead of HCL's generic "unknown variable" error.
 var namespaces = map[string]string{
-	"local":         "",
-	"data":          "",
-	"envs":          "",
-	"env":           "",
-	"stack":         "",
-	"stacks":        "",
-	"params":        " Params cannot refer to other params; use a local value or an env attribute instead.",
-	"provider":      "",
-	"secret":        " Secrets can only be used in provider configuration and environment, so that their values are never written to generated files.",
-	"secret_source": "",
+	"local":             "",
+	"data":              "",
+	"envs":              "",
+	"env":               "",
+	"stack":             "",
+	"stacks":            "",
+	"params":            " Params cannot refer to other params; use a local value or an env attribute instead.",
+	"provider":          "",
+	"required_provider": "",
+	"secret":            " Secrets can only be used in provider configuration and environment, so that their values are never written to generated files.",
+	"secret_source":     "",
 }
 
 // scope describes which namespaces an expression may reference.
@@ -50,10 +51,11 @@ var (
 	localScope       = scope{what: "local values", allowed: []string{"local", "data"}}
 	globalScope      = scope{what: "this argument", allowed: []string{"local", "data"}}
 	envRefScope      = globalScope.with("this argument", "envs")
-	paramsScope      = scope{what: "params", allowed: []string{"local", "data", "envs", "env", "stack", "stacks", "provider"}, noStackLabels: true}
+	paramsScope      = scope{what: "params", allowed: []string{"local", "data", "envs", "env", "stack", "stacks", "provider", "required_provider"}, noStackLabels: true}
 	labelsScope      = paramsScope.with("labels", "params")
 	layerScope       = scope{what: "stack configuration", allowed: slices.Clone(labelsScope.allowed)}
 	providerScope    = layerScope.with("provider configuration", "secret")
+	environmentScope = layerScope.with("environment variables", "secret")
 	secretScope      = layerScope.with("secret arguments", "secret_source")
 	stackHeaderScope = envRefScope.with("stack envs")
 )
@@ -210,6 +212,7 @@ const (
 	refEnv refKind = iota + 1
 	refStack
 	refProvider
+	refRequiredProvider
 	refSecretSource
 )
 
@@ -220,7 +223,9 @@ func (k refKind) String() string {
 	case refStack:
 		return "a stack, such as stacks.network"
 	case refProvider:
-		return "a provider, such as provider.google"
+		return "a provider, such as provider.google or provider.aws.us_east_1"
+	case refRequiredProvider:
+		return "a required provider, such as required_provider.google"
 	case refSecretSource:
 		return "a secret source, such as secret_source.vault"
 	default:
@@ -245,11 +250,20 @@ func classifyRef(val cty.Value) (refKind, string) {
 		return attr.AsString()
 	}
 
+	// Providers come first, because a provider object also has an attribute
+	// for each of its aliases, which may be named like the attributes that
+	// identify the other kinds.
 	switch {
+	case ty.HasAttribute("alias") && ty.HasAttribute("name"):
+		// The ID of an alias is its address, such as "aws.us_east_1".
+		if alias := str("alias"); alias != "" && str("name") != "" {
+			return refProvider, str("name") + "." + alias
+		}
+		return refProvider, str("name")
+	case ty.HasAttribute("source") && ty.HasAttribute("version") && ty.HasAttribute("id"):
+		return refRequiredProvider, str("id")
 	case ty.HasAttribute("env") && ty.HasAttribute("id"):
 		return refStack, str("id")
-	case ty.HasAttribute("source") && ty.HasAttribute("name"):
-		return refProvider, str("name")
 	case ty.HasAttribute("command") && ty.HasAttribute("name"):
 		return refSecretSource, str("name")
 	case ty.HasAttribute("description") && ty.HasAttribute("id"):

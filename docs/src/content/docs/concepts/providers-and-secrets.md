@@ -1,23 +1,31 @@
 ---
 title: Providers and secrets
-description: Declare providers once, configure them per stack instance, and pass secrets without writing them to files.
+description: Require providers, configure them per stack instance, and pass secrets without writing them to files.
 ---
 
 ## Providers
 
-A provider is declared once at the top level, and stacks list the providers
-they use:
+As in OpenTofu, a provider has two parts, declared separately at the top
+level:
+
+- A **required provider** says which provider and which versions: its source
+  and version constraint.
+- A **provider** block is a configuration of the provider: its region,
+  project, credentials and so on.
+
+Stacks list the configurations they use, and each brings the required
+provider of the same name with it:
 
 ```hcl
-provider "google" {
+required_provider "google" {
   source  = "hashicorp/google"
   version = "~> 7.22"
+}
 
-  config {
-    project        = params.cloud_project
-    region         = params.region
-    default_labels = stack.labels
-  }
+provider "google" {
+  project        = params.cloud_project
+  region         = params.region
+  default_labels = stack.labels
 }
 
 stack "network" {
@@ -26,28 +34,207 @@ stack "network" {
 }
 ```
 
-- `source` and `version` are required. They become the provider's entry in
-  `required_providers`.
-- The `config` block is the provider's configuration, written into the
-  generated `provider` block. It is free-form: anything the provider accepts,
-  including nested blocks.
-- `environment` is a map of environment variables that opencurdle sets when it
-  runs OpenTofu for an instance that uses the provider. It is never written to
-  the generated files.
+The generated folder of `network` contains the `google` provider block and
+the `google` entry of `required_providers`.
 
-`config` and `environment` are evaluated **for each stack instance**, so they
-can use `params`, `env`, `stack` and `stack.labels`. That is how one provider
-declaration serves every env.
+## Required providers
 
-The provider declaration itself is not a [layer](/concepts/layers/): envs and
-stacks cannot change it, and differences between instances come only from the
-expressions in it. `providers` in a stack is a layer setting, so it can differ
-per env.
+`source` and `version` are both required. A required provider's label is its
+local name in OpenTofu, the name that provider blocks and resources use, such
+as `google` for `google_compute_network`.
 
-:::note
-Each stack instance has one configuration per provider. Provider aliases are
-not supported yet.
-:::
+A stack's generated `required_providers` contains, for every provider
+configuration it lists, the required provider with the same label. Its
+`required_providers` setting lists more of them, for two purposes:
+
+- to require a provider that no configuration brings in, such as one that
+  the stack's own `.tf` files configure (see [Stack
+  files](/concepts/stack-files/));
+- to require a different version, as described below, which replaces the
+  required provider with the same local name.
+
+```hcl
+stack "dns" {
+  envs               = [envs.global]
+  required_providers = [required_provider.cloudflare]
+}
+```
+
+`required_providers` is a [layer](/concepts/layers/) setting, so it can be
+set in `defaults` or per env. Like other lists, a higher layer replaces it as
+a whole.
+
+### Several versions of a provider
+
+OpenTofu installs one version of each provider for a whole configuration, so
+a stack can require only one version of a provider. Different stacks can
+require different versions, for example while migrating to a new major
+version one stack at a time.
+
+`name` sets the local name when it differs from the label, so that two
+required providers can stand for two versions of one provider:
+
+```hcl
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+
+# For stacks that have not been migrated yet.
+required_provider "aws_v5" {
+  name    = "aws"
+  source  = "hashicorp/aws"
+  version = "~> 5.0"
+}
+
+stack "queue" {
+  envs               = [envs.prod]
+  providers          = [provider.aws]
+  required_providers = [required_provider.aws_v5]
+}
+```
+
+`provider.aws` brings in `required_provider.aws` everywhere except in
+`queue`, which lists `aws_v5` instead. Both have the local name `aws`, so the
+same `provider "aws"` configuration, app and `.tf` files work with either.
+Listing both in one stack is an error.
+
+## Provider configurations
+
+A provider block is written as in OpenTofu: everything in it is the
+provider's configuration, including nested blocks, and is written into the
+generated `provider` block. It takes no `source` or `version`; those belong
+to required providers.
+
+The configuration is evaluated **for each stack instance**, so it can use
+`params`, `env`, `stack` and `stack.labels`. That is how one provider
+declaration serves every env. The declaration itself is not a
+[layer](/concepts/layers/): envs and stacks cannot change it, and differences
+between instances come only from the expressions in it. `providers` in a
+stack is a layer setting, so it can differ per env.
+
+## Aliases
+
+Some stacks need more than one configuration of a provider: an AWS stack
+that also needs `us-east-1` for certificates, or a GCP stack that writes to
+a second project. As in OpenTofu, a provider block with an `alias` argument
+is an additional configuration:
+
+```hcl
+provider "aws" {
+  region = "eu-north-1"
+}
+
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+}
+
+stack "cdn" {
+  envs      = [envs.dev, envs.prod]
+  providers = [provider.aws, provider.aws.us_east_1]
+}
+```
+
+- An alias is referenced as `provider.<name>.<alias>`, such as
+  `provider.aws.us_east_1`, and listed in a stack's `providers` like any
+  other configuration.
+- The configuration without an alias, the default one, is optional. A stack
+  can list aliases without it.
+- An alias does not inherit anything from the default configuration.
+- `alias` must be a literal string. Aliases cannot be named `alias` or
+  `name`, which are attributes of `provider.<name>`.
+
+The generated configuration contains both provider blocks, the alias with
+its `alias` argument:
+
+```json
+"provider": {
+  "aws": [
+    {
+      "region": "eu-north-1"
+    },
+    {
+      "alias": "us_east_1",
+      "region": "us-east-1"
+    }
+  ]
+}
+```
+
+### Passing aliases to the app
+
+OpenTofu never passes aliased configurations to a module by itself. When a
+stack lists aliases, opencurdle passes them to its [app](/concepts/apps/)
+under their own addresses, and the app keeps inheriting the default
+configurations:
+
+```json
+"module": {
+  "app": {
+    "providers": {
+      "aws.us_east_1": "aws.us_east_1"
+    },
+    "source": "../../apps/cdn"
+  }
+}
+```
+
+The app declares the aliases it expects in its `required_providers`:
+
+```hcl
+terraform {
+  required_providers {
+    aws = {
+      source                = "hashicorp/aws"
+      configuration_aliases = [aws.us_east_1]
+    }
+  }
+}
+```
+
+When the app expects other names, set the app's `providers` map yourself. As
+in OpenTofu, the keys are addresses in the app and the values are providers of
+the stack. The map replaces the automatic one, and OpenTofu's rules for module
+`providers` apply to it: list every configuration the app needs, default ones
+included:
+
+```hcl
+app {
+  source = "./apps/tunnel"
+
+  providers = {
+    "aws.src" = provider.aws
+    "aws.dst" = provider.aws.us_east_1
+  }
+}
+```
+
+A stack without aliases passes nothing, so its app inherits the default
+configurations, as OpenTofu modules do. Like other app settings, the map
+merges across [layers](/concepts/layers/) as a whole; `providers = null` in a
+higher layer returns to the automatic behaviour.
+
+### Choosing providers per env
+
+A provider with aliases has an attribute for each of them, so references to
+providers with different aliases have different types. A conditional such as
+`env.id == "prod" ? [provider.aws] : [provider.google]` fails when only one
+of them has aliases, and choosing between a default configuration and an
+alias with a conditional always fails. Set `providers` in an
+[override](/concepts/layers/) instead, which is the usual way to vary a
+setting by env:
+
+```hcl
+stack "cdn" {
+  envs      = [envs.dev, envs.prod]
+  providers = [provider.aws]
+
+  override "prod" {
+    providers = [provider.aws, provider.aws.us_east_1]
+  }
+}
+```
 
 ## Secrets
 
@@ -74,21 +261,16 @@ password store.
 The key is evaluated per instance, so one secret can have a different value in
 every env.
 
-Secrets can only be used in two places: provider `config` and provider
-`environment`.
+Secrets can only be used in two places: provider configurations and
+`environment` blocks.
 
 ### Secrets in provider configuration
 
 ```hcl
 provider "keycloak" {
-  source  = "keycloak/keycloak"
-  version = "~> 5.10"
-
-  config {
-    url       = "https://auth.${params.domain}"
-    client_id = "admin-cli"
-    password  = secret.identity_admin_password
-  }
+  url       = "https://auth.${params.domain}"
+  client_id = "admin-cli"
+  password  = secret.identity_admin_password
 }
 ```
 
@@ -110,23 +292,28 @@ declares that variable as sensitive:
 When opencurdle runs OpenTofu, it reads the secret and passes it as
 `TF_VAR_identity_admin_password`.
 
-### Secrets in provider environment variables
+### Secrets in environment variables
 
-Many providers read their credentials from environment variables:
+Many providers read their credentials from environment variables. The
+`environment` block of a [layer](/concepts/layers/) sets environment
+variables for every OpenTofu command of a stack instance:
 
 ```hcl
-provider "cloudflare" {
-  source  = "cloudflare/cloudflare"
-  version = "~> 5.8"
+stack "dns" {
+  envs      = [envs.global]
+  providers = [provider.cloudflare]
 
-  environment = {
+  environment {
     CLOUDFLARE_API_TOKEN = secret.cloudflare_token
   }
 }
 ```
 
 Nothing about this appears in the generated files. opencurdle sets
-`CLOUDFLARE_API_TOKEN` on the OpenTofu process.
+`CLOUDFLARE_API_TOKEN` on the OpenTofu process. Like `labels`, `environment`
+blocks merge key by key across layers, so `defaults` can set a variable for
+every stack. Environment variables also reach providers that a stack's own
+`.tf` files configure.
 
 ### How secrets are used
 
@@ -143,16 +330,17 @@ anything changes. Each secret source and key is read once per run.
 Values already in your environment win:
 
 - If `TF_VAR_<secret>` is set, it is used wherever that secret appears, in
-  provider configuration and in provider environment variables, and the
-  secret is not read.
-- If a provider environment variable, such as `CLOUDFLARE_API_TOKEN`, is
-  already set, opencurdle leaves it alone and does not read the secrets in it.
+  provider configuration and in environment variables, and the secret is not
+  read.
+- If an environment variable from an `environment` block, such as
+  `CLOUDFLARE_API_TOKEN`, is already set, opencurdle leaves it alone and does
+  not read the secrets in it.
 
 ### Running without opencurdle
 
 A generated folder works with plain `tofu`, but then you provide what
 opencurdle would have: the `TF_VAR_<secret>` variables for secrets in provider
-configuration, and the provider environment variables.
+configuration, and the variables of `environment` blocks.
 
 ```bash
 export TF_VAR_identity_admin_password="$(pass show acme/identity/prod/admin-password)"

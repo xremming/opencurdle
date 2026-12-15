@@ -68,18 +68,21 @@ OpenTofu does not allow some blocks to be declared twice in one module, so
 hand-written files must leave alone what opencurdle generates:
 
 - a `backend` block, when any layer sets a backend;
-- a `required_providers` block, when the stack lists any providers, because a
-  module can have only one;
+- a `required_providers` block, when the stack lists any providers or
+  required providers, because a module can have only one;
 - a `provider` block for a provider the stack lists;
 - a `variable` with the name of a generated variable or of a secret used in
   provider configuration;
 - `module "app"`, and outputs with the names of the app's `outputs`, when the
   stack has an app.
 
-If a stack needs a provider opencurdle does not know about, either declare it
-with a [`provider` block](/reference/configuration/#provider) and list it in
-the stack's `providers`, or leave `providers` empty and write the
-`required_providers` and `provider` blocks by hand.
+A stack whose hand-written files configure a provider lists its [required
+provider](/concepts/providers-and-secrets/#required-providers) in
+`required_providers`, so that the generated `required_providers` covers it,
+and can pass it credentials through an [`environment`
+block](/concepts/providers-and-secrets/#secrets-in-environment-variables).
+Only a stack with no provider configurations and no `required_providers` can
+write its own `required_providers` block.
 
 ## Alongside an app
 

@@ -24,6 +24,10 @@ stack "dns" {
   envs      = [envs.global]
   providers = [provider.google, provider.cloudflare]
 
+  environment {
+    CLOUDFLARE_API_TOKEN = secret.cloudflare_token
+  }
+
   app {
     source = "./apps/dns"
 
@@ -41,6 +45,13 @@ stack "dns" {
 stack "ci-runners" {
   envs      = [envs.tools]
   providers = [provider.google, provider.github]
+
+  # Still on the previous major version of the GitHub provider.
+  required_providers = [required_provider.github_v5]
+
+  environment {
+    GITHUB_TOKEN = secret.github_token
+  }
 
   # The GitHub API rate limits concurrent writes.
   parallelism = false
@@ -183,7 +194,7 @@ stack "identity-config" {
 stack "api" {
   envs      = [envs.local, envs.dev, envs.staging, envs.prod]
   needs     = [stacks.database, stacks.identity-config, envs.global.stacks.dns]
-  providers = [provider.google]
+  providers = [provider.google, provider.google.shared]
 
   app {
     source = "./apps/api"

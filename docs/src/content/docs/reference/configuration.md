@@ -21,7 +21,8 @@ underscores and dashes.
 | [`locals`](#locals) | any | Values derived from data and other locals. |
 | [`defaults`](#defaults) | at most one | The lowest layer of every stack instance. |
 | [`env "<id>"`](#env) | any | A deployment target. |
-| [`provider "<name>"`](#provider) | any | A provider stacks can use. |
+| [`required_provider "<name>"`](#required_provider) | any | A provider's source and version. |
+| [`provider "<name>"`](#provider) | any | A configuration of a provider. |
 | [`secret_source "<name>"`](#secret_source) | any | A command that reads secrets. |
 | [`secret "<name>"`](#secret) | any | A secret read from a secret source. |
 | [`stack "<name>"`](#stack) | any | A piece of infrastructure deployed to envs. |
@@ -110,31 +111,57 @@ env "prod" {
 Everything else in the block is a [layer](#layer-settings) for the env's
 stack instances.
 
+### required_provider
+
+```hcl
+required_provider "google" {
+  source  = "hashicorp/google"
+  version = "~> 7.22"
+}
+
+required_provider "google_v6" {
+  name    = "google"
+  source  = "hashicorp/google"
+  version = "~> 6.0"
+}
+```
+
+| Argument | Description |
+|---|---|
+| `name` | Optional. The provider's local name in OpenTofu. Defaults to the label. |
+| `source` | Required. The provider's source address. |
+| `version` | Required. A version constraint. |
+
+A provider configuration that a stack lists brings in the required provider
+with the same label. Stacks list other ones in `required_providers`, as
+`required_provider.<label>`, which replaces the implicit one with the same
+local name. A stack can list only one required provider per local name. See [Required
+providers](/concepts/providers-and-secrets/#required-providers).
+
 ### provider
 
 ```hcl
 provider "google" {
-  source  = "hashicorp/google"
-  version = "~> 7.22"
+  project = params.cloud_project
+}
 
-  config {
-    project = params.cloud_project
-  }
-
-  environment = {
-    GOOGLE_IMPERSONATE_SERVICE_ACCOUNT = "tofu@acme-shared.iam.gserviceaccount.com"
-  }
+provider "google" {
+  alias   = "shared"
+  project = "acme-shared"
 }
 ```
 
-| Argument or block | Description |
-|---|---|
-| `source` | Required. The provider's source address. |
-| `version` | Required. A version constraint. |
-| `config { }` | Optional. The provider configuration, free-form, evaluated per stack instance. Can use secrets. |
-| `environment` | Optional. A map of environment variables to set when OpenTofu runs, evaluated per stack instance. Can use secrets. Never written to files. |
+A configuration of a provider, written as in OpenTofu and evaluated per
+stack instance. It can use secrets.
 
-See [Providers and secrets](/concepts/providers-and-secrets/).
+| Argument | Description |
+|---|---|
+| `alias` | Optional. A literal name for an additional configuration, referenced as `provider.<name>.<alias>`. Cannot be `alias` or `name`. |
+| everything else | The provider configuration, written into the generated `provider` block. |
+
+`source`, `version`, `count`, `depends_on` and `for_each` are errors. Each
+provider has at most one configuration without an alias. See [Providers and
+secrets](/concepts/providers-and-secrets/#provider-configurations).
 
 ### secret_source
 
@@ -200,11 +227,13 @@ stack instance.
 |---|---|---|
 | [`dir`](#dir) | `"<env>/<stack>"` | The instance's folder inside the stacks folder. |
 | [`needs`](#needs) | `[]` | Stack instances this instance depends on. |
-| `providers` | `[]` | Providers the instance uses, as `provider.<name>`. |
+| `providers` | `[]` | Provider configurations the instance uses, as `provider.<name>` or `provider.<name>.<alias>`. |
+| `required_providers` | `[]` | Required providers to add, as `required_provider.<name>`, besides those named like the configurations in `providers`. One with the same local name as a configuration replaces its implicit one. |
 | `parallelism` | `true` | `false` runs `tofu plan` and `tofu apply` with `-parallelism=1`. |
 | `include_with_dependents` | `false` | Select this instance whenever a selected instance depends on it. See [Selecting instances](/concepts/dependencies/#selecting-instances). |
 | `params { }` | | Values for use as `params.<name>`. |
 | `labels { }` | | String values for use as `stack.labels`. |
+| `environment { }` | | Environment variables for the instance's OpenTofu commands. Can use secrets. Never written to files. See [Secrets in environment variables](/concepts/providers-and-secrets/#secrets-in-environment-variables). |
 | `variables { }` | | Root variables with inferred types. |
 | [`variable "<name>" { }`](#variable) | | A root variable with an explicit type or settings. |
 | [`backend "<type>" { }`](#backend) | | The state backend. |
@@ -304,6 +333,7 @@ app {
 |---|---|
 | `source` | Required, from any layer. A local path starting with `./` or `../`, resolved against the file that sets it, or any other module source. |
 | `version` | Optional. The module version, for registry sources. |
+| `providers` | Optional. A map from provider addresses in the module, such as `"aws.src"`, to providers of the stack, such as `provider.aws.us_east_1`. Without it, or with `null`, a stack that uses aliases passes them under their own addresses. See [Passing aliases to the app](/concepts/providers-and-secrets/#passing-aliases-to-the-app). |
 | `outputs { }` | Optional. App outputs to re-export, each with a description. |
 | any other attribute | An argument of the module. |
 

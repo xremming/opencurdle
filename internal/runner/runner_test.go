@@ -154,17 +154,21 @@ secret "shared" {
   source = secret_source.fake
   key    = "shared"
 }
+required_provider "api" {
+  source  = "acme/api"
+  version = "1.0"
+}
+
 provider "api" {
-  source      = "acme/api"
-  version     = "1.0"
-  environment = { API_KEY = "key:${secret.shared}" }
-  config {
-    token = secret.token
-  }
+  token = secret.token
 }
 stack "app" {
-  envs      = [envs.dev, envs.prod]
+  envs               = [envs.dev, envs.prod]
   providers = [provider.api]
+
+  environment {
+    API_KEY = "key:${secret.shared}"
+  }
 }
 stack "slow" {
   envs        = [envs.dev]
@@ -278,30 +282,6 @@ func TestApplyArguments(t *testing.T) {
 	}
 }
 
-func TestConflictingProviderEnvironment(t *testing.T) {
-	h := newHarness(t, `env "dev" {}
-provider "a" {
-  source      = "acme/a"
-  version     = "1.0"
-  environment = { SHARED = "a" }
-}
-provider "b" {
-  source      = "acme/b"
-  version     = "1.0"
-  environment = { SHARED = "b" }
-}
-stack "app" {
-  envs      = [envs.dev]
-  providers = [provider.a, provider.b]
-}
-`)
-
-	err := h.run(Init, false, "dev/app")
-	if err == nil || !strings.Contains(err.Error(), "SHARED to different values") {
-		t.Errorf("error = %v", err)
-	}
-}
-
 func TestCancelledRunStartsNothing(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -324,7 +304,7 @@ func TestCancelledRunStartsNothing(t *testing.T) {
 func TestTransformedSecretInEnvironment(t *testing.T) {
 	for _, expr := range []string{`jsonencode(secret.shared)`, `secret.shared != "" ? "a" : "b"`, `upper(secret.shared)`} {
 		t.Run(expr, func(t *testing.T) {
-			src := strings.Replace(twoEnvs, `environment = { API_KEY = "key:${secret.shared}" }`, `environment = { API_KEY = `+expr+` }`, 1)
+			src := strings.Replace(twoEnvs, `API_KEY = "key:${secret.shared}"`, `API_KEY = `+expr, 1)
 			h := newHarness(t, src)
 
 			err := h.run(Init, false, "dev/app")
@@ -339,7 +319,7 @@ func TestTransformedSecretInEnvironment(t *testing.T) {
 }
 
 func TestEnvironmentCannotReplaceSecretVariable(t *testing.T) {
-	src := strings.Replace(twoEnvs, `environment = { API_KEY = "key:${secret.shared}" }`, `environment = { TF_VAR_token = "plain" }`, 1)
+	src := strings.Replace(twoEnvs, `API_KEY = "key:${secret.shared}"`, `TF_VAR_token = "plain"`, 1)
 	h := newHarness(t, src)
 
 	err := h.run(Init, false, "dev/app")

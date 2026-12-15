@@ -157,4 +157,4 @@ opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 | Variable | Used by | Description |
 |---|---|---|
 | `OPENCURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
-| `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or provider environment; when set, the secret is not read. |
+| `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |

@@ -84,7 +84,7 @@ files to `.tf` files and remove the `"//"` comment that asks people not to
 edit them.
 
 If you used opencurdle to run OpenTofu, remember what it did for you: it set
-provider environment variables and `TF_VAR_<secret>` variables from your
+the variables of `environment` blocks and `TF_VAR_<secret>` variables from your
 secret sources. See [Running without
 opencurdle](/concepts/providers-and-secrets/#running-without-opencurdle).
 

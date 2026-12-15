@@ -102,39 +102,37 @@ env "prod" {
   }
 }
 
-provider "google" {
+required_provider "google" {
   source  = "hashicorp/google"
   version = "~> 7.22"
+}
 
-  config {
-    project        = params.cloud_project
-    default_labels = merge(stack.labels, { "tf-provider" = "google" })
+provider "google" {
+  project        = params.cloud_project
+  default_labels = merge(stack.labels, { "tf-provider" = "google" })
 
-    batching {
-      send_after = "10s"
-    }
+  batching {
+    send_after = "10s"
   }
+}
+
+required_provider "keycloak" {
+  source  = "keycloak/keycloak"
+  version = "~> 5.10"
 }
 
 provider "keycloak" {
-  source  = "keycloak/keycloak"
-  version = "~> 5.10"
-
-  config {
-    url       = "https://auth.${params.domain}"
-    client_id = "admin-cli"
-    password  = secret.keycloak_password
-  }
+  url       = "https://auth.${params.domain}"
+  client_id = "admin-cli"
+  password  = secret.keycloak_password
 }
 
-provider "googleworkspace" {
+required_provider "googleworkspace" {
   source  = "hashicorp/googleworkspace"
   version = "~> 0.7"
-
-  environment = {
-    GOOGLEWORKSPACE_CREDENTIALS = secret.workspace_key
-  }
 }
+
+provider "googleworkspace" {}
 
 secret_source "vault" {
   command = ["vault-cli", "read", "$KEY"]

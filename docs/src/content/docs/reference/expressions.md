@@ -17,7 +17,9 @@ templates, conditionals, `for` expressions, splats and function calls.
 | `stack` | The stack instance, with `id`, `name`, `env` and `labels`. |
 | `stacks.<name>` | Another stack instance in the same env, with `id`, `name` and `env`. |
 | `params.<name>` | The instance's merged [params](/concepts/params-labels-variables/#params). |
-| `provider.<name>` | A provider, for the `providers` list. |
+| `provider.<name>` | A provider's default configuration, with `name`, `alias` and its aliases. For the `providers` list. |
+| `provider.<name>.<alias>` | An [alias](/concepts/providers-and-secrets/#aliases) of a provider. |
+| `required_provider.<name>` | A [required provider](/concepts/providers-and-secrets/#required-providers), with `id`, `name`, `source` and `version`. For the `required_providers` list. |
 | `secret.<name>` | A [secret](/concepts/providers-and-secrets/#secrets). |
 | `secret_source.<name>` | A secret source, for a secret's `source`. |
 
@@ -34,8 +36,8 @@ known by then:
 | env `after`, stack `envs` | `local`, `data`, `envs` (without `stacks`) |
 | `params` | `local`, `data`, `envs`, `env`, `stack` (without `labels`), `stacks`, `provider` |
 | `labels` | everything `params` can use, plus `params` |
-| every other layer setting: `dir`, `needs`, `providers`, `parallelism`, `include_with_dependents`, `variables`, `variable`, `backend`, `app` | everything `labels` can use, plus `stack.labels` |
-| provider `config` and `environment` | everything a layer setting can use, plus `secret` |
+| every other layer setting: `dir`, `needs`, `providers`, `required_providers`, `parallelism`, `include_with_dependents`, `variables`, `variable`, `backend`, `app` | everything `labels` can use, plus `stack.labels` |
+| provider configurations and `environment` blocks | everything a layer setting can use, plus `secret` |
 | secret `source` and `key` | everything a layer setting can use, plus `secret_source` |
 
 Using a name in the wrong place is an error that explains why it is not

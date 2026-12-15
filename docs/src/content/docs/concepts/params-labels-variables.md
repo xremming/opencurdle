@@ -72,12 +72,7 @@ stack "database" {
 }
 
 provider "google" {
-  source  = "hashicorp/google"
-  version = "~> 7.22"
-
-  config {
-    default_labels = stack.labels
-  }
+  default_labels = stack.labels
 }
 ```
 

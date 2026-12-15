@@ -4,11 +4,13 @@ package render
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -78,26 +80,38 @@ func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, 
 		terraform["backend"] = map[string]any{inst.Backend.Type: backend}
 	}
 
-	if len(inst.Providers) > 0 {
+	if len(inst.RequiredProviders) > 0 {
 		required := map[string]any{}
-		providers := map[string]any{}
-		for _, ip := range inst.Providers {
-			provider := findProvider(cfg, ip.Name)
-			if provider == nil {
-				return nil, nil, fmt.Errorf("provider %q is not declared", ip.Name)
+		for _, req := range inst.RequiredProviders {
+			required[req.Name] = map[string]any{
+				"source":  req.Source,
+				"version": req.Version,
 			}
-			required[ip.Name] = map[string]any{
-				"source":  provider.Source,
-				"version": provider.Version,
-			}
-
-			body, err := r.body(ip.Config)
-			if err != nil {
-				return nil, nil, fmt.Errorf("provider %q: %w", ip.Name, err)
-			}
-			providers[ip.Name] = []any{body}
 		}
 		terraform["required_providers"] = required
+	}
+
+	if len(inst.Providers) > 0 {
+		providers := map[string]any{}
+
+		// The default configuration comes first and aliases follow in
+		// alphabetical order, so that the order in which a stack lists its
+		// providers does not change the generated file.
+		ordered := slices.Clone(inst.Providers)
+		slices.SortStableFunc(ordered, func(a, b *config.InstanceProvider) int {
+			return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Alias, b.Alias))
+		})
+		for _, ip := range ordered {
+			body, err := r.body(ip.Config)
+			if err != nil {
+				return nil, nil, fmt.Errorf("provider %q: %w", ip.Address(), err)
+			}
+			if ip.Alias != "" {
+				body["alias"] = ip.Alias
+			}
+			list, _ := providers[ip.Name].([]any)
+			providers[ip.Name] = append(list, body)
+		}
 		root["provider"] = providers
 	}
 
@@ -134,16 +148,6 @@ func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, 
 	}
 
 	return configJSON, variablesJSON, nil
-}
-
-func findProvider(cfg *config.Config, name string) *config.Provider {
-	for _, p := range cfg.Providers {
-		if p.Name == name {
-			return p
-		}
-	}
-
-	return nil
 }
 
 // renderer converts the values of one instance and records the secrets they
@@ -226,6 +230,13 @@ func (r *renderer) app(cfg *config.Config, inst *config.Instance) (map[string]an
 	module["source"] = source
 	if app.Version != "" {
 		module["version"] = app.Version
+	}
+	if app.Providers != nil {
+		providers := map[string]any{}
+		for key, address := range app.Providers {
+			providers[key] = address
+		}
+		module["providers"] = providers
 	}
 
 	outputs := map[string]any{}

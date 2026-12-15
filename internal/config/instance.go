@@ -31,13 +31,17 @@ func (st *state) evaluate() *Config {
 	}
 
 	base := map[string]cty.Value{
-		"envs":     st.envsValue(stacksByEnv),
-		"provider": st.providersValue(),
+		"envs":              st.envsValue(stacksByEnv),
+		"provider":          st.providersValue(),
+		"required_provider": st.requiredProvidersValue(),
 	}
 
 	cfg := &Config{StacksDir: st.stacksDir, OpenTofu: st.opentofu}
 	for _, id := range st.envOrder {
 		cfg.Envs = append(cfg.Envs, st.envs[id].env)
+	}
+	for _, id := range st.requirementOrder {
+		cfg.RequiredProviders = append(cfg.RequiredProviders, st.requirements[id])
 	}
 	for _, name := range st.providerOrder {
 		cfg.Providers = append(cfg.Providers, st.providers[name].provider)
@@ -120,6 +124,11 @@ type instanceEval struct {
 
 	// dirRange is the range of the dir argument, when one is set.
 	dirRange *hcl.Range
+
+	// providersFailed reports that the providers list could not be
+	// evaluated, so that checks of what the stack uses are skipped instead of
+	// reporting follow-up errors.
+	providersFailed bool
 }
 
 func (ev *instanceEval) ctx(extra map[string]cty.Value) *hcl.EvalContext {
@@ -231,10 +240,10 @@ func (ev *instanceEval) run() *Instance {
 	}
 
 	if block := blocks["app"]; block != nil {
-		inst.App = ev.evalApp(block)
+		inst.App = ev.evalApp(block, inst)
 	}
 
-	ev.evalProviders(inst)
+	ev.evalProviders(inst, blocks["environment"])
 
 	if ev.diags.HasErrors() {
 		return nil
@@ -281,19 +290,31 @@ func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
 		}
 	}
 
+	errorsBefore := len(ev.diags.Errs())
 	if attr := attrs["providers"]; attr != nil {
-		names, diags := evalRefs(attr, ctx, layerScope, refProvider)
+		addresses, diags := evalRefs(attr, ctx, layerScope, refProvider)
 		if ev.append(diags) {
-			for _, name := range names {
-				if ev.st.providers[name] == nil {
+			for _, address := range addresses {
+				name, alias, _ := strings.Cut(address, ".")
+				decl := ev.st.providers[name]
+				switch {
+				case decl == nil || (alias != "" && decl.aliases[alias] == nil):
 					ev.errorf(attr.Expr.Range().Ptr(), "Reference to undeclared provider",
-						"No provider named %q has been declared.", name)
+						"No provider %s has been declared.", address)
+					continue
+				case alias == "" && decl.body == nil:
+					ev.errorf(attr.Expr.Range().Ptr(), "Provider without default configuration",
+						"Provider %q has only aliased configurations. Declare a provider %q block without an alias, or list one of its aliases, such as provider.%s.%s.", name, name, name, decl.provider.Aliases[0])
 					continue
 				}
-				inst.Providers = append(inst.Providers, &InstanceProvider{Name: name})
+				inst.Providers = append(inst.Providers, &InstanceProvider{Name: name, Alias: alias})
 			}
 		}
 	}
+
+	ev.providersFailed = len(ev.diags.Errs()) > errorsBefore
+
+	ev.evalRequiredProviders(inst, attrs["required_providers"], attrs["providers"])
 
 	if attr := attrs["parallelism"]; attr != nil {
 		parallelism, diags := evalBool(attr, ctx, layerScope)
@@ -376,7 +397,7 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 	return out
 }
 
-func (ev *instanceEval) evalApp(block *hcl.Block) *App {
+func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 	// The rest of the body holds the module arguments, which appArguments
 	// reads below.
 	content, _, diags := block.Body.PartialContent(appSchema)
@@ -427,6 +448,8 @@ func (ev *instanceEval) evalApp(block *hcl.Block) *App {
 		}
 	}
 
+	app.Providers = ev.evalAppProviders(content.Attributes["providers"], inst)
+
 	for _, nested := range content.Blocks {
 		attrs, diags := nested.Body.JustAttributes()
 		if !ev.append(diags) {
@@ -443,48 +466,183 @@ func (ev *instanceEval) evalApp(block *hcl.Block) *App {
 	return app
 }
 
-func (ev *instanceEval) evalProviders(inst *Instance) {
+// evalAppProviders returns the providers map of the app module. OpenTofu
+// never passes aliased provider configurations to a module by itself, so when
+// the stack uses aliases and the app does not say what to pass, the aliases
+// are passed under their own addresses. Default configurations are left out
+// of that map: OpenTofu still lets the module inherit them, and passing one
+// explicitly fails for a module that does not declare that provider itself.
+func (ev *instanceEval) evalAppProviders(attr *hcl.Attribute, inst *Instance) map[string]string {
+	// When the stack's providers list failed to evaluate, every provider the
+	// app is given would be reported as unused.
+	if ev.providersFailed {
+		return nil
+	}
+
+	listed := map[string]bool{}
+	var aliases []string
+	for _, ip := range inst.Providers {
+		listed[ip.Address()] = true
+		if ip.Alias != "" {
+			aliases = append(aliases, ip.Address())
+		}
+	}
+
+	val := cty.NullVal(cty.DynamicPseudoType)
+	if attr != nil {
+		var diags hcl.Diagnostics
+		val, diags = evalExpr(attr.Expr, ev.ctx(nil), layerScope, cty.DynamicPseudoType)
+		if !ev.append(diags) {
+			return nil
+		}
+	}
+
+	// A null map lets a higher layer return to the automatic behaviour after
+	// a lower layer set the map.
+	if !val.IsMarked() && val.IsKnown() && val.IsNull() {
+		if len(aliases) == 0 {
+			return nil
+		}
+		out := map[string]string{}
+		for _, address := range aliases {
+			out[address] = address
+		}
+		return out
+	}
+
+	// An explicit map is never nil, even when it is empty, because an empty
+	// map passes no providers at all, while nil inherits the defaults.
+	out := map[string]string{}
+	ty := val.Type()
+	if val.IsMarked() || !val.IsKnown() || val.IsNull() || !(ty.IsObjectType() || ty.IsMapType()) {
+		ev.errorf(attr.Expr.Range().Ptr(), "Invalid value",
+			"The app's providers must be a map from provider addresses in the app module, such as \"aws.src\", to providers of the stack, such as provider.aws.us_east_1.")
+		return out
+	}
+
+	for key, elem := range val.AsValueMap() {
+		name, alias, hasDot := strings.Cut(key, ".")
+		if !hclsyntax.ValidIdentifier(name) || (hasDot && !hclsyntax.ValidIdentifier(alias)) {
+			ev.errorf(attr.Expr.Range().Ptr(), "Invalid provider address",
+				"%q is not a provider address. Write the provider's name, such as \"aws\", or its name and alias, such as \"aws.src\".", key)
+			continue
+		}
+		kind, address := classifyRef(elem)
+		if kind != refProvider || address == "" {
+			ev.errorf(attr.Expr.Range().Ptr(), "Invalid reference",
+				"The provider passed as %q must be a reference to %s.", key, refProvider)
+			continue
+		}
+		if !listed[address] {
+			ev.errorf(attr.Expr.Range().Ptr(), "Provider not used by the stack",
+				"The app is given provider.%s as %q, but the stack does not list provider.%s in providers.", address, key, address)
+			continue
+		}
+		out[key] = address
+	}
+
+	return out
+}
+
+// evalRequiredProviders resolves the required providers of an instance: those
+// it lists, and for every other provider configuration it uses, the required
+// provider of the same name.
+func (ev *instanceEval) evalRequiredProviders(inst *Instance, attr, providersAttr *hcl.Attribute) {
+	byName := map[string]*RequiredProvider{}
+	if attr != nil {
+		ids, diags := evalRefs(attr, ev.ctx(nil), layerScope, refRequiredProvider)
+		if !ev.append(diags) {
+			return
+		}
+		for _, id := range ids {
+			req := ev.st.requirements[id]
+			if req == nil {
+				ev.errorf(attr.Expr.Range().Ptr(), "Reference to undeclared required provider",
+					"No required_provider %q has been declared.", id)
+				continue
+			}
+			// OpenTofu installs one version of each provider for a whole
+			// configuration, so a stack cannot require two of them.
+			if prev := byName[req.Name]; prev != nil {
+				ev.errorf(attr.Expr.Range().Ptr(), "Conflicting required providers",
+					"required_provider.%s and required_provider.%s are both named %q. A stack can require only one version of a provider.", prev.ID, req.ID, req.Name)
+				continue
+			}
+			byName[req.Name] = req
+		}
+	}
+
+	// A provider configuration brings the required provider of the same name
+	// with it, unless the stack lists another one with that local name.
+	failed := false
+	for _, ip := range inst.Providers {
+		if byName[ip.Name] != nil {
+			continue
+		}
+		req := ev.st.requirements[ip.Name]
+		if req != nil && req.Name == ip.Name {
+			byName[ip.Name] = req
+			continue
+		}
+
+		failed = true
+		byName[ip.Name] = &RequiredProvider{}
+		subject := providersAttr
+		if attr != nil {
+			subject = attr
+		}
+		if req != nil {
+			ev.errorf(subject.Expr.Range().Ptr(), "Missing required provider",
+				"The stack uses provider.%s, but required_provider.%s has the local name %q. List a required provider named %q in required_providers.", ip.Address(), req.ID, req.Name, ip.Name)
+		} else {
+			ev.errorf(subject.Expr.Range().Ptr(), "Missing required provider",
+				"The stack uses provider.%s, but no required_provider %q has been declared. Declare one with the provider's source and version, or list a required provider named %q in required_providers.", ip.Address(), ip.Name, ip.Name)
+		}
+	}
+	if failed {
+		return
+	}
+
+	for _, name := range sortedKeys(byName) {
+		inst.RequiredProviders = append(inst.RequiredProviders, byName[name])
+	}
+}
+
+func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
 	ctx := ev.ctx(map[string]cty.Value{"secret": ev.st.secretsValue()})
 	used := map[string]bool{}
 
 	for _, ip := range inst.Providers {
 		decl := ev.st.providers[ip.Name]
-		content, diags := decl.body.Content(providerInstanceSchema)
+		body := decl.body
+		if ip.Alias != "" {
+			body = decl.aliases[ip.Alias]
+		}
+		config, diags := evalBody(body, ctx, providerScope)
 		if !ev.append(diags) {
 			continue
 		}
-
-		ip.Config = &Body{Attributes: map[string]cty.Value{}}
-		for _, block := range content.Blocks {
-			config, diags := evalBody(block.Body, ctx, providerScope)
-			if ev.append(diags) {
-				ip.Config = config
-			}
-		}
-
-		if attr := content.Attributes["environment"]; attr != nil {
-			val, diags := evalExpr(attr.Expr, ctx, providerScope, cty.Map(cty.String))
-			if ev.append(diags) {
-				// Functions that do not accept marked arguments mark their
-				// whole result, so the map itself may carry secret marks.
-				// Those marks are moved onto every element, where the
-				// renderer looks for them.
-				unmarked, marks := val.Unmark()
-				if !unmarked.IsKnown() || unmarked.IsNull() {
-					ev.errorf(attr.Expr.Range().Ptr(), "Invalid value",
-						"The provider environment must be a known map of strings.")
-				} else {
-					ip.Environment = map[string]cty.Value{}
-					for name, v := range unmarked.AsValueMap() {
-						ip.Environment[name] = v.WithMarks(marks)
-					}
-				}
-			}
-		}
-
+		ip.Config = config
 		ip.Config.collectSecrets(used)
-		for _, v := range ip.Environment {
-			collectSecrets(v, used)
+	}
+
+	if environment != nil {
+		attrs, diags := environment.Body.JustAttributes()
+		if ev.append(diags) {
+			inst.Environment = map[string]cty.Value{}
+			for _, attr := range sortedAttributes(attrs) {
+				val, diags := evalExpr(attr.Expr, ctx, environmentScope, cty.String)
+				if !ev.append(diags) {
+					continue
+				}
+				if unmarked, _ := val.Unmark(); !unmarked.IsKnown() || unmarked.IsNull() {
+					ev.errorf(attr.Expr.Range().Ptr(), "Invalid value",
+						"The environment variable %s must be a known string.", attr.Name)
+					continue
+				}
+				inst.Environment[attr.Name] = val
+				collectSecrets(val, used)
+			}
 		}
 	}
 

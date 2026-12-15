@@ -85,7 +85,7 @@ func TestLoadGlobals(t *testing.T) {
 	}
 
 	var providers []string
-	for _, p := range cfg.Providers {
+	for _, p := range cfg.RequiredProviders {
 		providers = append(providers, p.Name+" "+p.Source+" "+p.Version)
 	}
 	wantProviders := []string{
@@ -259,7 +259,7 @@ func TestLoadProviders(t *testing.T) {
 	}
 
 	inboxes := instance(t, cfg, "tools/inboxes")
-	credentials := inboxes.Providers[0].Environment["GOOGLEWORKSPACE_CREDENTIALS"]
+	credentials := inboxes.Environment["GOOGLEWORKSPACE_CREDENTIALS"]
 	if !credentials.HasMark(SecretRef{Name: "workspace_key"}) {
 		t.Errorf("credentials = %#v, want a value marked as a secret", credentials)
 	}
@@ -304,4 +304,55 @@ func variableValues(vars map[string]*Variable) map[string]cty.Value {
 	}
 
 	return out
+}
+
+// A provider object has an attribute for each alias, so aliases named like
+// the attributes that identify stacks or envs must not change what a
+// reference to the provider is.
+func TestProviderAliasesNamedLikeOtherKinds(t *testing.T) {
+	cfg, diags, _ := loadSource(t, map[string]string{"main.hcl": `
+env "dev" {}
+
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+
+provider "aws" {}
+
+provider "aws" {
+  alias = "env"
+}
+provider "aws" {
+  alias = "id"
+}
+provider "aws" {
+  alias = "command"
+}
+provider "aws" {
+  alias = "description"
+}
+provider "aws" {
+  alias = "source"
+}
+provider "aws" {
+  alias = "version"
+}
+
+stack "app" {
+  envs               = [envs.dev]
+  providers = [provider.aws, provider.aws.env, provider.aws.source]
+}
+`})
+	if diags.HasErrors() {
+		t.Fatalf("loading failed: %s", diags.Error())
+	}
+
+	var got []string
+	for _, ip := range cfg.Instances[0].Providers {
+		got = append(got, ip.Address())
+	}
+	if want := []string{"aws", "aws.env", "aws.source"}; !slices.Equal(got, want) {
+		t.Errorf("providers = %v, want %v", got, want)
+	}
 }

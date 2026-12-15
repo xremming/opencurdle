@@ -77,6 +77,10 @@ stack "inboxes" {
   envs      = [envs.tools]
   providers = [provider.googleworkspace]
 
+  environment {
+    GOOGLEWORKSPACE_CREDENTIALS = secret.workspace_key
+  }
+
   app {
     source  = "acme/inboxes/google"
     version = "1.2.0"

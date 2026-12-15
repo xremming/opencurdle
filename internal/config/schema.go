@@ -2,6 +2,7 @@ package config
 
 import "github.com/hashicorp/hcl/v2"
 
+// rootSchema describes the top level of a configuration.
 var rootSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
 		{Name: "stacks_dir"},
@@ -12,6 +13,7 @@ var rootSchema = &hcl.BodySchema{
 		{Type: "locals"},
 		{Type: "defaults"},
 		{Type: "env", LabelNames: []string{"id"}},
+		{Type: "required_provider", LabelNames: []string{"name"}},
 		{Type: "provider", LabelNames: []string{"name"}},
 		{Type: "secret_source", LabelNames: []string{"name"}},
 		{Type: "secret", LabelNames: []string{"name"}},
@@ -59,12 +61,14 @@ var layerSchema = &hcl.BodySchema{
 		{Name: "dir"},
 		{Name: "needs"},
 		{Name: "providers"},
+		{Name: "required_providers"},
 		{Name: "parallelism"},
 		{Name: "include_with_dependents"},
 	},
 	Blocks: []hcl.BlockHeaderSchema{
 		{Type: "params"},
 		{Type: "labels"},
+		{Type: "environment"},
 		{Type: "variables"},
 		{Type: "variable", LabelNames: []string{"name"}},
 		{Type: "backend", LabelNames: []string{"type"}},
@@ -104,29 +108,32 @@ var appSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
 		{Name: "source", Required: true},
 		{Name: "version"},
+		{Name: "providers"},
 	},
 	Blocks: []hcl.BlockHeaderSchema{
 		{Type: "outputs"},
 	},
 }
 
-// providerSchema holds the provider arguments that are evaluated once.
-var providerSchema = &hcl.BodySchema{
+// requiredProviderSchema describes a required_provider block. Both arguments
+// are required, so that no generated configuration depends on OpenTofu's
+// default of the hashicorp namespace or on whatever version is newest.
+// The name is the provider's local name in OpenTofu, which defaults to the
+// block's label; it differs when two required providers stand for two
+// versions of the same provider.
+var requiredProviderSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
+		{Name: "name"},
 		{Name: "source", Required: true},
 		{Name: "version", Required: true},
 	},
 }
 
-// providerInstanceSchema holds the provider arguments that are evaluated for
-// each stack instance.
-var providerInstanceSchema = &hcl.BodySchema{
-	Attributes: []hcl.AttributeSchema{
-		{Name: "environment"},
-	},
-	Blocks: []hcl.BlockHeaderSchema{
-		{Type: "config"},
-	},
+// reservedAliasNames cannot be aliases, because provider.<name> has
+// attributes with these names.
+var reservedAliasNames = map[string]bool{
+	"alias": true,
+	"name":  true,
 }
 
 var secretSourceSchema = &hcl.BodySchema{

@@ -1,6 +1,17 @@
 # The API service of an env.
 # This is an example module: it only declares its interface.
 
+terraform {
+  required_providers {
+    google = {
+      source = "hashicorp/google"
+
+      # DNS records are published in the shared project's zone.
+      configuration_aliases = [google.shared]
+    }
+  }
+}
+
 variable "hostname" {
   type        = string
   description = "The public hostname of the API."

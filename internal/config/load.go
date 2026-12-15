@@ -84,6 +84,7 @@ func (l *Loader) LoadFiles(filenames ...string) (*Config, hcl.Diagnostics) {
 		data:          map[string]map[string]cty.Value{},
 		locals:        map[string]cty.Value{},
 		envs:          map[string]*envDecl{},
+		requirements:  map[string]*RequiredProvider{},
 		providers:     map[string]*providerDecl{},
 		secretSources: map[string]*secretSourceDecl{},
 		secrets:       map[string]*secretDecl{},
@@ -116,6 +117,11 @@ type state struct {
 	envOrder []string
 	envs     map[string]*envDecl
 
+	// Required providers are keyed by their label, which is not always their
+	// local name in OpenTofu.
+	requirementOrder []string
+	requirements     map[string]*RequiredProvider
+
 	providerOrder []string
 	providers     map[string]*providerDecl
 
@@ -139,7 +145,12 @@ type envDecl struct {
 
 type providerDecl struct {
 	provider *Provider
-	body     hcl.Body
+
+	// body is the default configuration without its alias argument, or nil
+	// without a default configuration. aliases holds the alias bodies the
+	// same way.
+	body    hcl.Body
+	aliases map[string]hcl.Body
 }
 
 type secretSourceDecl struct {
@@ -197,6 +208,7 @@ func (st *state) load(files []*hcl.File) *Config {
 		func() { st.loadStacksDir(content.Attributes["stacks_dir"]) },
 		func() {
 			st.loadEnvs(blocks["env"])
+			st.loadRequiredProviders(blocks["required_provider"])
 			st.loadProviders(blocks["provider"])
 			st.loadSecretSources(blocks["secret_source"])
 			st.loadSecrets(blocks["secret"])
@@ -513,36 +525,154 @@ func (st *state) checkDeclaredEnvs(attr *hcl.Attribute, ids []string) bool {
 	return true
 }
 
-func (st *state) loadProviders(blocks []*hcl.Block) {
+func (st *state) loadRequiredProviders(blocks []*hcl.Block) {
 	seen := map[string]hcl.Range{}
 	for _, block := range blocks {
-		if !st.declareName("provider", block, 0, seen) {
+		if !st.declareName("required provider", block, 0, seen) {
 			continue
 		}
 
-		content, remain, diags := block.Body.PartialContent(providerSchema)
+		content, diags := block.Body.Content(requiredProviderSchema)
 		st.diags = append(st.diags, diags...)
 		if diags.HasErrors() {
 			continue
 		}
 
-		// The per-instance part is validated once here, so that a mistake in
-		// it is reported once instead of once per stack instance.
-		instanceContent, diags := remain.Content(providerInstanceSchema)
-		st.diags = append(st.diags, diags...)
-		st.diags = append(st.diags, checkDuplicateBlocks(instanceContent.Blocks)...)
-
-		provider := &Provider{Name: block.Labels[0], DeclRange: block.DefRange}
 		ctx := st.globalContext(nil)
-		source, diags := evalString(content.Attributes["source"], ctx, globalScope)
-		st.diags = append(st.diags, diags...)
-		version, diags := evalString(content.Attributes["version"], ctx, globalScope)
-		st.diags = append(st.diags, diags...)
-		provider.Source, provider.Version = source, version
+		req := &RequiredProvider{ID: block.Labels[0], Name: block.Labels[0], DeclRange: block.DefRange}
+		if attr := content.Attributes["name"]; attr != nil {
+			name, diags := evalString(attr, ctx, globalScope)
+			st.diags = append(st.diags, diags...)
+			if diags.HasErrors() {
+				continue
+			}
+			if !hclsyntax.ValidIdentifier(name) {
+				st.errorf(attr.Expr.Range().Ptr(), "Invalid provider name",
+					"%q is not a valid local name for a provider.", name)
+				continue
+			}
+			req.Name = name
+		}
+		var diags2 hcl.Diagnostics
+		req.Source, diags2 = evalString(content.Attributes["source"], ctx, globalScope)
+		st.diags = append(st.diags, diags2...)
+		req.Version, diags2 = evalString(content.Attributes["version"], ctx, globalScope)
+		st.diags = append(st.diags, diags2...)
 
-		st.providerOrder = append(st.providerOrder, provider.Name)
-		st.providers[provider.Name] = &providerDecl{provider: provider, body: remain}
+		st.requirementOrder = append(st.requirementOrder, req.ID)
+		st.requirements[req.ID] = req
 	}
+}
+
+func (st *state) loadProviders(blocks []*hcl.Block) {
+	seenDefaults := map[string]hcl.Range{}
+	seenAliases := map[string]map[string]hcl.Range{}
+	for _, block := range blocks {
+		if !st.declareName("provider", block, 0, map[string]hcl.Range{}) {
+			continue
+		}
+		name := block.Labels[0]
+
+		body, alias, ok := st.splitProviderBody(block)
+		if !ok {
+			continue
+		}
+
+		if alias == "" {
+			if prev, dup := seenDefaults[name]; dup {
+				st.errorf(block.LabelRanges[0].Ptr(), "Duplicate provider",
+					"A default configuration of provider %q was already declared at %s. Give one of them an alias.", name, prev)
+				continue
+			}
+			seenDefaults[name] = block.DefRange
+		} else {
+			if seenAliases[name] == nil {
+				seenAliases[name] = map[string]hcl.Range{}
+			}
+			if prev, dup := seenAliases[name][alias]; dup {
+				st.errorf(block.DefRange.Ptr(), "Duplicate provider alias",
+					"Provider %q already has an alias named %q, declared at %s.", name, alias, prev)
+				continue
+			}
+			seenAliases[name][alias] = block.DefRange
+		}
+
+		decl := st.providers[name]
+		if decl == nil {
+			decl = &providerDecl{provider: &Provider{Name: name, DeclRange: block.DefRange}, aliases: map[string]hcl.Body{}}
+			st.providerOrder = append(st.providerOrder, name)
+			st.providers[name] = decl
+		}
+		if alias == "" {
+			decl.body = body
+		} else {
+			decl.aliases[alias] = body
+			decl.provider.Aliases = append(decl.provider.Aliases, alias)
+		}
+	}
+}
+
+// splitProviderBody separates a provider block's alias from its
+// configuration, which is everything else in the block.
+func (st *state) splitProviderBody(block *hcl.Block) (hcl.Body, string, bool) {
+	body, ok := block.Body.(*hclsyntax.Body)
+	if !ok {
+		st.errorf(block.DefRange.Ptr(), "Unsupported provider block",
+			"Provider blocks must be written in the native HCL syntax.")
+		return nil, "", false
+	}
+
+	valid := true
+	for _, name := range []string{"version", "for_each", "count", "depends_on", "source"} {
+		attr := body.Attributes[name]
+		if attr == nil {
+			continue
+		}
+		valid = false
+		switch name {
+		case "version", "source":
+			st.errorf(attr.NameRange.Ptr(), "Unsupported argument",
+				"A provider block only configures the provider. Set its %s in a required_provider block.", name)
+		default:
+			st.errorf(attr.NameRange.Ptr(), "Unsupported argument",
+				"opencurdle does not support %s in provider blocks.", name)
+		}
+	}
+	if !valid {
+		return nil, "", false
+	}
+
+	alias := ""
+	if attr := body.Attributes["alias"]; attr != nil {
+		val, diags := evalString(attr.AsHCLAttribute(), nil, noRefScope.with("a provider alias"))
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			return nil, "", false
+		}
+		switch {
+		case !hclsyntax.ValidIdentifier(val):
+			st.errorf(attr.Expr.Range().Ptr(), "Invalid provider alias name",
+				"%q is not a valid alias. Names must start with a letter or an underscore and contain only letters, digits, underscores and dashes.", val)
+			return nil, "", false
+		case reservedAliasNames[val]:
+			st.errorf(attr.Expr.Range().Ptr(), "Reserved alias name",
+				"A provider alias cannot be named %q, because provider.%s.%s is one of the provider's own attributes.", val, block.Labels[0], val)
+			return nil, "", false
+		}
+		alias = val
+	}
+
+	// The configuration is a copy of the body without the alias, so that it
+	// can be evaluated and rendered as it is.
+	config := *body
+	config.Attributes = hclsyntax.Attributes{}
+	for name, attr := range body.Attributes {
+		if name != "alias" {
+			config.Attributes[name] = attr
+		}
+	}
+
+	return &config, alias, true
 }
 
 func (st *state) loadSecretSources(blocks []*hcl.Block) {
@@ -742,7 +872,7 @@ func (st *state) validateLayers() {
 
 		for _, block := range content.Blocks {
 			switch block.Type {
-			case "params", "labels", "variables":
+			case "params", "labels", "environment", "variables":
 				_, diags := block.Body.JustAttributes()
 				st.diags = append(st.diags, diags...)
 			case "variable":
@@ -813,15 +943,36 @@ func (st *state) envValue(id string, stacks map[string]map[string]cty.Value) cty
 func (st *state) providersValue() cty.Value {
 	providers := map[string]cty.Value{}
 	for _, name := range st.providerOrder {
-		provider := st.providers[name].provider
-		providers[name] = cty.ObjectVal(map[string]cty.Value{
-			"name":    cty.StringVal(provider.Name),
-			"source":  cty.StringVal(provider.Source),
-			"version": cty.StringVal(provider.Version),
-		})
+		decl := st.providers[name]
+		attrs := map[string]cty.Value{
+			"name":  cty.StringVal(name),
+			"alias": cty.NullVal(cty.String),
+		}
+		for _, alias := range decl.provider.Aliases {
+			attrs[alias] = cty.ObjectVal(map[string]cty.Value{
+				"name":  cty.StringVal(name),
+				"alias": cty.StringVal(alias),
+			})
+		}
+		providers[name] = cty.ObjectVal(attrs)
 	}
 
 	return cty.ObjectVal(providers)
+}
+
+func (st *state) requiredProvidersValue() cty.Value {
+	requirements := map[string]cty.Value{}
+	for _, name := range st.requirementOrder {
+		req := st.requirements[name]
+		requirements[name] = cty.ObjectVal(map[string]cty.Value{
+			"id":      cty.StringVal(req.ID),
+			"name":    cty.StringVal(req.Name),
+			"source":  cty.StringVal(req.Source),
+			"version": cty.StringVal(req.Version),
+		})
+	}
+
+	return cty.ObjectVal(requirements)
 }
 
 func (st *state) secretSourcesValue() cty.Value {

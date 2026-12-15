@@ -68,6 +68,28 @@ func renderOne(t *testing.T, src string) (configJSON, variablesJSON map[string]a
 	return decode(files[0]), decode(files[1])
 }
 
+// renderStack returns the decoded config.tf.json of one instance, given
+// as its folder, such as "dev/app".
+func renderStack(t *testing.T, src, dir string) map[string]any {
+	t.Helper()
+
+	files, err := Render(loadSource(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Path == dir+"/config.tf.json" {
+			var out map[string]any
+			if err := json.Unmarshal(f.Content, &out); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+	}
+	t.Fatalf("no config.tf.json for %s", dir)
+	return nil
+}
+
 func renderError(t *testing.T, src string) error {
 	t.Helper()
 
@@ -185,13 +207,14 @@ secret "token" {
 
 func TestRenderSecretInterpolation(t *testing.T) {
 	cfg, _ := renderOne(t, secretPreamble+`
-provider "api" {
+required_provider "api" {
   source  = "acme/api"
   version = "1.0"
-  config {
-    token  = secret.token
-    header = "Bearer ${secret.token}"
-  }
+}
+
+provider "api" {
+  token  = secret.token
+  header = "Bearer ${secret.token}"
 }
 stack "app" {
   envs      = [envs.dev]
@@ -211,14 +234,19 @@ stack "app" {
 
 func TestRenderSecretOnlyInEnvironment(t *testing.T) {
 	cfg, _ := renderOne(t, secretPreamble+`
-provider "api" {
-  source      = "acme/api"
-  version     = "1.0"
-  environment = { API_TOKEN = secret.token }
+required_provider "api" {
+  source  = "acme/api"
+  version = "1.0"
 }
+
+provider "api" {}
 stack "app" {
-  envs      = [envs.dev]
+  envs               = [envs.dev]
   providers = [provider.api]
+
+  environment {
+    API_TOKEN = secret.token
+  }
 }`)
 
 	if _, ok := cfg["variable"]; ok {
@@ -239,12 +267,13 @@ func TestRenderSecretMisuse(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			err := renderError(t, secretPreamble+`
-provider "api" {
+required_provider "api" {
   source  = "acme/api"
   version = "1.0"
-  config {
-    value = `+tt.expr+`
-  }
+}
+
+provider "api" {
+  value = `+tt.expr+`
 }
 stack "app" {
   envs      = [envs.dev]
@@ -259,12 +288,13 @@ stack "app" {
 
 func TestRenderSecretNameClash(t *testing.T) {
 	err := renderError(t, secretPreamble+`
-provider "api" {
+required_provider "api" {
   source  = "acme/api"
   version = "1.0"
-  config {
-    token = secret.token
-  }
+}
+
+provider "api" {
+  token = secret.token
 }
 stack "app" {
   envs      = [envs.dev]
@@ -303,19 +333,20 @@ stack "app" {
 
 func TestRenderBlocks(t *testing.T) {
 	cfg, _ := renderOne(t, `env "dev" {}
-provider "api" {
+required_provider "api" {
   source  = "acme/api"
   version = "1.0"
-  config {
-    rule {
-      n = 1
-    }
-    rule {
-      n = 2
-    }
-    endpoint "primary" "eu" {
-      url = "https://eu.example.com"
-    }
+}
+
+provider "api" {
+  rule {
+    n = 1
+  }
+  rule {
+    n = 2
+  }
+  endpoint "primary" "eu" {
+    url = "https://eu.example.com"
   }
 }
 stack "app" {
@@ -431,13 +462,14 @@ func TestWriteSkipsUnchangedFiles(t *testing.T) {
 
 func TestRenderDollarBeforeSecret(t *testing.T) {
 	cfg, _ := renderOne(t, secretPreamble+`
-provider "api" {
+required_provider "api" {
   source  = "acme/api"
   version = "1.0"
-  config {
-    password = format("$%s", secret.token)
-    literal  = "$${x}${secret.token}"
-  }
+}
+
+provider "api" {
+  password = format("$%s", secret.token)
+  literal  = "$${x}${secret.token}"
 }
 stack "app" {
   envs      = [envs.dev]
@@ -475,14 +507,15 @@ stack "app" {
 
 func TestRenderArgumentAndBlockClash(t *testing.T) {
 	err := renderError(t, `env "dev" {}
-provider "api" {
+required_provider "api" {
   source  = "acme/api"
   version = "1.0"
-  config {
-    rule = [{ n = 0 }]
-    rule {
-      n = 1
-    }
+}
+
+provider "api" {
+  rule = [{ n = 0 }]
+  rule {
+    n = 1
   }
 }
 stack "app" {
@@ -556,5 +589,196 @@ func TestOrphans(t *testing.T) {
 
 	if orphans, err := Orphans(filepath.Join(dir, "does-not-exist"), files); err != nil || len(orphans) != 0 {
 		t.Errorf("Orphans of a missing folder = %v, %v", orphans, err)
+	}
+}
+
+const aliasProviders = `env "dev" {}
+
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+
+provider "aws" {
+  region = "eu-north-1"
+}
+
+provider "aws" {
+  alias = "us_east_1"
+
+  region = "us-east-1"
+}
+`
+
+func TestRenderProviderAliases(t *testing.T) {
+	cfg, _ := renderOne(t, aliasProviders+`
+stack "cdn" {
+  envs      = [envs.dev]
+  providers = [provider.aws.us_east_1, provider.aws]
+
+  app {
+    source = "./app"
+  }
+}`)
+
+	want := []any{
+		map[string]any{"region": "eu-north-1"},
+		map[string]any{"alias": "us_east_1", "region": "us-east-1"},
+	}
+	if diff := cmp.Diff(want, get(t, cfg, "provider", "aws")); diff != "" {
+		t.Errorf("provider blocks (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]any{"source": "hashicorp/aws", "version": "~> 6.0"}, get(t, cfg, "terraform", "required_providers", "aws")); diff != "" {
+		t.Errorf("required_providers (-want +got):\n%s", diff)
+	}
+
+	// OpenTofu never passes aliases to a module by itself, so they are passed
+	// under their own addresses, while the default configuration is still
+	// inherited.
+	wantProviders := map[string]any{"aws.us_east_1": "aws.us_east_1"}
+	if diff := cmp.Diff(wantProviders, get(t, cfg, "module", "app", "providers")); diff != "" {
+		t.Errorf("module providers (-want +got):\n%s", diff)
+	}
+}
+
+func TestRenderAppProviders(t *testing.T) {
+	cfg, _ := renderOne(t, aliasProviders+`
+stack "tunnel" {
+  envs      = [envs.dev]
+  providers = [provider.aws, provider.aws.us_east_1]
+
+  app {
+    source = "./app"
+    providers = {
+      "aws.src" = provider.aws
+      "aws.dst" = provider.aws.us_east_1
+    }
+  }
+}`)
+
+	want := map[string]any{"aws.src": "aws", "aws.dst": "aws.us_east_1"}
+	if diff := cmp.Diff(want, get(t, cfg, "module", "app", "providers")); diff != "" {
+		t.Errorf("module providers (-want +got):\n%s", diff)
+	}
+
+	// An empty map passes no providers, which differs from inheriting the
+	// default configurations.
+	cfg, _ = renderOne(t, aliasProviders+`
+stack "tunnel" {
+  envs      = [envs.dev]
+  providers = [provider.aws.us_east_1]
+
+  app {
+    source    = "./app"
+    providers = {}
+  }
+}`)
+	if diff := cmp.Diff(map[string]any{}, get(t, cfg, "module", "app", "providers")); diff != "" {
+		t.Errorf("empty module providers (-want +got):\n%s", diff)
+	}
+
+	// A null map returns to the automatic behaviour, for example after a
+	// lower layer set a map.
+	cfg, _ = renderOne(t, aliasProviders+`
+defaults {
+  app {
+    providers = { "aws.src" = provider.aws }
+  }
+}
+
+stack "cdn" {
+  envs      = [envs.dev]
+  providers = [provider.aws, provider.aws.us_east_1]
+
+  app {
+    source    = "./app"
+    providers = null
+  }
+}`)
+	if diff := cmp.Diff(map[string]any{"aws.us_east_1": "aws.us_east_1"}, get(t, cfg, "module", "app", "providers")); diff != "" {
+		t.Errorf("module providers after null (-want +got):\n%s", diff)
+	}
+
+	// Without aliases, the module inherits the default configurations.
+	cfg, _ = renderOne(t, aliasProviders+`
+stack "plain" {
+  envs      = [envs.dev]
+  providers = [provider.aws]
+
+  app {
+    source = "./app"
+  }
+}`)
+	if _, ok := get(t, cfg, "module", "app").(map[string]any)["providers"]; ok {
+		t.Errorf("a stack without aliases must not set the module's providers: %#v", get(t, cfg, "module", "app"))
+	}
+}
+
+// Stacks can require different versions of one provider, as during a
+// migration between major versions, while sharing its configuration.
+func TestRenderProviderVersionsPerStack(t *testing.T) {
+	src := `env "dev" {}
+
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+
+required_provider "aws_v5" {
+  name    = "aws"
+  source  = "hashicorp/aws"
+  version = "~> 5.0"
+}
+
+provider "aws" {
+  region = "eu-north-1"
+}
+
+defaults {
+  providers = [provider.aws]
+}
+
+stack "new" {
+  envs = [envs.dev]
+}
+
+stack "legacy" {
+  envs               = [envs.dev]
+  required_providers = [required_provider.aws_v5]
+}
+`
+	for stack, version := range map[string]string{"dev/new": "~> 6.0", "dev/legacy": "~> 5.0"} {
+		cfg := renderStack(t, src, stack)
+		want := map[string]any{"aws": map[string]any{"source": "hashicorp/aws", "version": version}}
+		if diff := cmp.Diff(want, get(t, cfg, "terraform", "required_providers")); diff != "" {
+			t.Errorf("%s required_providers (-want +got):\n%s", stack, diff)
+		}
+		if diff := cmp.Diff([]any{map[string]any{"region": "eu-north-1"}}, get(t, cfg, "provider", "aws")); diff != "" {
+			t.Errorf("%s provider (-want +got):\n%s", stack, diff)
+		}
+	}
+}
+
+// A stack whose own .tf files configure a provider still gets its
+// requirement, since OpenTofu allows only one required_providers block.
+func TestRenderRequiredProvidersWithoutConfiguration(t *testing.T) {
+	cfg, _ := renderOne(t, `env "dev" {}
+
+required_provider "cloudflare" {
+  source  = "cloudflare/cloudflare"
+  version = "~> 5.8"
+}
+
+stack "dns" {
+  envs               = [envs.dev]
+  required_providers = [required_provider.cloudflare]
+}`)
+
+	want := map[string]any{"cloudflare": map[string]any{"source": "cloudflare/cloudflare", "version": "~> 5.8"}}
+	if diff := cmp.Diff(want, get(t, cfg, "terraform", "required_providers")); diff != "" {
+		t.Errorf("required_providers (-want +got):\n%s", diff)
+	}
+	if _, ok := cfg["provider"]; ok {
+		t.Errorf("no provider configuration expected: %#v", cfg["provider"])
 	}
 }

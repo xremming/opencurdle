@@ -54,14 +54,14 @@ env "prod" {
   }
 }
 
-provider "google" {
+required_provider "google" {
   source  = "hashicorp/google"
   version = "~> 7.22"
+}
 
-  config {
-    project = params.project
-    region  = "europe-west1"
-  }
+provider "google" {
+  project = params.project
+  region  = "europe-west1"
 }
 
 stack "network" {
@@ -92,8 +92,10 @@ What this says:
 - Each env has its own [params](/concepts/params-labels-variables/): values
   that the rest of the configuration reads as `params.project` and
   `params.cidr`.
-- The `network` stack is deployed to both envs. It uses the `google` provider
-  and calls the module in `apps/network` as its [app](/concepts/apps/).
+- The `network` stack is deployed to both envs. It uses the [`google`
+  provider](/concepts/providers-and-secrets/), whose source and version come
+  from `required_provider "google"`, and calls the module in `apps/network`
+  as its [app](/concepts/apps/).
 - [`defaults`](/concepts/layers/) gives every stack instance a folder name and
   a state location.
 

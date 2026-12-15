@@ -4,6 +4,9 @@
     "app": {
       "hostname": "api.example.com",
       "min_instances": 2,
+      "providers": {
+        "google.shared": "google.shared"
+      },
       "source": "../../apps/api",
       "tenant_ids": [
         "acme",
@@ -33,6 +36,17 @@
           "stack": "api"
         },
         "project": "acme-prod",
+        "region": "europe-west1"
+      },
+      {
+        "alias": "shared",
+        "default_labels": {
+          "criticality": "high",
+          "env": "prod",
+          "managed-by": "opencurdle",
+          "stack": "api"
+        },
+        "project": "acme-shared",
         "region": "europe-west1"
       }
     ]

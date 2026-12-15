@@ -15,10 +15,15 @@ output, and CI fails when generating it again gives a different result.
   larger database in prod, and different `needs` on developer machines.
 - `include_with_dependents` on the `projects` stack, which every other stack
   needs.
-- Secrets in provider configuration (`keycloak`) and in provider environment
-  variables (`cloudflare`, `github`), read with `pass` when OpenTofu runs.
+- Secrets in provider configuration (`keycloak`) and in `environment` blocks
+  (`dns`, `ci-runners`), read with `pass` when OpenTofu runs.
 - A JSON data file, `data/tenants.json`, that every stack receives as a typed
   `tenants` variable.
+- A provider alias: the `api` stack also uses `provider.google.shared` to
+  publish DNS records in the shared project, and its app receives it.
+- Two versions of one provider: the `ci-runners` stack requires
+  `required_provider.github_v5`, the previous major version of the GitHub
+  provider, while the configuration stays shared.
 - A remote app source with a version, and literal `${...}` placeholders passed
   to a module.
 

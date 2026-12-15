@@ -33,7 +33,7 @@ The generated files of the selected instances are updated first. OpenTofu
 comes from the OPENCURDLE_TOFU environment variable, or "tofu" from PATH, and
 the run stops at the first stack that fails. Secrets are read before OpenTofu
 starts; a secret already set in the environment as TF_VAR_<name>, or as the
-provider environment variable that uses it, is not read again.`
+environment variable that uses it, is not read again.`
 
 // exitError carries the exit status of a command that has already printed
 // why it failed.

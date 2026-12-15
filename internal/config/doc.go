@@ -9,8 +9,10 @@
 //   - defaults: the lowest layer of every stack instance.
 //   - env "<id>": a deployment target with an optional name, description and
 //     after list. The rest of its body is a layer.
-//   - provider "<name>": a provider's source and version, plus a config block
-//     and an environment map evaluated per stack instance.
+//   - required_provider "<name>": a provider's local name, source and
+//     version, which stacks list in required_providers.
+//   - provider "<name>": a configuration of a provider, evaluated per stack
+//     instance, with an optional alias.
 //   - secret_source "<name>": a command that reads secrets when OpenTofu runs.
 //   - secret "<name>": a secret's source and key, evaluated per stack instance.
 //   - stack "<name>": the envs the stack is deployed to and override "<env>"
@@ -39,8 +41,12 @@
 //   - stacks.<name>: another stack instance in the same env. Instances in other
 //     envs are reached through envs.<id>.stacks.<name>.
 //   - params: the instance's merged params, outside of params themselves.
-//   - provider.<name>: a provider, for the providers list.
-//   - secret.<name>: a secret, only in provider configuration and environment.
+//   - provider.<name> and provider.<name>.<alias>: provider configurations,
+//     for the providers list.
+//   - required_provider.<name>: a required provider, for the
+//     required_providers list.
+//   - secret.<name>: a secret, only in provider configurations and environment
+//     blocks.
 //     Secret values are not known at generation time; expressions see a
 //     placeholder string marked with SecretRef instead.
 //   - secret_source.<name>: a secret source, only in secret blocks.

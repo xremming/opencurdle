@@ -28,6 +28,17 @@ func loadSource(t *testing.T, files map[string]string) (*Config, hcl.Diagnostics
 }
 
 func TestLoadErrors(t *testing.T) {
+	// aliasOnly declares the aws provider with an alias but no default
+	// configuration, on lines 2 to 9.
+	const aliasOnly = `required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+
+provider "aws" {
+  alias = "us_east_1"
+}`
+
 	tests := []struct {
 		name string
 		src  string
@@ -40,6 +51,239 @@ func TestLoadErrors(t *testing.T) {
 		// the check.
 		line int
 	}{
+		{
+			name: "version in a provider block",
+			src: `provider "aws" {
+  version = "~> 6.0"
+}`,
+			summary: "Unsupported argument",
+			detail:  "required_provider",
+			line:    2,
+		},
+		{
+			name: "source in a provider block",
+			src: `provider "aws" {
+  region = "eu-north-1"
+  source = "hashicorp/aws"
+}`,
+			summary: "Unsupported argument",
+			detail:  "required_provider",
+			line:    3,
+		},
+		{
+			name: "for_each in a provider block",
+			src: `provider "aws" {
+  alias    = "by_region"
+  for_each = toset(["eu-north-1"])
+}`,
+			summary: "Unsupported argument",
+			line:    3,
+		},
+		{
+			name: "alias from a reference",
+			src: `locals {
+  alias = "x"
+}
+provider "aws" {
+  alias = local.alias
+}`,
+			summary: "Reference not allowed here",
+			line:    5,
+		},
+		{
+			name: "invalid alias",
+			src: `provider "aws" {
+  alias = "us-east.1"
+}`,
+			summary: "Invalid provider alias name",
+			line:    2,
+		},
+		{
+			name: "reserved alias name",
+			src: `provider "aws" {
+  alias = "name"
+}`,
+			summary: "Reserved alias name",
+			line:    2,
+		},
+		{
+			name: "duplicate default configuration",
+			src: `provider "aws" {}
+provider "aws" {
+  region = "us-east-1"
+}`,
+			summary: "Duplicate provider",
+			line:    2,
+		},
+		{
+			name: "duplicate alias",
+			src: `provider "aws" {
+  alias = "us_east_1"
+}
+provider "aws" {
+  alias = "us_east_1"
+}`,
+			summary: "Duplicate provider alias",
+			line:    4,
+		},
+		{
+			name:    "provider with two labels",
+			src:     `provider "aws" "us_east_1" {}`,
+			summary: "Extraneous label for provider",
+			line:    1,
+		},
+		{
+			name: "default configuration of a provider with only aliases",
+			src: "env \"dev\" {}\n" + aliasOnly + `
+stack "app" {
+  envs               = [envs.dev]
+  providers = [provider.aws]
+}`,
+			summary: "Provider without default configuration",
+			line:    12,
+		},
+		{
+			name: "provider without a required provider",
+			src: `env "dev" {}
+provider "aws" {
+  alias = "us_east_1"
+}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.aws.us_east_1]
+}`,
+			summary: "Missing required provider",
+			line:    7,
+		},
+		{
+			name: "required provider with another local name",
+			src: `env "dev" {}
+required_provider "aws" {
+  name    = "aws5"
+  source  = "hashicorp/aws"
+  version = "~> 5.0"
+}
+provider "aws" {}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.aws]
+}`,
+			summary: "Missing required provider",
+			detail:  `has the local name "aws5"`,
+			line:    10,
+		},
+		{
+			name: "app providers checked despite an unrelated error",
+			src: `env "dev" {}
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+provider "aws" {}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.aws]
+  dir       = "../outside"
+  app {
+    source    = "./app"
+    providers = { "aws.a.b" = provider.aws }
+  }
+}`,
+			summary: "Invalid provider address",
+			line:    13,
+		},
+		{
+			name: "two versions of a provider in one stack",
+			src: `env "dev" {}
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+required_provider "aws_v5" {
+  name    = "aws"
+  source  = "hashicorp/aws"
+  version = "~> 5.0"
+}
+stack "app" {
+  envs               = [envs.dev]
+  required_providers = [required_provider.aws, required_provider.aws_v5]
+}`,
+			summary: "Conflicting required providers",
+			line:    13,
+		},
+		{
+			name: "invalid local name",
+			src: `required_provider "aws_v5" {
+  name    = "aws.v5"
+  source  = "hashicorp/aws"
+  version = "~> 5.0"
+}`,
+			summary: "Invalid provider name",
+			line:    2,
+		},
+		{
+			name: "required provider without a version",
+			src: `required_provider "aws" {
+  source = "hashicorp/aws"
+}`,
+			summary: "Missing required argument",
+		},
+		{
+			name: "provider where a required provider is expected",
+			src: `env "dev" {}
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+provider "aws" {}
+stack "app" {
+  envs               = [envs.dev]
+  required_providers = [provider.aws]
+}`,
+			summary: "Invalid reference",
+			line:    9,
+		},
+		{
+			name: "app given a provider the stack does not list",
+			src: `env "dev" {}
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+provider "aws" {}
+provider "aws" {
+  alias = "us_east_1"
+}
+stack "app" {
+  envs               = [envs.dev]
+  providers = [provider.aws]
+  app {
+    source    = "./app"
+    providers = { "aws.virginia" = provider.aws.us_east_1 }
+  }
+}`,
+			summary: "Provider not used by the stack",
+			line:    15,
+		},
+		{
+			name: "invalid provider address for the app",
+			src: `env "dev" {}
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+provider "aws" {}
+stack "app" {
+  envs               = [envs.dev]
+  providers = [provider.aws]
+  app {
+    source    = "./app"
+    providers = { "aws.a.b" = provider.aws }
+  }
+}`,
+			summary: "Invalid provider address",
+			line:    12,
+		},
 		{
 			name: "override for undeclared env",
 			src: `env "dev" {}
@@ -260,8 +504,8 @@ stack "app" {
 			line:    5,
 		},
 		{
-			name: "provider without source",
-			src: `provider "google" {
+			name: "required provider without source",
+			src: `required_provider "google" {
   version = "1.0"
 }`,
 			summary: "Missing required argument",
@@ -597,27 +841,32 @@ stack "app" {
 		assertValues(t, "variables", map[string]cty.Value{"a": cty.StringVal("x")}, variableValues(cfg.Instances[0].Variables))
 	})
 
-	t.Run("environment map marked as a whole", func(t *testing.T) {
+	t.Run("environment value marked as a whole", func(t *testing.T) {
 		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
 secret_source "vault" { command = ["vault"] }
 secret "s" {
   source = secret_source.vault
   key    = "S"
 }
-provider "p" {
-  source      = "acme/p"
-  version     = "1.0"
-  environment = coalesce({ A = secret.s }, { A = "x" })
+required_provider "p" {
+  source  = "acme/p"
+  version = "1.0"
 }
+
+provider "p" {}
 stack "app" {
-  envs      = [envs.dev]
+  envs               = [envs.dev]
   providers = [provider.p]
+
+  environment {
+    A = coalesce(secret.s, "x")
+  }
 }`})
 		if diags.HasErrors() {
 			t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
 		}
 		inst := cfg.Instances[0]
-		if a := inst.Providers[0].Environment["A"]; !a.HasMark(SecretRef{Name: "s"}) {
+		if a := inst.Environment["A"]; !a.HasMark(SecretRef{Name: "s"}) {
 			t.Errorf("A = %#v, want a value marked as a secret", a)
 		}
 		if len(inst.Secrets) != 1 || inst.Secrets[0].Name != "s" {

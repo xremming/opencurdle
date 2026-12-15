@@ -13,10 +13,11 @@ type Config struct {
 	// generated in.
 	StacksDir string
 
-	OpenTofu      OpenTofu
-	Envs          []*Env
-	Providers     []*Provider
-	SecretSources []*SecretSource
+	OpenTofu          OpenTofu
+	Envs              []*Env
+	RequiredProviders []*RequiredProvider
+	Providers         []*Provider
+	SecretSources     []*SecretSource
 
 	// Instances holds one entry per stack and env combination, ordered by
 	// stack declaration and then by the order of the stack's envs.
@@ -45,11 +46,30 @@ type Env struct {
 	DeclRange hcl.Range
 }
 
-// Provider is an OpenTofu provider that stacks can use.
+// RequiredProvider is a provider that stack instances can require, as in
+// OpenTofu's required_providers: its local name, source and version.
+type RequiredProvider struct {
+	// ID is the block's label. Name is the local name in OpenTofu, which
+	// differs from the ID when several required providers stand for
+	// different versions of one provider.
+	ID      string
+	Name    string
+	Source  string
+	Version string
+
+	DeclRange hcl.Range
+}
+
+// Provider holds the configurations of a provider that stacks can use. Its
+// source and version come from the required provider with the same local name
+// that each stack lists.
 type Provider struct {
-	Name      string
-	Source    string
-	Version   string
+	Name string
+
+	// Aliases lists the provider's alias blocks in declaration order.
+	Aliases []string
+
+	// DeclRange is the range of the provider's first block.
 	DeclRange hcl.Range
 }
 
@@ -84,7 +104,18 @@ type Instance struct {
 	// it, or empty without one.
 	NeedsRange hcl.Range
 
-	Providers             []*InstanceProvider
+	Providers []*InstanceProvider
+
+	// RequiredProviders lists the required providers of the instance, sorted
+	// by their local name: those it lists in required_providers, and the one
+	// named like each of its other provider configurations.
+	RequiredProviders []*RequiredProvider
+
+	// Environment holds the environment variables that OpenTofu runs with.
+	// Strings that come from secrets contain secret placeholders and carry a
+	// SecretRef mark, as in provider configuration.
+	Environment map[string]cty.Value
+
 	Parallelism           bool
 	IncludeWithDependents bool
 
@@ -123,9 +154,22 @@ type Variable struct {
 // that come from secrets contain secret placeholders (see SecretPlaceholder)
 // and carry a SecretRef mark.
 type InstanceProvider struct {
-	Name        string
-	Config      *Body
-	Environment map[string]cty.Value
+	Name string
+
+	// Alias is empty for the provider's default configuration.
+	Alias string
+
+	Config *Body
+}
+
+// Address returns the provider configuration's address in OpenTofu, such as
+// "aws" or "aws.us_east_1".
+func (p *InstanceProvider) Address() string {
+	if p.Alias == "" {
+		return p.Name
+	}
+
+	return p.Name + "." + p.Alias
 }
 
 // Backend is the state backend of an instance.
@@ -147,6 +191,12 @@ type App struct {
 
 	// Arguments holds the arguments passed to the app module.
 	Arguments map[string]cty.Value
+
+	// Providers maps provider configuration addresses in the app module, such
+	// as "aws" or "aws.src", to addresses in the stack, such as
+	// "aws.us_east_1". It is nil when the app inherits OpenTofu's default
+	// provider configurations.
+	Providers map[string]string
 
 	// Outputs maps the names of app outputs to re-export to their
 	// descriptions.

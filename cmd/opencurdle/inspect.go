@@ -41,12 +41,25 @@ func inspectConfig(cfg *config.Config) map[string]any {
 		var providers []map[string]any
 		for _, p := range inst.Providers {
 			providers = append(providers, map[string]any{
-				"name":        p.Name,
-				"config":      plainBody(p.Config),
-				"environment": plainMap(p.Environment),
+				"name":    p.Name,
+				"alias":   p.Alias,
+				"address": p.Address(),
+				"config":  plainBody(p.Config),
 			})
 		}
 		out["providers"] = providers
+
+		var required []map[string]any
+		for _, req := range inst.RequiredProviders {
+			required = append(required, map[string]any{
+				"id":      req.ID,
+				"name":    req.Name,
+				"source":  req.Source,
+				"version": req.Version,
+			})
+		}
+		out["required_providers"] = required
+		out["environment"] = plainMap(inst.Environment)
 
 		if inst.Backend != nil {
 			out["backend"] = map[string]any{
@@ -61,6 +74,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 				"local":     inst.App.Local,
 				"version":   inst.App.Version,
 				"arguments": plainMap(inst.App.Arguments),
+				"providers": inst.App.Providers,
 				"outputs":   inst.App.Outputs,
 			}
 		}

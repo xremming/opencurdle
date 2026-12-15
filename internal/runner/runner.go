@@ -239,7 +239,7 @@ func newSecretResolver(cfg *config.Config, opts Options) *secretResolver {
 }
 
 // environ returns the environment for an instance: the base environment plus
-// TF_VAR_<name> for the secrets in provider configuration and the providers'
+// TF_VAR_<name> for the secrets in provider configuration and the instance's
 // environment variables. Values already in the base environment win, which is
 // how CI passes its own secrets.
 func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]string, error) {
@@ -280,28 +280,20 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]
 		extra[envName] = v
 	}
 
-	setBy := map[string]string{}
-	for _, p := range inst.Providers {
-		for _, envName := range sortedKeys(p.Environment) {
-			if _, ok := r.base[envName]; ok {
-				continue
-			}
-			if name, ok := strings.CutPrefix(envName, "TF_VAR_"); ok && slices.Contains(used, name) {
-				errs = append(errs, fmt.Errorf("provider %q sets the environment variable %s, which carries the secret %q to OpenTofu", p.Name, envName, name))
-				continue
-			}
-			v, err := environmentValue(p.Environment[envName], value)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("environment variable %s of provider %q: %w", envName, p.Name, err))
-				continue
-			}
-			if previous, ok := setBy[envName]; ok && extra[envName] != v {
-				errs = append(errs, fmt.Errorf("the providers %q and %q set the environment variable %s to different values", previous, p.Name, envName))
-				continue
-			}
-			setBy[envName] = p.Name
-			extra[envName] = v
+	for _, envName := range sortedKeys(inst.Environment) {
+		if _, ok := r.base[envName]; ok {
+			continue
 		}
+		if name, ok := strings.CutPrefix(envName, "TF_VAR_"); ok && slices.Contains(used, name) {
+			errs = append(errs, fmt.Errorf("the environment variable %s carries the secret %q to OpenTofu and cannot be set", envName, name))
+			continue
+		}
+		v, err := environmentValue(inst.Environment[envName], value)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("environment variable %s: %w", envName, err))
+			continue
+		}
+		extra[envName] = v
 	}
 
 	if len(errs) > 0 {

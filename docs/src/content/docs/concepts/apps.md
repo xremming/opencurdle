@@ -107,8 +107,8 @@ through `stack.labels`, locals, data, `env` and `stack`. They cannot use
 secrets, because their values are written to the generated files.
 
 Arguments named like module meta-arguments (`count`, `depends_on`,
-`for_each`, `lifecycle`, `locals`, `providers`) are errors, and `source` and
-`version` are the app's own settings. Nested blocks other than `outputs` are
+`for_each`, `lifecycle`, `locals`) are errors, and `source`, `version` and
+`providers` are the app's own settings. Nested blocks other than `outputs` are
 errors too; module arguments are always attributes.
 
 ### Literal `${` in arguments
@@ -127,6 +127,15 @@ app {
 The module receives `Alert in ${env}: ${summary}`. There is no way to write an
 OpenTofu expression such as `${var.x}` into an argument; arguments are always
 values that opencurdle computes when it generates the files.
+
+## Providers
+
+The app inherits the stack's default provider configurations, as OpenTofu
+modules do. When the stack uses [provider
+aliases](/concepts/providers-and-secrets/#aliases), opencurdle passes them to
+the app explicitly, and the app's `providers` map can choose different
+names. See [Passing aliases to the
+app](/concepts/providers-and-secrets/#passing-aliases-to-the-app).
 
 ## Outputs
 
