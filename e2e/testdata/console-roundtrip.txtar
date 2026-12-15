@@ -1,0 +1,46 @@
+# curdle console prints values as HCL that OpenTofu and Terraform read back
+# as the same values: every kind of value, heredocs at the top level and
+# nested, and the escapes that keep literal text from becoming
+# interpolations or directives.
+
+stdin values.txt
+curdle console
+cp stdout got.txt
+stdin heredoc.txt
+curdle console
+cp stdout got-heredoc.txt
+stdout '^<<EOT_$'
+
+# The tool compares every value with the expression curdle evaluated, and
+# lists the ones that differ.
+[tool] exec sh roundtrip.sh
+[tool] stdin result.txt
+[tool] tf -chdir=roundtrip console
+[tool] cmp stdout want/result.txt
+
+-- curdle.hcl --
+env "dev" {}
+-- values.txt --
+{ plain = "plain", number = 1.5, exponent = 1e3, negative = -0.25, big = 12345678901234567890, bool = true, null = null, empty_tuple = [], empty_object = {}, tuple = [1, "two", true, null], list = tolist(["a", "b"]), set = toset(["b", "a"]), map = tomap({ b = 2, a = 1 }), nested = { tags = ["a"], deep = tomap({ k = "v" }) }, heredoc = "line one\nline two\n", no_final_newline = "first\nsecond", tabs = "tab\there\n  indented\n", all_indented = "  all indented\n  lines\n", in_list = ["in a list\nstays quoted\n"], delimiters = "EOT\nEOT_\n", escapes = "quote \" backslash \\ dollar $${x} percent %%{x}", heredoc_escapes = "$${x}\n%%{x}\n", control = "control \u0001 and \r", unicode = "unicode é ✓ 😀", empty = "", newline = "\n", blank_line = "a\n\nb\n" }
+-- heredoc.txt --
+"top level\n  $${x}\n\nEOT\n"
+-- roundtrip.sh --
+# Puts curdle's output next to the expressions it came from. A heredoc's
+# closing delimiter must end its line, hence the line breaks before ")".
+mkdir -p roundtrip
+printf 'locals {\n  want = %s\n  got = (\n%s\n  )\n  want_heredoc = %s\n  got_heredoc = (\n%s\n  )\n' \
+  "$(cat values.txt)" "$(cat got.txt)" "$(cat heredoc.txt)" "$(cat got-heredoc.txt)" >roundtrip/main.tf
+cat >>roundtrip/main.tf <<'EOF'
+  result = {
+    differ  = [for k, v in local.want : k if v != local.got[k]]
+    heredoc = local.got_heredoc == local.want_heredoc
+  }
+}
+EOF
+-- result.txt --
+local.result
+-- want/result.txt --
+{
+  "differ" = []
+  "heredoc" = true
+}
