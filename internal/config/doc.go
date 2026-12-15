@@ -1,0 +1,42 @@
+// Package config loads and evaluates opencurdle configurations.
+//
+// A configuration is a directory of .hcl files containing these top-level
+// blocks:
+//
+//   - opentofu: the OpenTofu version constraint.
+//   - data "json" "<name>": a local JSON file, available as data.json.<name>.
+//   - locals: values derived from data and other locals.
+//   - defaults: the lowest layer of every stack instance.
+//   - env "<id>": a deployment target with an optional name, description and
+//     after list. The rest of its body is a layer.
+//   - provider "<name>": a provider's source and version, plus a config block
+//     and an environment map evaluated per stack instance.
+//   - secret_source "<name>": a command that reads secrets when OpenTofu runs.
+//   - secret "<name>": a secret's source and key, evaluated per stack instance.
+//   - stack "<name>": the envs the stack is deployed to and override "<env>"
+//     blocks. The rest of its body is a layer.
+//
+// Every stack is expanded into one instance per env, identified as
+// "<env>/<name>". The layers of an instance are merged in this order, later
+// layers winning: defaults, the env, the stack, and the stack's override for
+// the env. Attributes replace each other entirely; blocks with the same type
+// and labels merge recursively, except that a backend block with a different
+// type replaces the lower one. Inside provider and backend configuration, a
+// block that a layer repeats (such as a list of rules) replaces the lower
+// layer's blocks of that type instead of merging with them.
+//
+// Expressions can reference these names, depending on where they appear:
+//
+//   - local, data: everywhere except in data sources.
+//   - envs.<id>: any env, with its stacks once stacks are declared.
+//   - env: the instance's env.
+//   - stack: the instance itself, including its labels outside of vars and
+//     labels.
+//   - stacks.<name>: another stack instance in the same env. Instances in other
+//     envs are reached through envs.<id>.stacks.<name>.
+//   - vars: the instance's merged vars, outside of vars themselves.
+//   - provider.<name>: a provider, for the providers list.
+//   - secret.<name>: a secret, only in provider configuration and environment.
+//     Secret values are unknown at generation time and carry a SecretRef mark.
+//   - secret_source.<name>: a secret source, only in secret blocks.
+package config

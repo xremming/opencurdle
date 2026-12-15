@@ -1,0 +1,330 @@
+package config
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+)
+
+// namespaces lists every top-level name that exists somewhere in the
+// language. A reference to one of them in a place where it is not available
+// gets an explanation instead of HCL's generic "unknown variable" error.
+var namespaces = map[string]string{
+	"local":         "",
+	"data":          "",
+	"envs":          "",
+	"env":           "",
+	"stack":         "",
+	"stacks":        "",
+	"vars":          " Values in vars cannot refer to other vars; use a local value or an env attribute instead.",
+	"provider":      "",
+	"secret":        " Secrets can only be used in provider configuration and environment, so that their values are never written to generated files.",
+	"secret_source": "",
+}
+
+// scope describes which namespaces an expression may reference.
+type scope struct {
+	// what names the place being evaluated, for diagnostics.
+	what string
+
+	allowed []string
+
+	// noStackLabels forbids stack.labels, for the places that the labels are
+	// computed from.
+	noStackLabels bool
+}
+
+func (s scope) with(what string, names ...string) scope {
+	return scope{
+		what:          what,
+		allowed:       append(slices.Clone(s.allowed), names...),
+		noStackLabels: s.noStackLabels,
+	}
+}
+
+var (
+	noRefScope       = scope{what: "data source arguments"}
+	localScope       = scope{what: "local values", allowed: []string{"local", "data"}}
+	globalScope      = scope{what: "this argument", allowed: []string{"local", "data"}}
+	envRefScope      = globalScope.with("this argument", "envs")
+	varsScope        = scope{what: "vars", allowed: []string{"local", "data", "envs", "env", "stack", "stacks", "provider"}, noStackLabels: true}
+	labelsScope      = varsScope.with("labels", "vars")
+	layerScope       = scope{what: "stack configuration", allowed: slices.Clone(labelsScope.allowed)}
+	providerScope    = layerScope.with("provider configuration", "secret")
+	secretScope      = layerScope.with("secret arguments", "secret_source")
+	stackHeaderScope = envRefScope.with("stack envs")
+)
+
+func (s scope) check(expr hcl.Expression) hcl.Diagnostics {
+	var diags hcl.Diagnostics
+	for _, traversal := range expr.Variables() {
+		root := traversal.RootName()
+		rng := traversal.SourceRange()
+
+		if hint, known := namespaces[root]; known && !slices.Contains(s.allowed, root) {
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Reference not allowed here",
+				Detail:   fmt.Sprintf("%s cannot be referenced in %s.%s", root, s.what, hint),
+				Subject:  &rng,
+			})
+			continue
+		}
+
+		if s.noStackLabels && root == "stack" && len(traversal) > 1 {
+			if attr, ok := traversal[1].(hcl.TraverseAttr); ok && attr.Name == "labels" {
+				diags = append(diags, &hcl.Diagnostic{
+					Severity: hcl.DiagError,
+					Summary:  "Reference not allowed here",
+					Detail:   fmt.Sprintf("stack.labels cannot be referenced in %s, because the labels are computed from them.", s.what),
+					Subject:  &rng,
+				})
+			}
+		}
+	}
+
+	return diags
+}
+
+// evalExpr checks an expression's references against the scope, evaluates it
+// and converts the result to the wanted type.
+func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type) (cty.Value, hcl.Diagnostics) {
+	diags := s.check(expr)
+	if diags.HasErrors() {
+		return cty.DynamicVal, diags
+	}
+
+	val, valDiags := expr.Value(ctx)
+	diags = append(diags, valDiags...)
+	if valDiags.HasErrors() {
+		return cty.DynamicVal, diags
+	}
+
+	if want == cty.DynamicPseudoType {
+		return val, diags
+	}
+
+	converted, err := convert.Convert(val, want)
+	if err != nil {
+		diags = append(diags, &hcl.Diagnostic{
+			Severity:    hcl.DiagError,
+			Summary:     "Incorrect value type",
+			Detail:      fmt.Sprintf("Invalid value: %s.", err),
+			Subject:     expr.Range().Ptr(),
+			Expression:  expr,
+			EvalContext: ctx,
+		})
+		return cty.DynamicVal, diags
+	}
+
+	return converted, diags
+}
+
+// evalString evaluates an expression that must produce a known, non-null
+// string.
+func evalString(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope) (string, hcl.Diagnostics) {
+	val, diags := evalExpr(attr.Expr, ctx, s, cty.String)
+	if diags.HasErrors() {
+		return "", diags
+	}
+
+	if d := requireKnown(attr, val); d != nil {
+		return "", append(diags, d)
+	}
+
+	return val.AsString(), diags
+}
+
+// evalBool evaluates an expression that must produce a known, non-null bool.
+func evalBool(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope) (bool, hcl.Diagnostics) {
+	val, diags := evalExpr(attr.Expr, ctx, s, cty.Bool)
+	if diags.HasErrors() {
+		return false, diags
+	}
+
+	if d := requireKnown(attr, val); d != nil {
+		return false, append(diags, d)
+	}
+
+	return val.True(), diags
+}
+
+// evalStrings evaluates an expression that must produce a list of known,
+// non-null strings.
+func evalStrings(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope) ([]string, hcl.Diagnostics) {
+	val, diags := evalExpr(attr.Expr, ctx, s, cty.List(cty.String))
+	if diags.HasErrors() {
+		return nil, diags
+	}
+
+	if d := requireKnown(attr, val); d != nil {
+		return nil, append(diags, d)
+	}
+
+	var out []string
+	for _, elem := range val.AsValueSlice() {
+		if d := requireKnown(attr, elem); d != nil {
+			return nil, append(diags, d)
+		}
+		out = append(out, elem.AsString())
+	}
+
+	return out, diags
+}
+
+func requireKnown(attr *hcl.Attribute, val cty.Value) *hcl.Diagnostic {
+	switch {
+	case val.IsMarked():
+		return &hcl.Diagnostic{
+			Severity: hcl.DiagError,
+			Summary:  "Invalid value",
+			Detail:   fmt.Sprintf("The value of %q cannot come from a secret.", attr.Name),
+			Subject:  attr.Expr.Range().Ptr(),
+		}
+	case !val.IsKnown():
+		return &hcl.Diagnostic{
+			Severity: hcl.DiagError,
+			Summary:  "Invalid value",
+			Detail:   fmt.Sprintf("The value of %q must be known when generating stacks.", attr.Name),
+			Subject:  attr.Expr.Range().Ptr(),
+		}
+	case val.IsNull():
+		return &hcl.Diagnostic{
+			Severity: hcl.DiagError,
+			Summary:  "Invalid value",
+			Detail:   fmt.Sprintf("The value of %q must not be null.", attr.Name),
+			Subject:  attr.Expr.Range().Ptr(),
+		}
+	default:
+		return nil
+	}
+}
+
+// refKind is the kind of object a reference expression points to.
+type refKind int
+
+const (
+	refEnv refKind = iota + 1
+	refStack
+	refProvider
+	refSecretSource
+)
+
+func (k refKind) String() string {
+	switch k {
+	case refEnv:
+		return "an env, such as envs.dev"
+	case refStack:
+		return "a stack, such as stacks.network"
+	case refProvider:
+		return "a provider, such as provider.google"
+	case refSecretSource:
+		return "a secret source, such as secret_source.vault"
+	default:
+		return "an unknown kind of object"
+	}
+}
+
+// Reference objects are recognised by their attributes. Each kind has an
+// attribute that the others lack, which keeps the objects readable for users
+// who inspect them in expressions.
+func classifyRef(val cty.Value) (refKind, string) {
+	if val.IsMarked() || !val.IsKnown() || val.IsNull() || !val.Type().IsObjectType() {
+		return 0, ""
+	}
+
+	ty := val.Type()
+	str := func(name string) string {
+		attr := val.GetAttr(name)
+		if attr.Type() != cty.String || !attr.IsKnown() || attr.IsNull() {
+			return ""
+		}
+		return attr.AsString()
+	}
+
+	switch {
+	case ty.HasAttribute("env") && ty.HasAttribute("id"):
+		return refStack, str("id")
+	case ty.HasAttribute("source") && ty.HasAttribute("name"):
+		return refProvider, str("name")
+	case ty.HasAttribute("command") && ty.HasAttribute("name"):
+		return refSecretSource, str("name")
+	case ty.HasAttribute("description") && ty.HasAttribute("id"):
+		return refEnv, str("id")
+	default:
+		return 0, ""
+	}
+}
+
+// evalRef evaluates an expression that must reference a single object of the
+// given kind and returns the referenced object's ID or name.
+func evalRef(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope, want refKind) (string, hcl.Diagnostics) {
+	val, diags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
+	if diags.HasErrors() {
+		return "", diags
+	}
+
+	kind, id := classifyRef(val)
+	if kind != want || id == "" {
+		return "", append(diags, invalidRefDiag(attr.Expr.Range(), want, kind))
+	}
+
+	return id, diags
+}
+
+// evalRefs evaluates an expression that must produce a list of references to
+// objects of the given kind and returns their IDs or names in order.
+func evalRefs(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope, want refKind) ([]string, hcl.Diagnostics) {
+	val, diags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
+	if diags.HasErrors() {
+		return nil, diags
+	}
+
+	ty := val.Type()
+	if val.IsMarked() || !val.IsKnown() || val.IsNull() || !(ty.IsListType() || ty.IsTupleType() || ty.IsSetType()) {
+		return nil, append(diags, &hcl.Diagnostic{
+			Severity: hcl.DiagError,
+			Summary:  "Invalid value",
+			Detail:   fmt.Sprintf("The value of %q must be a list in which each element references %s.", attr.Name, want),
+			Subject:  attr.Expr.Range().Ptr(),
+		})
+	}
+
+	var ids []string
+	seen := map[string]bool{}
+	for _, elem := range val.AsValueSlice() {
+		kind, id := classifyRef(elem)
+		if kind != want || id == "" {
+			return nil, append(diags, invalidRefDiag(attr.Expr.Range(), want, kind))
+		}
+		if seen[id] {
+			return nil, append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Duplicate reference",
+				Detail:   fmt.Sprintf("%q is listed more than once in %q.", id, attr.Name),
+				Subject:  attr.Expr.Range().Ptr(),
+			})
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+
+	return ids, diags
+}
+
+func invalidRefDiag(rng hcl.Range, want, got refKind) *hcl.Diagnostic {
+	detail := fmt.Sprintf("Expected a reference to %s.", want)
+	if got != 0 {
+		detail = fmt.Sprintf("Expected a reference to %s, but got a reference to %s.", want, got)
+	}
+
+	return &hcl.Diagnostic{
+		Severity: hcl.DiagError,
+		Summary:  "Invalid reference",
+		Detail:   detail,
+		Subject:  &rng,
+	}
+}

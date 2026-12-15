@@ -1,0 +1,581 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// loadSource writes the given files to a temporary directory and loads it.
+func loadSource(t *testing.T, files map[string]string) (*Config, hcl.Diagnostics, *Loader) {
+	t.Helper()
+
+	dir := t.TempDir()
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	loader := NewLoader()
+	cfg, diags := loader.LoadDir(dir)
+
+	return cfg, diags, loader
+}
+
+func TestLoadErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+
+		// summary and detail are substrings that one error must contain.
+		summary string
+		detail  string
+
+		// line is the line the error's subject must start on, or 0 to skip
+		// the check.
+		line int
+	}{
+		{
+			name: "override for undeclared env",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  override "prd" {}
+}`,
+			summary: "Override for undeclared env",
+			line:    4,
+		},
+		{
+			name: "override for env not in envs",
+			src: `env "dev" {}
+env "prod" {}
+stack "app" {
+  envs = [envs.dev]
+  override "prod" {}
+}`,
+			summary: "Override for env not in envs",
+			detail:  "Add envs.prod to envs",
+			line:    5,
+		},
+		{
+			name: "duplicate override",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  override "dev" {}
+  override "dev" {}
+}`,
+			summary: "Duplicate override",
+			line:    5,
+		},
+		{
+			name: "duplicate env",
+			src: `env "dev" {}
+env "dev" {}`,
+			summary: "Duplicate env",
+			line:    2,
+		},
+		{
+			name:    "invalid env name",
+			src:     `env "my env" {}`,
+			summary: "Invalid env name",
+		},
+		{
+			name: "env order cycle",
+			src: `env "a" { after = [envs.b] }
+env "b" { after = [envs.a] }`,
+			summary: "Cycle in env order",
+			detail:  "a → b → a",
+		},
+		{
+			name:    "env after itself",
+			src:     `env "a" { after = [envs.a] }`,
+			summary: "Env ordered after itself",
+		},
+		{
+			name: "local value cycle",
+			src: `locals {
+  a = local.b
+  b = local.a
+}`,
+			summary: "Cycle in local values",
+			detail:  "a → b → a",
+		},
+		{
+			name: "undeclared local",
+			src: `locals {
+  a = local.missing
+}`,
+			summary: "Reference to undeclared local value",
+			line:    2,
+		},
+		{
+			name: "local referencing env",
+			src: `locals {
+  a = env.id
+}`,
+			summary: "Reference not allowed here",
+			detail:  "env cannot be referenced in local values",
+		},
+		{
+			name: "vars referencing vars",
+			src: `env "dev" {
+  vars {
+    a = "x"
+  }
+}
+stack "app" {
+  envs = [envs.dev]
+  vars {
+    b = vars.a
+  }
+}`,
+			summary: "Reference not allowed here",
+			detail:  "use a local value",
+			line:    9,
+		},
+		{
+			name: "labels referencing stack labels",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  labels {
+    a = stack.labels.b
+  }
+}`,
+			summary: "Reference not allowed here",
+			detail:  "stack.labels cannot be referenced in labels",
+		},
+		{
+			name: "secret outside provider configuration",
+			src: `env "dev" {}
+secret_source "vault" { command = ["vault"] }
+secret "token" {
+  source = secret_source.vault
+  key    = "TOKEN"
+}
+stack "app" {
+  envs = [envs.dev]
+  variables {
+    token = secret.token
+  }
+}`,
+			summary: "Reference not allowed here",
+			detail:  "Secrets can only be used in provider configuration",
+			line:    10,
+		},
+		{
+			name: "needs undeclared stack",
+			src: `env "dev" {}
+stack "app" {
+  envs  = [envs.dev]
+  needs = [stacks.missing]
+}`,
+			summary: "Unsupported attribute",
+		},
+		{
+			name: "needs wrong kind",
+			src: `env "dev" {}
+stack "app" {
+  envs  = [envs.dev]
+  needs = [envs.dev]
+}`,
+			summary: "Invalid reference",
+			detail:  "but got a reference to an env",
+		},
+		{
+			name: "needs itself",
+			src: `env "dev" {}
+stack "app" {
+  envs  = [envs.dev]
+  needs = [stack]
+}`,
+			summary: "Stack depends on itself",
+		},
+		{
+			name: "stack without envs",
+			src: `stack "app" {
+}`,
+			summary: "Missing required argument",
+		},
+		{
+			name: "stack with empty envs",
+			src: `stack "app" {
+  envs = []
+}`,
+			summary: "Invalid value",
+			detail:  "at least one env",
+		},
+		{
+			name: "duplicate stack folder",
+			src: `env "dev" {}
+env "prod" {}
+defaults {
+  dir = "same"
+}
+stack "app" {
+  envs = [envs.dev, envs.prod]
+}`,
+			summary: "Duplicate stack folder",
+			detail:  "dev/app and prod/app",
+			line:    4,
+		},
+		{
+			name: "stack folder outside stacks folder",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "../elsewhere"
+}`,
+			summary: "Invalid stack folder",
+		},
+		{
+			name: "unsupported data source type",
+			src: `data "yaml" "x" {
+  path = "x.yaml"
+}`,
+			summary: "Unsupported data source type",
+		},
+		{
+			name: "missing data file",
+			src: `data "json" "x" {
+  path = "missing.json"
+}`,
+			summary: "Failed to read data source",
+		},
+		{
+			name: "duplicate backend in one layer",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  backend "local" {}
+  backend "gcs" {}
+}`,
+			summary: "Duplicate block",
+			line:    5,
+		},
+		{
+			name: "provider without source",
+			src: `provider "google" {
+  version = "1.0"
+}`,
+			summary: "Missing required argument",
+		},
+		{
+			name: "undeclared provider reference",
+			src: `env "dev" {}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.google]
+}`,
+			summary: "Unsupported attribute",
+		},
+		{
+			name: "app without source",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {}
+}`,
+			summary: "Missing required argument",
+		},
+		{
+			name: "non-string label",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  labels {
+    count = 1
+  }
+}`,
+			summary: "Invalid label value",
+		},
+		{
+			name: "hand-built env reference in envs",
+			src: `stack "app" {
+  envs = [{ id = "ghost", description = "" }]
+}`,
+			summary: "Reference to undeclared env",
+			detail:  "ghost",
+		},
+		{
+			name: "hand-built env reference in after",
+			src: `env "dev" {
+  after = [{ id = "ghost", description = "" }]
+}`,
+			summary: "Reference to undeclared env",
+			detail:  "ghost",
+		},
+		{
+			name: "hand-built secret source reference",
+			src: `secret "token" {
+  source = { name = "ghost", command = [] }
+  key    = "TOKEN"
+}`,
+			summary: "Reference to undeclared secret source",
+		},
+		{
+			name: "unused secret with an undeclared source",
+			src: `secret "unused" {
+  source = secret_source.missing
+  key    = "KEY"
+}`,
+			summary: "Unsupported attribute",
+			line:    2,
+		},
+		{
+			name: "unused secret with an invalid key",
+			src: `secret_source "vault" { command = ["vault"] }
+secret "unused" {
+  source = secret_source.vault
+  key    = ["not", "a", "string"]
+}`,
+			summary: "Incorrect value type",
+			line:    4,
+		},
+		{
+			name: "local value cycle through index syntax",
+			src: `locals {
+  a = local["b"]
+  b = local.a
+}`,
+			summary: "Cycle in local values",
+		},
+		{
+			name: "non-string label in a lower layer",
+			src: `env "dev" {}
+defaults {
+  labels {
+    count = 1
+  }
+}
+stack "app" {
+  envs = [envs.dev]
+  labels {
+    team = "x"
+  }
+}`,
+			summary: "Invalid label value",
+			line:    4,
+		},
+		{
+			name: "unknown argument in an override",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  override "dev" {
+    envs = [envs.dev]
+  }
+}`,
+			summary: "Unsupported argument",
+			line:    5,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": tt.src})
+			if cfg != nil {
+				t.Errorf("expected no config when there are errors")
+			}
+
+			for _, diag := range diags {
+				if diag.Severity != hcl.DiagError || !strings.Contains(diag.Summary, tt.summary) || !strings.Contains(diag.Detail, tt.detail) {
+					continue
+				}
+				if tt.line != 0 && (diag.Subject == nil || diag.Subject.Start.Line != tt.line) {
+					continue
+				}
+				return
+			}
+
+			t.Errorf("no error with summary %q, detail containing %q and line %d among:\n%s",
+				tt.summary, tt.detail, tt.line, formatDiags(loader, diags))
+		})
+	}
+}
+
+func TestSharedLayerErrorsAreReportedOnce(t *testing.T) {
+	t.Run("structure", func(t *testing.T) {
+		_, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+env "prod" {}
+defaults {
+  unknown = true
+}
+stack "a" { envs = [envs.dev, envs.prod] }
+stack "b" { envs = [envs.dev, envs.prod] }
+`})
+		if len(diags) != 1 || diags[0].Summary != "Unsupported argument" {
+			t.Errorf("want one unsupported argument error, got:\n%s", formatDiags(loader, diags))
+		}
+	})
+
+	t.Run("evaluation", func(t *testing.T) {
+		_, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+env "prod" {}
+defaults {
+  labels {
+    x = vars.missing
+  }
+}
+stack "app" { envs = [envs.dev, envs.prod] }
+`})
+		if len(diags) != 1 {
+			t.Fatalf("want one error, got:\n%s", formatDiags(loader, diags))
+		}
+		if want := "the stack instances dev/app and prod/app."; !strings.Contains(diags[0].Detail, want) {
+			t.Errorf("detail %q does not contain %q", diags[0].Detail, want)
+		}
+	})
+}
+
+func TestLoadMultipleFiles(t *testing.T) {
+	cfg, diags, loader := loadSource(t, map[string]string{
+		"envs.hcl": `env "dev" {}`,
+		"stacks.hcl": `stack "app" {
+  envs = [envs.dev]
+  app { source = "./apps/app" }
+}`,
+	})
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+	}
+	if len(cfg.Instances) != 1 || cfg.Instances[0].ID != "dev/app" || cfg.Instances[0].Dir != "dev/app" {
+		t.Errorf("instances = %+v", cfg.Instances)
+	}
+}
+
+func TestDuplicateStackFolderReportedOnce(t *testing.T) {
+	_, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "a" {}
+env "b" {}
+env "c" {}
+defaults {
+  dir = "same"
+}
+stack "app" { envs = [envs.a, envs.b, envs.c] }
+`})
+	if len(diags) != 1 || !strings.Contains(diags[0].Detail, "a/app, b/app and c/app") {
+		t.Errorf("want one error naming all three instances, got:\n%s", formatDiags(loader, diags))
+	}
+}
+
+func TestLoadEdgeCases(t *testing.T) {
+	t.Run("local value through index syntax", func(t *testing.T) {
+		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `locals {
+  a = local["b"]
+  b = "x"
+}
+env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variables {
+    a = local.a
+  }
+}`})
+		if diags.HasErrors() {
+			t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+		}
+		assertValues(t, "variables", map[string]cty.Value{"a": cty.StringVal("x")}, cfg.Instances[0].Variables)
+	})
+
+	t.Run("environment map marked as a whole", func(t *testing.T) {
+		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+secret_source "vault" { command = ["vault"] }
+secret "s" {
+  source = secret_source.vault
+  key    = "S"
+}
+provider "p" {
+  source      = "acme/p"
+  version     = "1.0"
+  environment = coalesce({ A = secret.s }, { A = "x" })
+}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.p]
+}`})
+		if diags.HasErrors() {
+			t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+		}
+		inst := cfg.Instances[0]
+		if a := inst.Providers[0].Environment["A"]; !a.HasMark(SecretRef{Name: "s"}) {
+			t.Errorf("A = %#v, want a value marked as a secret", a)
+		}
+		if len(inst.Secrets) != 1 || inst.Secrets[0].Name != "s" {
+			t.Errorf("secrets = %+v", inst.Secrets)
+		}
+	})
+
+	t.Run("replaced backend attribute is not evaluated", func(t *testing.T) {
+		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+defaults {
+  backend "gcs" {
+    bucket = vars.bucket
+    prefix = stack.name
+  }
+}
+stack "app" {
+  envs = [envs.dev]
+  backend "gcs" {
+    bucket = "explicit"
+  }
+}`})
+		if diags.HasErrors() {
+			t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+		}
+		assertValues(t, "backend", map[string]cty.Value{
+			"bucket": cty.StringVal("explicit"),
+			"prefix": cty.StringVal("app"),
+		}, cfg.Instances[0].Backend.Config.Attributes)
+	})
+
+	t.Run("repeated nested blocks replace the lower layer's", func(t *testing.T) {
+		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+defaults {
+  backend "s3" {
+    rule { n = 1 }
+    single {
+      a = "lower"
+      b = "lower"
+    }
+  }
+}
+stack "app" {
+  envs = [envs.dev]
+  backend "s3" {
+    rule { n = 2 }
+    rule { n = 3 }
+    single { b = "higher" }
+  }
+}`})
+		if diags.HasErrors() {
+			t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+		}
+
+		var rules []cty.Value
+		var single *Body
+		for _, block := range cfg.Instances[0].Backend.Config.Blocks {
+			switch block.Type {
+			case "rule":
+				rules = append(rules, block.Body.Attributes["n"])
+			case "single":
+				single = block.Body
+			}
+		}
+		if len(rules) != 2 || !rules[0].RawEquals(cty.NumberIntVal(2)) || !rules[1].RawEquals(cty.NumberIntVal(3)) {
+			t.Errorf("rules = %#v, want n = 2 and n = 3", rules)
+		}
+		if single == nil {
+			t.Fatal("the single block is missing")
+		}
+		assertValues(t, "single", map[string]cty.Value{
+			"a": cty.StringVal("lower"),
+			"b": cty.StringVal("higher"),
+		}, single.Attributes)
+	})
+}

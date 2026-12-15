@@ -1,0 +1,707 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+)
+
+// evaluate expands every stack into one instance per env and evaluates each
+// instance with its own merged layers and evaluation context.
+func (st *state) evaluate() *Config {
+	stacksByEnv := map[string]map[string]cty.Value{}
+	for _, id := range st.envOrder {
+		stacksByEnv[id] = map[string]cty.Value{}
+	}
+	for _, name := range st.stackOrder {
+		stack := st.stacks[name]
+		for _, env := range stack.envs {
+			stacksByEnv[env][name] = stackRefValue(env, name)
+			st.instances = append(st.instances, &instanceDecl{id: env + "/" + name, stack: stack, env: env})
+		}
+	}
+
+	base := map[string]cty.Value{
+		"envs":     st.envsValue(stacksByEnv),
+		"provider": st.providersValue(),
+	}
+
+	cfg := &Config{OpenTofu: st.opentofu}
+	for _, id := range st.envOrder {
+		cfg.Envs = append(cfg.Envs, st.envs[id].env)
+	}
+	for _, name := range st.providerOrder {
+		cfg.Providers = append(cfg.Providers, st.providers[name].provider)
+	}
+	for _, name := range st.secretSourceOrder {
+		cfg.SecretSources = append(cfg.SecretSources, st.secretSources[name].source)
+	}
+
+	instanceIDs := map[string]bool{}
+	for _, decl := range st.instances {
+		instanceIDs[decl.id] = true
+	}
+
+	var collected instanceDiags
+	type folder struct {
+		instances []string
+		subject   hcl.Range
+	}
+	var dirOrder []string
+	dirs := map[string]*folder{}
+	for _, decl := range st.instances {
+		ev := &instanceEval{
+			st:          st,
+			decl:        decl,
+			instanceIDs: instanceIDs,
+			vars: map[string]cty.Value{
+				"env":    base["envs"].GetAttr(decl.env),
+				"stacks": cty.ObjectVal(stacksByEnv[decl.env]),
+				"stack":  stackRefValue(decl.env, decl.stack.name),
+			},
+		}
+		maps.Copy(ev.vars, base)
+
+		inst := ev.run()
+		collected.add(decl.id, ev.diags)
+		if inst == nil {
+			continue
+		}
+
+		f, ok := dirs[inst.Dir]
+		if !ok {
+			// The error points at the dir argument when one is set, because
+			// that is where the folder name has to be fixed.
+			subject := decl.stack.declRange
+			if ev.dirRange != nil {
+				subject = *ev.dirRange
+			}
+			f = &folder{subject: subject}
+			dirs[inst.Dir] = f
+			dirOrder = append(dirOrder, inst.Dir)
+		}
+		f.instances = append(f.instances, inst.ID)
+
+		cfg.Instances = append(cfg.Instances, inst)
+	}
+	st.diags = append(st.diags, collected.result()...)
+
+	for _, dir := range dirOrder {
+		f := dirs[dir]
+		if len(f.instances) > 1 {
+			st.errorf(&f.subject, "Duplicate stack folder",
+				"The stack instances %s would all be generated in the folder %q. Set dir so that every instance gets its own folder.",
+				joinList(f.instances), dir)
+		}
+	}
+
+	return cfg
+}
+
+// instanceEval evaluates one stack instance.
+type instanceEval struct {
+	st          *state
+	decl        *instanceDecl
+	instanceIDs map[string]bool
+
+	// vars holds the evaluation context's variables. It grows as the
+	// instance's vars and labels are computed.
+	vars  map[string]cty.Value
+	diags hcl.Diagnostics
+
+	// dirRange is the range of the dir argument, when one is set.
+	dirRange *hcl.Range
+}
+
+func (ev *instanceEval) ctx(extra map[string]cty.Value) *hcl.EvalContext {
+	vars := map[string]cty.Value{
+		"local": cty.ObjectVal(ev.st.locals),
+		"data":  ev.st.dataValue(),
+	}
+	maps.Copy(vars, ev.vars)
+	maps.Copy(vars, extra)
+
+	return &hcl.EvalContext{Variables: vars, Functions: ev.st.funcs}
+}
+
+func (ev *instanceEval) append(diags hcl.Diagnostics) bool {
+	ev.diags = append(ev.diags, diags...)
+	return !diags.HasErrors()
+}
+
+func (ev *instanceEval) errorf(subject *hcl.Range, summary, format string, args ...any) {
+	ev.diags = append(ev.diags, &hcl.Diagnostic{
+		Severity: hcl.DiagError,
+		Summary:  summary,
+		Detail:   fmt.Sprintf(format, args...),
+		Subject:  subject,
+	})
+}
+
+func (ev *instanceEval) run() *Instance {
+	decl := ev.decl
+	stack := decl.stack
+
+	// The layers, from the lowest to the highest precedence.
+	merged := mergeBodies(
+		ev.st.defaults,
+		ev.st.envs[decl.env].body,
+		stack.body,
+		stack.overrides[decl.env],
+	)
+	content, diags := merged.Content(layerSchema)
+	if !ev.append(diags) {
+		return nil
+	}
+
+	blocks := map[string]*hcl.Block{}
+	for _, block := range content.Blocks {
+		blocks[block.Type] = block
+	}
+
+	inst := &Instance{
+		ID:          decl.id,
+		Env:         decl.env,
+		Name:        stack.name,
+		Dir:         decl.env + "/" + stack.name,
+		Parallelism: true,
+		Labels:      map[string]string{},
+		DeclRange:   stack.declRange,
+	}
+
+	// Vars come first because everything else may use them, and labels come
+	// next because provider configurations commonly use stack.labels.
+	vars, _, ok := ev.attributeMap(blocks["vars"], varsScope)
+	if !ok {
+		return nil
+	}
+	inst.Vars = vars
+	ev.vars["vars"] = cty.ObjectVal(vars)
+
+	labels, labelAttrs, ok := ev.attributeMap(blocks["labels"], labelsScope)
+	if !ok {
+		return nil
+	}
+	labelValues := map[string]cty.Value{}
+	for _, name := range sortedKeys(labels) {
+		val := labels[name]
+		if val.IsMarked() || !val.IsKnown() || val.IsNull() || val.Type() != cty.String {
+			ev.errorf(labelAttrs[name].Expr.Range().Ptr(), "Invalid label value",
+				"The label %q must be a known string, but it is %s.", name, describeValue(val))
+			continue
+		}
+		inst.Labels[name] = val.AsString()
+		labelValues[name] = val
+	}
+	if ev.diags.HasErrors() {
+		return nil
+	}
+	ev.vars["stack"] = cty.ObjectVal(map[string]cty.Value{
+		"id":     cty.StringVal(inst.ID),
+		"name":   cty.StringVal(inst.Name),
+		"env":    cty.StringVal(inst.Env),
+		"labels": mapOrEmpty(labelValues),
+	})
+
+	ev.evalSettings(inst, content.Attributes)
+
+	variables, _, ok := ev.attributeMap(blocks["variables"], layerScope)
+	if ok {
+		inst.Variables = variables
+	}
+
+	if block := blocks["backend"]; block != nil {
+		config, diags := evalBody(block.Body, ev.ctx(nil), layerScope.with("backend configuration"))
+		if ev.append(diags) {
+			inst.Backend = &Backend{Type: block.Labels[0], Config: config}
+		}
+	}
+
+	if block := blocks["app"]; block != nil {
+		inst.App = ev.evalApp(block)
+	}
+
+	ev.evalProviders(inst)
+
+	if ev.diags.HasErrors() {
+		return nil
+	}
+
+	return inst
+}
+
+func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
+	ctx := ev.ctx(nil)
+
+	if attr := attrs["dir"]; attr != nil {
+		ev.dirRange = attr.Expr.Range().Ptr()
+		dir, diags := evalString(attr, ctx, layerScope)
+		if ev.append(diags) {
+			// Folder names are compared and joined with forward slashes, so
+			// that a configuration generates the same layout on every
+			// platform.
+			dir = path.Clean(filepath.ToSlash(dir))
+			if !filepath.IsLocal(filepath.FromSlash(dir)) {
+				ev.errorf(attr.Expr.Range().Ptr(), "Invalid stack folder",
+					"The folder %q must be a relative path inside the stacks folder.", dir)
+			} else {
+				inst.Dir = dir
+			}
+		}
+	}
+
+	if attr := attrs["needs"]; attr != nil {
+		needs, diags := evalRefs(attr, ctx, layerScope, refStack)
+		if ev.append(diags) {
+			for _, id := range needs {
+				switch {
+				case id == inst.ID:
+					ev.errorf(attr.Expr.Range().Ptr(), "Stack depends on itself",
+						"The stack instance %s cannot list itself in needs.", inst.ID)
+				case !ev.instanceIDs[id]:
+					ev.errorf(attr.Expr.Range().Ptr(), "Reference to undeclared stack instance",
+						"No stack instance %s exists.", id)
+				}
+			}
+			inst.Needs = needs
+		}
+	}
+
+	if attr := attrs["providers"]; attr != nil {
+		names, diags := evalRefs(attr, ctx, layerScope, refProvider)
+		if ev.append(diags) {
+			for _, name := range names {
+				if ev.st.providers[name] == nil {
+					ev.errorf(attr.Expr.Range().Ptr(), "Reference to undeclared provider",
+						"No provider named %q has been declared.", name)
+					continue
+				}
+				inst.Providers = append(inst.Providers, &InstanceProvider{Name: name})
+			}
+		}
+	}
+
+	if attr := attrs["parallelism"]; attr != nil {
+		parallelism, diags := evalBool(attr, ctx, layerScope)
+		if ev.append(diags) {
+			inst.Parallelism = parallelism
+		}
+	}
+
+	if attr := attrs["include_with_dependents"]; attr != nil {
+		include, diags := evalBool(attr, ctx, layerScope)
+		if ev.append(diags) {
+			inst.IncludeWithDependents = include
+		}
+	}
+}
+
+func (ev *instanceEval) evalApp(block *hcl.Block) *App {
+	content, diags := block.Body.Content(appSchema)
+	if !ev.append(diags) {
+		return nil
+	}
+
+	ctx := ev.ctx(nil)
+	app := &App{Variables: map[string]cty.Value{}, Outputs: map[string]string{}}
+
+	sourceAttr := content.Attributes["source"]
+	source, diags := evalString(sourceAttr, ctx, layerScope)
+	if !ev.append(diags) {
+		return nil
+	}
+
+	// Local sources are resolved against the file that declares them, which
+	// is what makes defaults and overrides in different files work, and
+	// what lets the renderer later point at them from any stack folder.
+	if strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../") {
+		app.Local = true
+		source = filepath.Join(filepath.Dir(sourceAttr.Range.Filename), filepath.FromSlash(source))
+		if abs, err := filepath.Abs(source); err == nil {
+			source = abs
+		}
+	}
+	app.Source = source
+
+	if attr := content.Attributes["version"]; attr != nil {
+		version, diags := evalString(attr, ctx, layerScope)
+		if ev.append(diags) {
+			app.Version = version
+		}
+	}
+
+	for _, nested := range content.Blocks {
+		switch nested.Type {
+		case "variables":
+			variables, _, ok := ev.attributeMap(nested, layerScope)
+			if ok {
+				app.Variables = variables
+			}
+		case "outputs":
+			attrs, diags := nested.Body.JustAttributes()
+			if !ev.append(diags) {
+				continue
+			}
+			for _, attr := range sortedAttributes(attrs) {
+				description, diags := evalString(attr, ctx, layerScope.with("output descriptions"))
+				if ev.append(diags) {
+					app.Outputs[attr.Name] = description
+				}
+			}
+		}
+	}
+
+	return app
+}
+
+func (ev *instanceEval) evalProviders(inst *Instance) {
+	ctx := ev.ctx(map[string]cty.Value{"secret": ev.st.secretsValue()})
+	used := map[string]bool{}
+
+	for _, ip := range inst.Providers {
+		decl := ev.st.providers[ip.Name]
+		content, diags := decl.body.Content(providerInstanceSchema)
+		if !ev.append(diags) {
+			continue
+		}
+
+		ip.Config = &Body{Attributes: map[string]cty.Value{}}
+		for _, block := range content.Blocks {
+			config, diags := evalBody(block.Body, ctx, providerScope)
+			if ev.append(diags) {
+				ip.Config = config
+			}
+		}
+
+		if attr := content.Attributes["environment"]; attr != nil {
+			val, diags := evalExpr(attr.Expr, ctx, providerScope, cty.Map(cty.String))
+			if ev.append(diags) {
+				// Functions that do not accept marked arguments mark their
+				// whole result, so the map itself may carry secret marks.
+				// Those marks are moved onto every element, where the
+				// renderer looks for them.
+				unmarked, marks := val.Unmark()
+				if !unmarked.IsKnown() || unmarked.IsNull() {
+					ev.errorf(attr.Expr.Range().Ptr(), "Invalid value",
+						"The provider environment must be a known map of strings.")
+				} else {
+					ip.Environment = map[string]cty.Value{}
+					for name, v := range unmarked.AsValueMap() {
+						ip.Environment[name] = v.WithMarks(marks)
+					}
+				}
+			}
+		}
+
+		ip.Config.collectSecrets(used)
+		for _, v := range ip.Environment {
+			collectSecrets(v, used)
+		}
+	}
+
+	ev.evalSecrets(inst, used)
+}
+
+func (ev *instanceEval) evalSecrets(inst *Instance, used map[string]bool) {
+	ctx := ev.ctx(map[string]cty.Value{"secret_source": ev.st.secretSourcesValue()})
+	for _, name := range sortedKeys(used) {
+		decl := ev.st.secrets[name]
+
+		source, diags := evalRef(decl.source, ctx, secretScope, refSecretSource)
+		if !ev.append(diags) {
+			continue
+		}
+		if ev.st.secretSources[source] == nil {
+			ev.errorf(decl.source.Expr.Range().Ptr(), "Reference to undeclared secret source",
+				"No secret source named %q has been declared.", source)
+			continue
+		}
+		key, diags := evalString(decl.key, ctx, secretScope)
+		if !ev.append(diags) {
+			continue
+		}
+
+		inst.Secrets = append(inst.Secrets, &InstanceSecret{Name: name, Source: source, Key: key})
+	}
+}
+
+// attributeMap evaluates the attributes of an attributes-only block such as
+// vars, labels or variables. A missing block yields an empty map. The
+// attributes are returned too, so that later checks can point at the
+// attribute in whichever layer defined it.
+func (ev *instanceEval) attributeMap(block *hcl.Block, s scope) (map[string]cty.Value, hcl.Attributes, bool) {
+	out := map[string]cty.Value{}
+	if block == nil {
+		return out, nil, true
+	}
+
+	attrs, diags := block.Body.JustAttributes()
+	if !ev.append(diags) {
+		return nil, nil, false
+	}
+
+	ctx := ev.ctx(nil)
+	ok := true
+	for _, attr := range sortedAttributes(attrs) {
+		val, diags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
+		if !ev.append(diags) {
+			ok = false
+			continue
+		}
+		out[attr.Name] = val
+	}
+
+	return out, attrs, ok
+}
+
+// evalBody evaluates a body whose structure is not known in advance, such as
+// a provider configuration or backend settings. Merged bodies are combined
+// before evaluation (see bodyPartsOf), so that an attribute a higher layer
+// replaces is never evaluated.
+func evalBody(body hcl.Body, ctx *hcl.EvalContext, s scope) (*Body, hcl.Diagnostics) {
+	parts, diags := bodyPartsOf(body)
+	out := &Body{Attributes: map[string]cty.Value{}}
+
+	for _, attr := range sortedAttributes(parts.attrs) {
+		val, valDiags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
+		diags = append(diags, valDiags...)
+		out.Attributes[attr.Name] = val
+	}
+
+	for _, block := range parts.blocks {
+		nested, nestedDiags := evalBody(block.body, ctx, s)
+		diags = append(diags, nestedDiags...)
+		out.Blocks = append(out.Blocks, &Block{Type: block.typ, Labels: block.labels, Body: nested})
+	}
+
+	return out, diags
+}
+
+// bodyParts holds the unevaluated attributes and nested blocks of a body.
+type bodyParts struct {
+	attrs  hcl.Attributes
+	blocks []bodyPart
+}
+
+type bodyPart struct {
+	typ    string
+	labels []string
+	body   hcl.Body
+}
+
+func (p bodyPart) key() string {
+	return p.typ + "\x00" + strings.Join(p.labels, "\x00")
+}
+
+// bodyPartsOf splits a body into attributes and nested blocks without a
+// schema. Native syntax bodies keep their nested blocks; merged bodies have
+// their layers combined with mergeBodyParts.
+func bodyPartsOf(body hcl.Body) (*bodyParts, hcl.Diagnostics) {
+	switch b := body.(type) {
+	case *mergedBody:
+		var diags hcl.Diagnostics
+		var out *bodyParts
+		for _, layer := range b.layers {
+			parts, layerDiags := bodyPartsOf(layer)
+			diags = append(diags, layerDiags...)
+			out = mergeBodyParts(out, parts)
+		}
+		return out, diags
+
+	case *hclsyntax.Body:
+		out := &bodyParts{attrs: hcl.Attributes{}}
+		for name, attr := range b.Attributes {
+			out.attrs[name] = attr.AsHCLAttribute()
+		}
+		for _, block := range b.Blocks {
+			out.blocks = append(out.blocks, bodyPart{typ: block.Type, labels: block.Labels, body: block.Body})
+		}
+		return out, nil
+
+	default:
+		attrs, diags := body.JustAttributes()
+		return &bodyParts{attrs: attrs}, diags
+	}
+}
+
+// mergeBodyParts applies the layering rules to bodies without a schema.
+// Attributes of the higher body replace those of the lower one. A block type
+// and label combination that appears exactly once in both bodies merges
+// recursively. When either body repeats it, as with list-like blocks such as
+// rules, the higher body's blocks replace the lower body's ones, because there
+// is no way to tell which blocks correspond to each other.
+func mergeBodyParts(lower, higher *bodyParts) *bodyParts {
+	if lower == nil {
+		return higher
+	}
+
+	out := &bodyParts{attrs: hcl.Attributes{}}
+	maps.Copy(out.attrs, lower.attrs)
+	maps.Copy(out.attrs, higher.attrs)
+
+	count := func(blocks []bodyPart) map[string]int {
+		counts := map[string]int{}
+		for _, block := range blocks {
+			counts[block.key()]++
+		}
+		return counts
+	}
+	lowerCount, higherCount := count(lower.blocks), count(higher.blocks)
+	mergesWith := func(key string) bool {
+		return lowerCount[key] == 1 && higherCount[key] == 1
+	}
+
+	higherByKey := map[string]bodyPart{}
+	for _, block := range higher.blocks {
+		higherByKey[block.key()] = block
+	}
+
+	for _, block := range lower.blocks {
+		key := block.key()
+		switch {
+		case higherCount[key] == 0:
+			out.blocks = append(out.blocks, block)
+		case mergesWith(key):
+			block.body = mergeBodies(block.body, higherByKey[key].body)
+			out.blocks = append(out.blocks, block)
+		}
+	}
+	for _, block := range higher.blocks {
+		if !mergesWith(block.key()) {
+			out.blocks = append(out.blocks, block)
+		}
+	}
+
+	return out
+}
+
+func (b *Body) collectSecrets(used map[string]bool) {
+	if b == nil {
+		return
+	}
+	for _, val := range b.Attributes {
+		collectSecrets(val, used)
+	}
+	for _, block := range b.Blocks {
+		block.Body.collectSecrets(used)
+	}
+}
+
+func collectSecrets(val cty.Value, used map[string]bool) {
+	_, paths := val.UnmarkDeepWithPaths()
+	for _, pvm := range paths {
+		for mark := range pvm.Marks {
+			if ref, ok := mark.(SecretRef); ok {
+				used[ref.Name] = true
+			}
+		}
+	}
+}
+
+func mapOrEmpty(vals map[string]cty.Value) cty.Value {
+	if len(vals) == 0 {
+		return cty.MapValEmpty(cty.String)
+	}
+
+	return cty.MapVal(vals)
+}
+
+func describeValue(val cty.Value) string {
+	switch {
+	case val.IsMarked():
+		return "a secret"
+	case !val.IsKnown():
+		return "unknown"
+	case val.IsNull():
+		return "null"
+	default:
+		return val.Type().FriendlyName()
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	return keys
+}
+
+// instanceDiags collects the diagnostics of every instance and combines those
+// that are identical, which happens when a shared layer such as defaults
+// contains a mistake. Each combined diagnostic names the instances it affects.
+type instanceDiags struct {
+	order []string
+	byKey map[string]*instanceDiag
+}
+
+type instanceDiag struct {
+	diag      *hcl.Diagnostic
+	instances []string
+}
+
+func (c *instanceDiags) add(instance string, diags hcl.Diagnostics) {
+	if c.byKey == nil {
+		c.byKey = map[string]*instanceDiag{}
+	}
+
+	for _, diag := range diags {
+		subject := ""
+		if diag.Subject != nil {
+			subject = diag.Subject.String()
+		}
+		key := strings.Join([]string{fmt.Sprint(diag.Severity), diag.Summary, diag.Detail, subject}, "\x00")
+
+		if existing, ok := c.byKey[key]; ok {
+			if !slices.Contains(existing.instances, instance) {
+				existing.instances = append(existing.instances, instance)
+			}
+			continue
+		}
+
+		c.byKey[key] = &instanceDiag{diag: diag, instances: []string{instance}}
+		c.order = append(c.order, key)
+	}
+}
+
+func (c *instanceDiags) result() hcl.Diagnostics {
+	var out hcl.Diagnostics
+	for _, key := range c.order {
+		entry := c.byKey[key]
+		diag := *entry.diag
+
+		note := fmt.Sprintf("This happened while evaluating the stack instance %s.", entry.instances[0])
+		if len(entry.instances) > 1 {
+			note = fmt.Sprintf("This happened while evaluating the stack instances %s.", joinList(entry.instances))
+		}
+
+		if diag.Detail == "" {
+			diag.Detail = note
+		} else {
+			diag.Detail += "\n\n" + note
+		}
+		out = append(out, &diag)
+	}
+
+	return out
+}
+
+// joinList joins items as an English list: "a", "a and b", "a, b and c".
+func joinList(items []string) string {
+	if len(items) <= 1 {
+		return strings.Join(items, "")
+	}
+
+	last := len(items) - 1
+	return strings.Join(items[:last], ", ") + " and " + items[last]
+}

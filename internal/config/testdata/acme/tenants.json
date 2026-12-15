@@ -1,0 +1,6 @@
+{
+  "tenants": [
+    { "id": "acme", "name": "Acme", "domains": ["example.com"] },
+    { "id": "globex", "name": "Globex", "domains": ["globex.example.com", "globex.example.org"] }
+  ]
+}

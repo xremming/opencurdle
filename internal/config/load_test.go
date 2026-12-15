@@ -1,0 +1,291 @@
+package config
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/zclconf/go-cty/cty"
+)
+
+func loadFixture(t *testing.T) *Config {
+	t.Helper()
+
+	loader := NewLoader()
+	cfg, diags := loader.LoadDir(filepath.Join("testdata", "acme"))
+	if len(diags) > 0 {
+		t.Fatalf("loading the fixture produced diagnostics:\n%s", formatDiags(loader, diags))
+	}
+
+	return cfg
+}
+
+func instance(t *testing.T, cfg *Config, id string) *Instance {
+	t.Helper()
+
+	for _, inst := range cfg.Instances {
+		if inst.ID == id {
+			return inst
+		}
+	}
+	t.Fatalf("no instance %s", id)
+
+	return nil
+}
+
+func TestLoadInstances(t *testing.T) {
+	cfg := loadFixture(t)
+
+	var ids []string
+	for _, inst := range cfg.Instances {
+		ids = append(ids, inst.ID)
+	}
+
+	want := []string{
+		"global/projects",
+		"global/dns",
+		"dev/network", "staging/network", "prod/network",
+		"dev/database", "staging/database", "prod/database",
+		"local/auth-config", "dev/auth-config", "prod/auth-config",
+		"tools/inboxes",
+	}
+	if diff := cmp.Diff(want, ids); diff != "" {
+		t.Errorf("instance IDs (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoadGlobals(t *testing.T) {
+	cfg := loadFixture(t)
+
+	if cfg.OpenTofu.Version != "~> 1.12" {
+		t.Errorf("OpenTofu version = %q", cfg.OpenTofu.Version)
+	}
+
+	type envSummary struct {
+		ID, Name, Description string
+		After                 []string
+	}
+	var envs []envSummary
+	for _, env := range cfg.Envs {
+		envs = append(envs, envSummary{env.ID, env.Name, env.Description, env.After})
+	}
+	wantEnvs := []envSummary{
+		{ID: "global", Name: "global"},
+		{ID: "tools", Name: "Tools"},
+		{ID: "local", Name: "local", Description: "Developer machines."},
+		{ID: "dev", Name: "Development", After: []string{"global"}},
+		{ID: "staging", Name: "staging", After: []string{"dev"}},
+		{ID: "prod", Name: "Production", After: []string{"staging"}},
+	}
+	if diff := cmp.Diff(wantEnvs, envs); diff != "" {
+		t.Errorf("envs (-want +got):\n%s", diff)
+	}
+
+	var providers []string
+	for _, p := range cfg.Providers {
+		providers = append(providers, p.Name+" "+p.Source+" "+p.Version)
+	}
+	wantProviders := []string{
+		"google hashicorp/google ~> 7.22",
+		"keycloak keycloak/keycloak ~> 5.10",
+		"googleworkspace hashicorp/googleworkspace ~> 0.7",
+	}
+	if diff := cmp.Diff(wantProviders, providers); diff != "" {
+		t.Errorf("providers (-want +got):\n%s", diff)
+	}
+
+	if len(cfg.SecretSources) != 1 || !slices.Equal(cfg.SecretSources[0].Command, []string{"vault-cli", "read", "$KEY"}) {
+		t.Errorf("secret sources = %+v", cfg.SecretSources)
+	}
+}
+
+func TestLoadOverrides(t *testing.T) {
+	cfg := loadFixture(t)
+
+	dev := instance(t, cfg, "dev/database")
+	prod := instance(t, cfg, "prod/database")
+
+	wantDev := map[string]cty.Value{
+		"tier":                cty.StringVal("small"),
+		"replicas":            cty.NumberIntVal(1),
+		"deletion_protection": cty.False,
+	}
+	wantProd := map[string]cty.Value{
+		"tier":                cty.StringVal("large"),
+		"replicas":            cty.NumberIntVal(3),
+		"deletion_protection": cty.True,
+	}
+	assertValues(t, "dev/database app variables", wantDev, dev.App.Variables)
+	assertValues(t, "prod/database app variables", wantProd, prod.App.Variables)
+
+	if !dev.Parallelism || prod.Parallelism {
+		t.Errorf("parallelism: dev = %v, prod = %v", dev.Parallelism, prod.Parallelism)
+	}
+
+	assertValues(t, "dev/auth-config vars", map[string]cty.Value{
+		"cloud_project": cty.StringVal("acme-dev"),
+		"domain":        cty.StringVal("dev.example.com"),
+		"realm":         cty.StringVal("acme-dev"),
+	}, instance(t, cfg, "dev/auth-config").Vars)
+	assertValues(t, "prod/auth-config app variables", map[string]cty.Value{
+		"realm": cty.StringVal("acme"),
+	}, instance(t, cfg, "prod/auth-config").App.Variables)
+}
+
+func TestLoadSettings(t *testing.T) {
+	cfg := loadFixture(t)
+
+	db := instance(t, cfg, "prod/database")
+	if db.Dir != "prod_database" {
+		t.Errorf("dir = %q", db.Dir)
+	}
+	if diff := cmp.Diff([]string{"prod/network"}, db.Needs); diff != "" {
+		t.Errorf("needs (-want +got):\n%s", diff)
+	}
+	wantLabels := map[string]string{"tf-env": "prod", "tf-stack": "prod_database", "criticality": "high"}
+	if diff := cmp.Diff(wantLabels, db.Labels); diff != "" {
+		t.Errorf("labels (-want +got):\n%s", diff)
+	}
+
+	auth := instance(t, cfg, "local/auth-config")
+	if diff := cmp.Diff([]string{"global/dns"}, auth.Needs); diff != "" {
+		t.Errorf("cross-env needs (-want +got):\n%s", diff)
+	}
+
+	if !instance(t, cfg, "global/projects").IncludeWithDependents {
+		t.Error("global/projects should be included with its dependents")
+	}
+	if instance(t, cfg, "global/dns").IncludeWithDependents {
+		t.Error("global/dns should not be included with its dependents")
+	}
+
+	tenants := db.Variables["tenants"]
+	if !tenants.Type().IsObjectType() || !tenants.Type().HasAttribute("globex") {
+		t.Errorf("tenants variable = %#v", tenants)
+	}
+	if got := tenants.GetAttr("globex").GetAttr("domains").LengthInt(); got != 2 {
+		t.Errorf("globex has %d domains, want 2", got)
+	}
+}
+
+func TestLoadBackends(t *testing.T) {
+	cfg := loadFixture(t)
+
+	local := instance(t, cfg, "local/auth-config").Backend
+	if local == nil || local.Type != "local" || len(local.Config.Attributes) != 0 {
+		t.Errorf("local backend = %+v", local)
+	}
+
+	dev := instance(t, cfg, "dev/auth-config").Backend
+	if dev == nil || dev.Type != "gcs" {
+		t.Fatalf("dev backend = %+v", dev)
+	}
+	assertValues(t, "dev backend", map[string]cty.Value{
+		"bucket": cty.StringVal("acme-terraform-state"),
+		"prefix": cty.StringVal("dev_auth-config"),
+	}, dev.Config.Attributes)
+}
+
+func TestLoadApps(t *testing.T) {
+	cfg := loadFixture(t)
+
+	dns := instance(t, cfg, "global/dns").App
+	wantSource, err := filepath.Abs(filepath.Join("testdata", "acme", "apps", "dns"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dns.Local || dns.Source != wantSource {
+		t.Errorf("dns app source = %q (local %v), want %q", dns.Source, dns.Local, wantSource)
+	}
+	if diff := cmp.Diff(map[string]string{"zone": "The DNS zone of the primary domain."}, dns.Outputs); diff != "" {
+		t.Errorf("outputs (-want +got):\n%s", diff)
+	}
+
+	inboxes := instance(t, cfg, "tools/inboxes").App
+	if inboxes.Local || inboxes.Source != "acme/inboxes/google" || inboxes.Version != "1.2.0" {
+		t.Errorf("inboxes app = %+v", inboxes)
+	}
+
+	if instance(t, cfg, "global/projects").App != nil {
+		t.Error("global/projects should have no app")
+	}
+}
+
+func TestLoadProviders(t *testing.T) {
+	cfg := loadFixture(t)
+
+	network := instance(t, cfg, "dev/network")
+	if len(network.Providers) != 1 || network.Providers[0].Name != "google" {
+		t.Fatalf("providers = %+v", network.Providers)
+	}
+	google := network.Providers[0].Config
+	assertValues(t, "google config", map[string]cty.Value{
+		"project": cty.StringVal("acme-dev"),
+		"default_labels": cty.ObjectVal(map[string]cty.Value{
+			"tf-env":      cty.StringVal("dev"),
+			"tf-stack":    cty.StringVal("dev_network"),
+			"tf-provider": cty.StringVal("google"),
+		}),
+	}, google.Attributes)
+	if len(google.Blocks) != 1 || google.Blocks[0].Type != "batching" {
+		t.Fatalf("google blocks = %+v", google.Blocks)
+	}
+	if len(network.Secrets) != 0 {
+		t.Errorf("dev/network secrets = %+v", network.Secrets)
+	}
+
+	auth := instance(t, cfg, "dev/auth-config")
+	keycloak := auth.Providers[1].Config.Attributes
+	if got := keycloak["url"]; !got.RawEquals(cty.StringVal("https://auth.dev.example.com")) {
+		t.Errorf("keycloak url = %#v", got)
+	}
+	password := keycloak["password"]
+	if password.IsKnown() || !password.HasMark(SecretRef{Name: "keycloak_password"}) {
+		t.Errorf("keycloak password = %#v, want an unknown value marked as a secret", password)
+	}
+	wantSecrets := []*InstanceSecret{{Name: "keycloak_password", Source: "vault", Key: "KEYCLOAK_PASSWORD_DEV"}}
+	if diff := cmp.Diff(wantSecrets, auth.Secrets); diff != "" {
+		t.Errorf("dev/auth-config secrets (-want +got):\n%s", diff)
+	}
+
+	inboxes := instance(t, cfg, "tools/inboxes")
+	credentials := inboxes.Providers[0].Environment["GOOGLEWORKSPACE_CREDENTIALS"]
+	if !credentials.HasMark(SecretRef{Name: "workspace_key"}) {
+		t.Errorf("credentials = %#v, want a value marked as a secret", credentials)
+	}
+	wantSecrets = []*InstanceSecret{{Name: "workspace_key", Source: "vault", Key: "WORKSPACE_KEY"}}
+	if diff := cmp.Diff(wantSecrets, inboxes.Secrets); diff != "" {
+		t.Errorf("tools/inboxes secrets (-want +got):\n%s", diff)
+	}
+}
+
+func assertValues(t *testing.T, what string, want, got map[string]cty.Value) {
+	t.Helper()
+
+	for name, w := range want {
+		g, ok := got[name]
+		if !ok {
+			t.Errorf("%s: missing %q", what, name)
+			continue
+		}
+		if !g.RawEquals(w) {
+			t.Errorf("%s: %q = %#v, want %#v", what, name, g, w)
+		}
+	}
+	for name := range got {
+		if _, ok := want[name]; !ok {
+			t.Errorf("%s: unexpected %q", what, name)
+		}
+	}
+}
+
+func formatDiags(loader *Loader, diags hcl.Diagnostics) string {
+	var out strings.Builder
+	writer := hcl.NewDiagnosticTextWriter(&out, loader.Files(), 100, false)
+	_ = writer.WriteDiagnostics(diags)
+
+	return out.String()
+}

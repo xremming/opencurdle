@@ -1,0 +1,876 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
+)
+
+// Loader reads and evaluates configuration files. It keeps the parsed files so
+// that diagnostics can be printed with source snippets.
+type Loader struct {
+	parser *hclparse.Parser
+}
+
+// NewLoader returns a Loader with no files loaded.
+func NewLoader() *Loader {
+	return &Loader{parser: hclparse.NewParser()}
+}
+
+// Files returns every file the loader has parsed, keyed by filename.
+func (l *Loader) Files() map[string]*hcl.File {
+	return l.parser.Files()
+}
+
+// LoadDir loads every .hcl file in dir. Subdirectories are not read.
+func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, hcl.Diagnostics{{
+			Severity: hcl.DiagError,
+			Summary:  "Failed to read configuration directory",
+			Detail:   fmt.Sprintf("Could not read %s: %s.", dir, err),
+		}}
+	}
+
+	var filenames []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".hcl") {
+			filenames = append(filenames, filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	if len(filenames) == 0 {
+		return nil, hcl.Diagnostics{{
+			Severity: hcl.DiagError,
+			Summary:  "No configuration files",
+			Detail:   fmt.Sprintf("The directory %s contains no .hcl files.", dir),
+		}}
+	}
+
+	return l.LoadFiles(filenames...)
+}
+
+// LoadFiles loads the given files as one configuration. It returns a nil
+// Config when the diagnostics contain errors.
+func (l *Loader) LoadFiles(filenames ...string) (*Config, hcl.Diagnostics) {
+	var diags hcl.Diagnostics
+	var files []*hcl.File
+	for _, filename := range filenames {
+		file, fileDiags := l.parser.ParseHCLFile(filename)
+		diags = append(diags, fileDiags...)
+		if file != nil {
+			files = append(files, file)
+		}
+	}
+
+	if diags.HasErrors() {
+		return nil, diags
+	}
+
+	st := &state{
+		funcs:         functions(),
+		data:          map[string]map[string]cty.Value{},
+		locals:        map[string]cty.Value{},
+		envs:          map[string]*envDecl{},
+		providers:     map[string]*providerDecl{},
+		secretSources: map[string]*secretSourceDecl{},
+		secrets:       map[string]*secretDecl{},
+		stacks:        map[string]*stackDecl{},
+	}
+	cfg := st.load(files)
+	diags = append(diags, st.diags...)
+	if diags.HasErrors() {
+		return nil, diags
+	}
+
+	return cfg, diags
+}
+
+// state holds the declarations and values collected while loading.
+type state struct {
+	diags hcl.Diagnostics
+	funcs map[string]function.Function
+
+	opentofu OpenTofu
+
+	data   map[string]map[string]cty.Value
+	locals map[string]cty.Value
+
+	envOrder []string
+	envs     map[string]*envDecl
+
+	providerOrder []string
+	providers     map[string]*providerDecl
+
+	secretSourceOrder []string
+	secretSources     map[string]*secretSourceDecl
+
+	secrets map[string]*secretDecl
+
+	defaults hcl.Body
+
+	stackOrder []string
+	stacks     map[string]*stackDecl
+
+	instances []*instanceDecl
+}
+
+type envDecl struct {
+	env  *Env
+	body hcl.Body
+}
+
+type providerDecl struct {
+	provider *Provider
+	body     hcl.Body
+}
+
+type secretSourceDecl struct {
+	source *SecretSource
+}
+
+type secretDecl struct {
+	name   string
+	source *hcl.Attribute
+	key    *hcl.Attribute
+}
+
+type stackDecl struct {
+	name      string
+	envs      []string
+	body      hcl.Body
+	overrides map[string]hcl.Body
+	declRange hcl.Range
+}
+
+type instanceDecl struct {
+	id    string
+	stack *stackDecl
+	env   string
+}
+
+func (st *state) errorf(subject *hcl.Range, summary, format string, args ...any) {
+	st.diags = append(st.diags, &hcl.Diagnostic{
+		Severity: hcl.DiagError,
+		Summary:  summary,
+		Detail:   fmt.Sprintf(format, args...),
+		Subject:  subject,
+	})
+}
+
+func (st *state) load(files []*hcl.File) *Config {
+	content, diags := hcl.MergeFiles(files).Content(rootSchema)
+	st.diags = append(st.diags, diags...)
+	if content == nil {
+		return nil
+	}
+
+	blocks := map[string][]*hcl.Block{}
+	for _, block := range content.Blocks {
+		blocks[block.Type] = append(blocks[block.Type], block)
+	}
+
+	// Each phase only needs the values of the phases before it. Stopping at
+	// the first failing phase avoids follow-up errors about values that could
+	// not be computed.
+	phases := []func(){
+		func() { st.loadOpenTofu(blocks["opentofu"]) },
+		func() { st.loadData(blocks["data"]) },
+		func() { st.loadLocals(blocks["locals"]) },
+		func() {
+			st.loadEnvs(blocks["env"])
+			st.loadProviders(blocks["provider"])
+			st.loadSecretSources(blocks["secret_source"])
+			st.loadSecrets(blocks["secret"])
+			st.loadDefaults(blocks["defaults"])
+		},
+		func() { st.loadEnvOrder(blocks["env"]) },
+		func() { st.loadStacks(blocks["stack"]) },
+		st.validateLayers,
+	}
+	for _, phase := range phases {
+		phase()
+		if st.diags.HasErrors() {
+			return nil
+		}
+	}
+
+	return st.evaluate()
+}
+
+func (st *state) globalContext(extra map[string]cty.Value) *hcl.EvalContext {
+	vars := map[string]cty.Value{
+		"local": cty.ObjectVal(st.locals),
+		"data":  st.dataValue(),
+	}
+	for name, val := range extra {
+		vars[name] = val
+	}
+
+	return &hcl.EvalContext{Variables: vars, Functions: st.funcs}
+}
+
+func (st *state) dataValue() cty.Value {
+	types := map[string]cty.Value{}
+	for typ, byName := range st.data {
+		types[typ] = cty.ObjectVal(byName)
+	}
+
+	return cty.ObjectVal(types)
+}
+
+// declareName validates a block label used as a name and reports duplicates.
+func (st *state) declareName(kind string, block *hcl.Block, labelIndex int, seen map[string]hcl.Range) bool {
+	name := block.Labels[labelIndex]
+	rng := block.LabelRanges[labelIndex]
+	if !hclsyntax.ValidIdentifier(name) {
+		st.errorf(&rng, fmt.Sprintf("Invalid %s name", kind),
+			"%q is not a valid %s name. Names must start with a letter and contain only letters, digits, underscores and dashes.", name, kind)
+		return false
+	}
+
+	if prev, ok := seen[name]; ok {
+		st.errorf(&rng, fmt.Sprintf("Duplicate %s", kind),
+			"A %s named %q was already declared at %s.", kind, name, prev)
+		return false
+	}
+	seen[name] = block.DefRange
+
+	return true
+}
+
+func (st *state) loadOpenTofu(blocks []*hcl.Block) {
+	for i, block := range blocks {
+		if i > 0 {
+			st.errorf(block.DefRange.Ptr(), "Duplicate opentofu block",
+				"Only one opentofu block is allowed. Another one was already defined at %s.", blocks[0].DefRange)
+			continue
+		}
+
+		content, diags := block.Body.Content(opentofuSchema)
+		st.diags = append(st.diags, diags...)
+		if attr := content.Attributes["version"]; attr != nil {
+			version, diags := evalString(attr, st.globalContext(nil), noRefScope.with("the opentofu block"))
+			st.diags = append(st.diags, diags...)
+			st.opentofu.Version = version
+		}
+	}
+}
+
+func (st *state) loadData(blocks []*hcl.Block) {
+	seen := map[string]hcl.Range{}
+	for _, block := range blocks {
+		typ, name := block.Labels[0], block.Labels[1]
+		if typ != "json" {
+			st.errorf(block.LabelRanges[0].Ptr(), "Unsupported data source type",
+				"The data source type %q is not supported. The supported types are: json.", typ)
+			continue
+		}
+
+		key := typ + "." + name
+		if prev, ok := seen[key]; ok {
+			st.errorf(block.LabelRanges[1].Ptr(), "Duplicate data source",
+				"A %s data source named %q was already declared at %s.", typ, name, prev)
+			continue
+		}
+		if !st.declareName("data source", block, 1, map[string]hcl.Range{}) {
+			continue
+		}
+		seen[key] = block.DefRange
+
+		content, diags := block.Body.Content(dataSchema)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+
+		attr := content.Attributes["path"]
+		path, diags := evalString(attr, st.globalContext(nil), noRefScope)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+
+		// Paths are relative to the file that declares them, like module
+		// sources in OpenTofu, so that a configuration can be loaded from
+		// any working directory.
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(filepath.Dir(block.DefRange.Filename), path)
+		}
+
+		val, err := readJSON(path)
+		if err != nil {
+			st.errorf(attr.Expr.Range().Ptr(), "Failed to read data source", "Could not read %s: %s.", path, err)
+			continue
+		}
+
+		if st.data[typ] == nil {
+			st.data[typ] = map[string]cty.Value{}
+		}
+		st.data[typ][name] = val
+	}
+}
+
+func readJSON(path string) (cty.Value, error) {
+	buf, err := os.ReadFile(path)
+	if err != nil {
+		return cty.NilVal, err
+	}
+
+	ty, err := ctyjson.ImpliedType(buf)
+	if err != nil {
+		return cty.NilVal, err
+	}
+
+	return ctyjson.Unmarshal(buf, ty)
+}
+
+func (st *state) loadLocals(blocks []*hcl.Block) {
+	attrs := map[string]*hcl.Attribute{}
+	var names []string
+	for _, block := range blocks {
+		blockAttrs, diags := block.Body.JustAttributes()
+		st.diags = append(st.diags, diags...)
+
+		// Attributes are visited in source order so that diagnostics and
+		// evaluation order do not depend on map iteration.
+		sorted := sortedAttributes(blockAttrs)
+		for _, attr := range sorted {
+			if prev, ok := attrs[attr.Name]; ok {
+				st.errorf(attr.NameRange.Ptr(), "Duplicate local value",
+					"A local value named %q was already defined at %s.", attr.Name, prev.NameRange)
+				continue
+			}
+			attrs[attr.Name] = attr
+			names = append(names, attr.Name)
+		}
+	}
+
+	edges := map[string][]string{}
+	for _, name := range names {
+		for _, traversal := range attrs[name].Expr.Variables() {
+			if traversal.RootName() != "local" || len(traversal) < 2 {
+				continue
+			}
+			ref, ok := traversalStepName(traversal[1])
+			if !ok {
+				continue
+			}
+			if attrs[ref] == nil {
+				st.errorf(traversal.SourceRange().Ptr(), "Reference to undeclared local value",
+					"No local value named %q has been declared.", ref)
+				continue
+			}
+			edges[name] = append(edges[name], ref)
+		}
+	}
+	if st.diags.HasErrors() {
+		return
+	}
+
+	order, cycle := topoSort(names, edges)
+	if cycle != nil {
+		st.errorf(attrs[cycle[0]].NameRange.Ptr(), "Cycle in local values",
+			"Local values cannot depend on themselves: %s.", strings.Join(cycle, " → "))
+		return
+	}
+
+	for _, name := range order {
+		val, diags := evalExpr(attrs[name].Expr, st.globalContext(nil), localScope, cty.DynamicPseudoType)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			return
+		}
+		st.locals[name] = val
+	}
+}
+
+func (st *state) loadEnvs(blocks []*hcl.Block) {
+	seen := map[string]hcl.Range{}
+	for _, block := range blocks {
+		if !st.declareName("env", block, 0, seen) {
+			continue
+		}
+
+		content, remain, diags := block.Body.PartialContent(envSchema)
+		st.diags = append(st.diags, diags...)
+
+		env := &Env{ID: block.Labels[0], Name: block.Labels[0], DeclRange: block.DefRange}
+		ctx := st.globalContext(nil)
+		if attr := content.Attributes["name"]; attr != nil {
+			name, diags := evalString(attr, ctx, globalScope)
+			st.diags = append(st.diags, diags...)
+			env.Name = name
+		}
+		if attr := content.Attributes["description"]; attr != nil {
+			description, diags := evalString(attr, ctx, globalScope)
+			st.diags = append(st.diags, diags...)
+			env.Description = description
+		}
+
+		st.envOrder = append(st.envOrder, env.ID)
+		st.envs[env.ID] = &envDecl{env: env, body: remain}
+	}
+}
+
+// loadEnvOrder evaluates the after arguments, which reference other envs and
+// therefore need every env to be declared first.
+func (st *state) loadEnvOrder(blocks []*hcl.Block) {
+	ctx := st.globalContext(map[string]cty.Value{"envs": st.envsValue(nil)})
+	afterRanges := map[string]hcl.Range{}
+	for _, block := range blocks {
+		decl := st.envs[block.Labels[0]]
+		if decl == nil || decl.env.DeclRange != block.DefRange {
+			continue
+		}
+
+		content, _, _ := block.Body.PartialContent(envSchema)
+		attr := content.Attributes["after"]
+		if attr == nil {
+			continue
+		}
+		afterRanges[decl.env.ID] = attr.Range
+
+		after, diags := evalRefs(attr, ctx, envRefScope, refEnv)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() || !st.checkDeclaredEnvs(attr, after) {
+			continue
+		}
+		if slices.Contains(after, decl.env.ID) {
+			st.errorf(attr.Expr.Range().Ptr(), "Env ordered after itself",
+				"The env %q cannot list itself in after.", decl.env.ID)
+			continue
+		}
+		decl.env.After = after
+	}
+	if st.diags.HasErrors() {
+		return
+	}
+
+	edges := map[string][]string{}
+	for _, id := range st.envOrder {
+		edges[id] = st.envs[id].env.After
+	}
+	if _, cycle := topoSort(st.envOrder, edges); cycle != nil {
+		rng := afterRanges[cycle[0]]
+		st.errorf(&rng, "Cycle in env order",
+			"Envs cannot be ordered after themselves: %s.", strings.Join(cycle, " → "))
+	}
+}
+
+// checkDeclaredEnvs verifies that every env ID a reference produced belongs to
+// a declared env. References are recognised by their shape, so an object
+// literal written to look like an env would otherwise slip through.
+func (st *state) checkDeclaredEnvs(attr *hcl.Attribute, ids []string) bool {
+	for _, id := range ids {
+		if st.envs[id] == nil {
+			st.errorf(attr.Expr.Range().Ptr(), "Reference to undeclared env", "No env named %q has been declared.", id)
+			return false
+		}
+	}
+
+	return true
+}
+
+func (st *state) loadProviders(blocks []*hcl.Block) {
+	seen := map[string]hcl.Range{}
+	for _, block := range blocks {
+		if !st.declareName("provider", block, 0, seen) {
+			continue
+		}
+
+		content, remain, diags := block.Body.PartialContent(providerSchema)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+
+		// The per-instance part is validated once here, so that a mistake in
+		// it is reported once instead of once per stack instance.
+		instanceContent, diags := remain.Content(providerInstanceSchema)
+		st.diags = append(st.diags, diags...)
+		st.diags = append(st.diags, checkDuplicateBlocks(instanceContent.Blocks)...)
+
+		provider := &Provider{Name: block.Labels[0], DeclRange: block.DefRange}
+		ctx := st.globalContext(nil)
+		source, diags := evalString(content.Attributes["source"], ctx, globalScope)
+		st.diags = append(st.diags, diags...)
+		version, diags := evalString(content.Attributes["version"], ctx, globalScope)
+		st.diags = append(st.diags, diags...)
+		provider.Source, provider.Version = source, version
+
+		st.providerOrder = append(st.providerOrder, provider.Name)
+		st.providers[provider.Name] = &providerDecl{provider: provider, body: remain}
+	}
+}
+
+func (st *state) loadSecretSources(blocks []*hcl.Block) {
+	seen := map[string]hcl.Range{}
+	for _, block := range blocks {
+		if !st.declareName("secret source", block, 0, seen) {
+			continue
+		}
+
+		content, diags := block.Body.Content(secretSourceSchema)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+
+		attr := content.Attributes["command"]
+		command, diags := evalStrings(attr, st.globalContext(nil), globalScope)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+		if len(command) == 0 {
+			st.errorf(attr.Expr.Range().Ptr(), "Invalid value", "The command must not be empty.")
+			continue
+		}
+
+		source := &SecretSource{Name: block.Labels[0], Command: command, DeclRange: block.DefRange}
+		st.secretSourceOrder = append(st.secretSourceOrder, source.Name)
+		st.secretSources[source.Name] = &secretSourceDecl{source: source}
+	}
+}
+
+func (st *state) loadSecrets(blocks []*hcl.Block) {
+	seen := map[string]hcl.Range{}
+	for _, block := range blocks {
+		if !st.declareName("secret", block, 0, seen) {
+			continue
+		}
+
+		content, diags := block.Body.Content(secretSchema)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+
+		decl := &secretDecl{
+			name:   block.Labels[0],
+			source: content.Attributes["source"],
+			key:    content.Attributes["key"],
+		}
+		st.validateSecret(decl)
+		st.secrets[decl.name] = decl
+	}
+}
+
+// validateSecret checks a secret once, whether or not any stack uses it, so
+// that a mistake surfaces when it is written rather than when a provider first
+// references the secret. Secrets are evaluated per instance, so only the
+// arguments that do not depend on the instance can be evaluated here; the
+// others are checked for references that are not allowed.
+func (st *state) validateSecret(decl *secretDecl) {
+	ctx := st.globalContext(map[string]cty.Value{"secret_source": st.secretSourcesValue()})
+	static := func(attr *hcl.Attribute) bool {
+		for _, traversal := range attr.Expr.Variables() {
+			switch traversal.RootName() {
+			case "local", "data", "secret_source":
+			default:
+				return false
+			}
+		}
+		return true
+	}
+
+	if static(decl.source) {
+		source, diags := evalRef(decl.source, ctx, secretScope, refSecretSource)
+		st.diags = append(st.diags, diags...)
+		if !diags.HasErrors() && st.secretSources[source] == nil {
+			st.errorf(decl.source.Expr.Range().Ptr(), "Reference to undeclared secret source",
+				"No secret source named %q has been declared.", source)
+		}
+	} else {
+		st.diags = append(st.diags, secretScope.check(decl.source.Expr)...)
+	}
+
+	if static(decl.key) {
+		_, diags := evalString(decl.key, ctx, secretScope)
+		st.diags = append(st.diags, diags...)
+	} else {
+		st.diags = append(st.diags, secretScope.check(decl.key.Expr)...)
+	}
+}
+
+func (st *state) loadDefaults(blocks []*hcl.Block) {
+	for i, block := range blocks {
+		if i > 0 {
+			st.errorf(block.DefRange.Ptr(), "Duplicate defaults block",
+				"Only one defaults block is allowed. Another one was already defined at %s.", blocks[0].DefRange)
+			continue
+		}
+		st.defaults = block.Body
+	}
+}
+
+func (st *state) loadStacks(blocks []*hcl.Block) {
+	ctx := st.globalContext(map[string]cty.Value{"envs": st.envsValue(nil)})
+	seen := map[string]hcl.Range{}
+	for _, block := range blocks {
+		if !st.declareName("stack", block, 0, seen) {
+			continue
+		}
+
+		content, remain, diags := block.Body.PartialContent(stackSchema)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+
+		stack := &stackDecl{
+			name:      block.Labels[0],
+			body:      remain,
+			overrides: map[string]hcl.Body{},
+			declRange: block.DefRange,
+		}
+
+		envsAttr := content.Attributes["envs"]
+		envs, diags := evalRefs(envsAttr, ctx, stackHeaderScope, refEnv)
+		st.diags = append(st.diags, diags...)
+		if diags.HasErrors() {
+			continue
+		}
+		if len(envs) == 0 {
+			st.errorf(envsAttr.Expr.Range().Ptr(), "Invalid value", "A stack must be deployed to at least one env.")
+			continue
+		}
+		if !st.checkDeclaredEnvs(envsAttr, envs) {
+			continue
+		}
+		stack.envs = envs
+
+		overrideRanges := map[string]hcl.Range{}
+		for _, override := range content.Blocks {
+			env := override.Labels[0]
+			rng := override.LabelRanges[0]
+			switch {
+			case st.envs[env] == nil:
+				st.errorf(&rng, "Override for undeclared env", "No env named %q has been declared.", env)
+			case !slices.Contains(envs, env):
+				st.errorf(&rng, "Override for env not in envs",
+					"The stack %q is not deployed to the env %q, so the override would never apply. Add envs.%s to envs or remove the override.",
+					stack.name, env, env)
+			case overrideRanges[env] != (hcl.Range{}):
+				st.errorf(&rng, "Duplicate override",
+					"An override for the env %q was already defined at %s.", env, overrideRanges[env])
+			default:
+				overrideRanges[env] = override.DefRange
+				stack.overrides[env] = override.Body
+			}
+		}
+
+		st.stackOrder = append(st.stackOrder, stack.name)
+		st.stacks[stack.name] = stack
+	}
+}
+
+// validateLayers checks the structure of every layer once, before the layers
+// are merged per instance, so that a mistake in a shared layer such as
+// defaults is reported once rather than once for every instance it affects.
+func (st *state) validateLayers() {
+	var layers []hcl.Body
+	if st.defaults != nil {
+		layers = append(layers, st.defaults)
+	}
+	for _, id := range st.envOrder {
+		layers = append(layers, st.envs[id].body)
+	}
+	for _, name := range st.stackOrder {
+		stack := st.stacks[name]
+		layers = append(layers, stack.body)
+		for _, env := range stack.envs {
+			if override := stack.overrides[env]; override != nil {
+				layers = append(layers, override)
+			}
+		}
+	}
+
+	for _, layer := range layers {
+		content, diags := layer.Content(relaxSchema(layerSchema))
+		st.diags = append(st.diags, diags...)
+		st.diags = append(st.diags, checkDuplicateBlocks(content.Blocks)...)
+
+		for _, block := range content.Blocks {
+			switch block.Type {
+			case "vars", "labels", "variables":
+				_, diags := block.Body.JustAttributes()
+				st.diags = append(st.diags, diags...)
+			case "app":
+				appContent, diags := block.Body.Content(relaxSchema(appSchema))
+				st.diags = append(st.diags, diags...)
+				st.diags = append(st.diags, checkDuplicateBlocks(appContent.Blocks)...)
+				for _, nested := range appContent.Blocks {
+					_, diags := nested.Body.JustAttributes()
+					st.diags = append(st.diags, diags...)
+				}
+			}
+		}
+	}
+}
+
+// envsValue builds the envs namespace. When stacks is nil, the env objects
+// have no stacks attribute; that is the case while the stacks themselves are
+// still being declared.
+func (st *state) envsValue(stacks map[string]map[string]cty.Value) cty.Value {
+	envs := map[string]cty.Value{}
+	for _, id := range st.envOrder {
+		envs[id] = st.envValue(id, stacks)
+	}
+
+	return cty.ObjectVal(envs)
+}
+
+func (st *state) envValue(id string, stacks map[string]map[string]cty.Value) cty.Value {
+	env := st.envs[id].env
+	attrs := map[string]cty.Value{
+		"id":          cty.StringVal(env.ID),
+		"name":        cty.StringVal(env.Name),
+		"description": cty.StringVal(env.Description),
+	}
+	if stacks != nil {
+		attrs["stacks"] = cty.ObjectVal(stacks[id])
+	}
+
+	return cty.ObjectVal(attrs)
+}
+
+func (st *state) providersValue() cty.Value {
+	providers := map[string]cty.Value{}
+	for _, name := range st.providerOrder {
+		provider := st.providers[name].provider
+		providers[name] = cty.ObjectVal(map[string]cty.Value{
+			"name":    cty.StringVal(provider.Name),
+			"source":  cty.StringVal(provider.Source),
+			"version": cty.StringVal(provider.Version),
+		})
+	}
+
+	return cty.ObjectVal(providers)
+}
+
+func (st *state) secretSourcesValue() cty.Value {
+	sources := map[string]cty.Value{}
+	for _, name := range st.secretSourceOrder {
+		source := st.secretSources[name].source
+		command := make([]cty.Value, len(source.Command))
+		for i, arg := range source.Command {
+			command[i] = cty.StringVal(arg)
+		}
+		sources[name] = cty.ObjectVal(map[string]cty.Value{
+			"name":    cty.StringVal(source.Name),
+			"command": cty.TupleVal(command),
+		})
+	}
+
+	return cty.ObjectVal(sources)
+}
+
+// secretsValue builds the secret namespace. Every secret is an unknown string
+// marked with its name, so that the generated files never contain secret
+// values and the secrets an instance uses can be found from the marks.
+func (st *state) secretsValue() cty.Value {
+	secrets := map[string]cty.Value{}
+	for name := range st.secrets {
+		secrets[name] = cty.UnknownVal(cty.String).Mark(SecretRef{Name: name})
+	}
+
+	return cty.ObjectVal(secrets)
+}
+
+func stackRefValue(env, name string) cty.Value {
+	return cty.ObjectVal(map[string]cty.Value{
+		"id":   cty.StringVal(env + "/" + name),
+		"name": cty.StringVal(name),
+		"env":  cty.StringVal(env),
+	})
+}
+
+// traversalStepName returns the name a traversal step selects, accepting both
+// attribute access (local.a) and index access with a string key (local["a"]),
+// which address the same value.
+func traversalStepName(step hcl.Traverser) (string, bool) {
+	switch s := step.(type) {
+	case hcl.TraverseAttr:
+		return s.Name, true
+	case hcl.TraverseIndex:
+		if s.Key.Type() == cty.String && s.Key.IsKnown() && !s.Key.IsNull() && !s.Key.IsMarked() {
+			return s.Key.AsString(), true
+		}
+	}
+
+	return "", false
+}
+
+func sortedAttributes(attrs hcl.Attributes) []*hcl.Attribute {
+	sorted := make([]*hcl.Attribute, 0, len(attrs))
+	for _, attr := range attrs {
+		sorted = append(sorted, attr)
+	}
+	slices.SortFunc(sorted, func(a, b *hcl.Attribute) int {
+		if c := strings.Compare(a.Range.Filename, b.Range.Filename); c != 0 {
+			return c
+		}
+		return a.Range.Start.Byte - b.Range.Start.Byte
+	})
+
+	return sorted
+}
+
+// topoSort orders nodes so that every node comes after the nodes it has edges
+// to. When the edges contain a cycle, it returns the cycle instead, starting
+// and ending with the same node.
+func topoSort(nodes []string, edges map[string][]string) ([]string, []string) {
+	const (
+		unvisited = iota
+		visiting
+		done
+	)
+
+	marks := map[string]int{}
+	var order, stack, cycle []string
+
+	var visit func(node string) bool
+	visit = func(node string) bool {
+		switch marks[node] {
+		case done:
+			return true
+		case visiting:
+			start := slices.Index(stack, node)
+			cycle = append(slices.Clone(stack[start:]), node)
+			return false
+		}
+
+		marks[node] = visiting
+		stack = append(stack, node)
+		for _, next := range edges[node] {
+			if !visit(next) {
+				return false
+			}
+		}
+		stack = stack[:len(stack)-1]
+		marks[node] = done
+		order = append(order, node)
+
+		return true
+	}
+
+	for _, node := range nodes {
+		if !visit(node) {
+			return nil, cycle
+		}
+	}
+
+	return order, nil
+}
