@@ -31,15 +31,12 @@ stdout '0 of 2 files changed'
 
 # The stack folder works with plain OpenTofu and Terraform, and through
 # curdle.
-[tofu] tofu -chdir=stacks/dev_hello init -backend=false -input=false
-[tofu] tofu -chdir=stacks/dev_hello validate
-[tofu] stdout 'The configuration is valid'
-[tofu] curdle plan
-[tofu] stdout 'terraform_data.greeting will be created'
-[tofu] stdout 'input *= "hello from dev"'
-[terraform] terraform -chdir=stacks/dev_hello init -backend=false -input=false
-[terraform] terraform -chdir=stacks/dev_hello validate
-[terraform] stdout 'The configuration is valid'
+[tool] tf -chdir=stacks/dev_hello init -backend=false -input=false
+[tool] tf -chdir=stacks/dev_hello validate
+[tool] stdout 'The configuration is valid'
+[tool] curdle plan
+[tool] stdout 'terraform_data.greeting will be created'
+[tool] stdout 'input *= "hello from dev"'
 
 -- curdle.hcl --
 env "dev" {}

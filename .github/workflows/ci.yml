@@ -69,7 +69,7 @@ jobs:
 
   # The test job already runs the end-to-end scripts without OpenTofu and
   # Terraform; this one runs them with both, so that configuration either
-  # tool rejects fails CI.
+  # tool rejects fails CI. The e2e-versions workflow covers other versions.
   e2e:
     runs-on: ubuntu-latest
     steps:

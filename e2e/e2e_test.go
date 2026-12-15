@@ -1,6 +1,6 @@
 // Package e2e runs curdle the way people do: it builds the binary once and
-// runs every script in testdata against it, optionally with real OpenTofu
-// and Terraform. See testdata/README.md for how to write a script.
+// runs every script in testdata against it, optionally once per OpenTofu or
+// Terraform variant. See testdata/README.md for how to write a script.
 package e2e
 
 import (
@@ -25,9 +25,13 @@ var (
 	// curdleBin is the absolute path of the built binary.
 	curdleBin string
 
-	// tools holds the OpenTofu and Terraform binaries that scripts may run,
-	// by command name. A tool without an entry is not enabled.
-	tools = map[string]string{}
+	// variants holds the OpenTofu and Terraform variants that the scripts
+	// which use a tool run with, in the order CURDLE_E2E_TOOLS lists them.
+	variants []*variant
+
+	// noTool is what curdle runs as OpenTofu and Terraform outside a
+	// variant: a stub that fails with a hint.
+	noTool string
 
 	// toolMu is held while OpenTofu or Terraform runs. Scripts run in
 	// parallel and share one plugin cache, which neither tool promises is
@@ -63,90 +67,16 @@ func setup(m *testing.M) (int, error) {
 		return 0, fmt.Errorf("building curdle: %w", err)
 	}
 
-	if err := findTools(bin); err != nil {
+	noTool = filepath.Join(bin, "no-tool")
+	if err := writeStub(noTool, "Running OpenTofu or Terraform needs a tool variant. Guard the line with [tool], [tofu] or [terraform]."); err != nil {
 		return 0, err
 	}
-	// The wrappers come first in PATH, so that curdle runs them too.
-	if err := os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+
+	if variants, err = findVariants(bin, os.Getenv("CURDLE_E2E_TOOLS")); err != nil {
 		return 0, err
 	}
 
 	return m.Run(), nil
-}
-
-// findTools enables the tools named in CURDLE_E2E_TOOLS, a comma-separated
-// list such as "tofu,terraform". Real tools are opt-in, because they
-// download providers, which makes the tests slower and needs the network.
-//
-// Each enabled tool is put in bin as a wrapper that refuses every command
-// that changes state, so that no script can change infrastructure, even by
-// mistake.
-func findTools(bin string) error {
-	for name := range strings.SplitSeq(os.Getenv("CURDLE_E2E_TOOLS"), ",") {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if name != "tofu" && name != "terraform" {
-			return fmt.Errorf("CURDLE_E2E_TOOLS lists %q; the supported tools are tofu and terraform", name)
-		}
-
-		path, err := toolPath(name)
-		if err != nil {
-			return err
-		}
-		wrapper := fmt.Sprintf(`#!/bin/sh
-# Written by the end-to-end tests, which never change state.
-for arg in "$@"; do
-  case "$arg" in
-    apply|destroy|import|taint|untaint|state|force-unlock)
-      echo "The end-to-end tests do not run \"%s $arg\"." >&2
-      exit 99
-      ;;
-  esac
-done
-exec %s "$@"
-`, name, shellQuote(path))
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(wrapper), 0o755); err != nil { //nolint:gosec // The wrapper must be executable.
-			return err
-		}
-		tools[name] = path
-	}
-
-	return nil
-}
-
-// toolPath finds the binary of a tool. CURDLE_E2E_TOFU and
-// CURDLE_E2E_TERRAFORM name it explicitly; otherwise it is looked up in
-// PATH. A mise shim is resolved to the binary it runs, because shims pick
-// the version from the working directory, and scripts run outside the
-// repository.
-func toolPath(name string) (string, error) {
-	env := "CURDLE_E2E_" + strings.ToUpper(name)
-	if path := os.Getenv(env); path != "" {
-		if _, err := os.Stat(path); err != nil {
-			return "", fmt.Errorf("%s: %w", env, err)
-		}
-		return filepath.Abs(path)
-	}
-
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return "", fmt.Errorf("CURDLE_E2E_TOOLS enables %s, but it is not installed: %w", name, err)
-	}
-	if strings.Contains(filepath.ToSlash(path), "/mise/shims/") {
-		out, err := exec.Command("mise", "which", name).Output()
-		if err != nil {
-			return "", fmt.Errorf("resolving the mise shim of %s: %w", name, err)
-		}
-		path = strings.TrimSpace(string(out))
-	}
-
-	return filepath.Abs(path)
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // pluginCache returns the provider plugin cache shared by every script:
@@ -171,14 +101,36 @@ type stateKey struct{}
 
 // state is the per-script state of the custom commands.
 type state struct {
+	// variant is the variant the script runs with, or nil outside one.
+	variant *variant
+
 	// status is the exit status of the last command that ran a binary.
 	status int
 }
 
 func TestScripts(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("testdata", "*.txtar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only the scripts that use a tool run once per variant: running the
+	// others again would check nothing new.
+	var plain, withTool []string
+	for _, file := range files {
+		uses, err := usesTool(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uses && len(variants) > 0 {
+			withTool = append(withTool, file)
+		} else {
+			plain = append(plain, file)
+		}
+	}
+
 	var cache string
-	if len(tools) > 0 {
-		var err error
+	if len(variants) > 0 {
 		if cache, err = pluginCache(); err != nil {
 			t.Fatal(err)
 		}
@@ -187,18 +139,44 @@ func TestScripts(t *testing.T) {
 		}
 	}
 
-	testscript.Run(t, testscript.Params{
-		Dir:                 "testdata",
-		UpdateScripts:       *update,
+	if len(plain) > 0 {
+		testscript.Run(t, params(nil, plain, cache, *update))
+	}
+	for _, file := range withTool {
+		t.Run(scriptName(file), func(t *testing.T) {
+			t.Parallel()
+			for i, v := range variants {
+				// Every variant should produce the same output, and several
+				// runs updating one file at once would race.
+				p := params(v, []string{file}, cache, *update && i == 0)
+				if deadline, ok := t.Deadline(); ok {
+					p.Deadline = deadline
+				}
+				testscript.RunT(variantT{T: t, name: v.name}, p)
+			}
+		})
+	}
+}
+
+func scriptName(file string) string {
+	return strings.TrimSuffix(filepath.Base(file), ".txtar")
+}
+
+// params returns the testscript parameters for running files with v, or
+// without a tool when v is nil.
+func params(v *variant, files []string, cache string, update bool) testscript.Params {
+	return testscript.Params{
+		Files:               files,
+		UpdateScripts:       update,
 		RequireExplicitExec: true,
 		RequireUniqueNames:  true,
 		Setup: func(env *testscript.Env) error {
-			env.Values[stateKey{}] = &state{}
+			env.Values[stateKey{}] = &state{variant: v}
 
 			// Providers talk to OpenTofu over a Unix socket in TMPDIR, and
 			// testscript's TMPDIR inside the work folder is longer than the
-			// 104 bytes macOS allows in a socket path.
-			tmp, err := os.MkdirTemp("", "ce") //nolint:usetesting // t.TempDir is as long as the work folder.
+			// 104 bytes macOS allows in a socket path, and so is t.TempDir.
+			tmp, err := os.MkdirTemp("", "ce")
 			if err != nil {
 				return err
 			}
@@ -207,9 +185,20 @@ func TestScripts(t *testing.T) {
 
 			// Scripts see neither the developer's curdle configuration nor
 			// their OpenTofu settings.
-			for _, name := range []string{"CURDLE_DIR", "CURDLE_TOFU", "CURDLE_TERRAFORM", "TF_CLI_CONFIG_FILE", "TF_DATA_DIR", "TF_LOG", "TF_WORKSPACE"} {
+			for _, name := range []string{"CURDLE_DIR", "TF_CLI_CONFIG_FILE", "TF_DATA_DIR", "TF_LOG", "TF_WORKSPACE"} {
 				env.Setenv(name, "")
 			}
+
+			// curdle picks OpenTofu or Terraform from the configuration, and
+			// these point it at the variant's binary, or at a stub that
+			// explains why it cannot run.
+			tofu, terraform := noTool, noTool
+			if v != nil {
+				tofu, terraform = v.curdleTofu, v.curdleTerraform
+			}
+			env.Setenv("CURDLE_TOFU", tofu)
+			env.Setenv("CURDLE_TERRAFORM", terraform)
+
 			env.Setenv("TF_IN_AUTOMATION", "1")
 			// Plain output, so that scripts can match it.
 			env.Setenv("TF_CLI_ARGS", "-no-color")
@@ -219,21 +208,39 @@ func TestScripts(t *testing.T) {
 			return nil
 		},
 		Condition: func(cond string) (bool, error) {
-			switch cond {
-			case "tofu", "terraform":
-				_, ok := tools[cond]
-				return ok, nil
-			}
-			return false, fmt.Errorf("unknown condition %q", cond)
+			return v.condition(cond)
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
-			"curdle":    curdleCommand,
-			"tofu":      toolCommand("tofu"),
-			"terraform": toolCommand("terraform"),
-			"status":    statusCommand,
+			"curdle": curdleCommand,
+			"tf":     tfCommand,
+			"status": statusCommand,
 		},
-	})
+	}
 }
+
+// variantT names the subtest of a script after the variant, because the
+// script's own subtest is already its parent: "minimal/tofu-1.13.11".
+type variantT struct {
+	*testing.T
+	name string
+}
+
+func (t variantT) Run(_ string, f func(testscript.T)) {
+	t.T.Run(t.name, func(t *testing.T) { f(plainT{t}) })
+}
+
+func (variantT) Verbose() bool { return testing.Verbose() }
+
+// plainT adapts a testing.T to testscript.T.
+type plainT struct {
+	*testing.T
+}
+
+func (t plainT) Run(name string, f func(testscript.T)) {
+	t.T.Run(name, func(t *testing.T) { f(plainT{t}) })
+}
+
+func (plainT) Verbose() bool { return testing.Verbose() }
 
 // curdleCommand runs the built binary. It must exit with status 0, or with
 // any other status when negated; "status" checks the exact value.
@@ -251,17 +258,16 @@ func curdleCommand(ts *testscript.TestScript, neg bool, args []string) {
 	run(ts, neg, "curdle", curdleBin, args)
 }
 
-// toolCommand runs OpenTofu or Terraform through its wrapper. Lines that
-// use it must be guarded by the tool's condition, such as [tofu].
-func toolCommand(name string) func(ts *testscript.TestScript, neg bool, args []string) {
-	return func(ts *testscript.TestScript, neg bool, args []string) {
-		if _, ok := tools[name]; !ok {
-			ts.Fatalf("%s is not enabled; guard the line with [%s]", name, name)
-		}
-		toolMu.Lock()
-		defer toolMu.Unlock()
-		run(ts, neg, name, name, args)
+// tfCommand runs the variant's OpenTofu or Terraform through its wrapper.
+// Lines that use it must be guarded by a tool condition, such as [tool].
+func tfCommand(ts *testscript.TestScript, neg bool, args []string) {
+	v := ts.Value(stateKey{}).(*state).variant
+	if v == nil {
+		ts.Fatalf("tf needs a tool variant; guard the line with [tool], [tofu] or [terraform]")
 	}
+	toolMu.Lock()
+	defer toolMu.Unlock()
+	run(ts, neg, v.tool, v.wrapper, args)
 }
 
 func run(ts *testscript.TestScript, neg bool, name, path string, args []string) {
@@ -284,8 +290,7 @@ func run(ts *testscript.TestScript, neg bool, name, path string, args []string) 
 	}
 }
 
-// statusCommand checks the exit status of the last curdle, tofu or
-// terraform command.
+// statusCommand checks the exit status of the last curdle or tf command.
 func statusCommand(ts *testscript.TestScript, neg bool, args []string) {
 	if neg || len(args) != 1 {
 		ts.Fatalf("usage: status <code>")

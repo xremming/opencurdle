@@ -1,0 +1,78 @@
+name: E2E versions
+
+# The CI workflow runs the end-to-end tests with the OpenTofu and Terraform
+# versions pinned in mise.toml. This one runs them with the latest patch of
+# the three newest minor versions of each tool, so that OpenCurdle keeps
+# working for people who have not upgraded, and with the newest prerelease
+# of each, when one is out, to see what is coming next.
+# scripts/e2e-versions.sh picks the versions.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so that new releases are tested even when nothing changes here.
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-versions-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pick the versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          matrix=$(scripts/e2e-versions.sh)
+          echo "$matrix" | jq .
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    needs: versions
+    name: e2e (${{ matrix.tools }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Unreleased versions report what they break without failing CI.
+    continue-on-error: ${{ matrix.next }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.9
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/curdle/e2e-plugins
+          key: e2e-versions-${{ runner.os }}-${{ matrix.tools }}-${{ hashFiles('go.sum', 'mise.toml', 'e2e/testdata/*.txtar') }}
+          restore-keys: e2e-versions-${{ runner.os }}-${{ matrix.tools }}-
+
+      # The tests install the version through mise.
+      - name: Run the end-to-end tests with ${{ matrix.tools }}
+        env:
+          CURDLE_E2E_TOOLS: ${{ matrix.tools }}
+        run: mise run test:e2e

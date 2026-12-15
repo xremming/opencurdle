@@ -24,7 +24,7 @@ Each check is a mise task, and CI runs the same tasks:
 | `mise run lint:tofu` | `tofu fmt -check` and `tofu validate` on the example's apps. |
 | `mise run lint` | Every linter above. |
 | `mise run test` | The Go tests with the race detector, including the end-to-end scripts without OpenTofu and Terraform. |
-| `mise run test:e2e` | The [end-to-end scripts](#end-to-end-tests) with OpenTofu and Terraform. |
+| `mise run test:e2e` | The [end-to-end scripts](#end-to-end-tests) with the pinned OpenTofu and Terraform. |
 | `mise run check:example` | Checks that the example's committed generated files are up to date. |
 | `mise run docs:build` | Builds the documentation site, which also checks its internal links. |
 | `mise run ci` | Everything CI runs. |
@@ -69,10 +69,20 @@ their expected output. Adding a case needs only a new file;
 [`e2e/testdata/README.md`](e2e/testdata/README.md) describes the format.
 
 `go test ./...` runs the scripts without OpenTofu and Terraform, so it stays
-fast and offline. `mise run test:e2e` also runs the lines that need them,
-with the versions pinned in `mise.toml`, and CI does the same. Neither ever
-applies: the tools are run through wrappers that refuse every command that
-changes state.
+fast and offline. `mise run test:e2e` also runs the scripts that need them,
+once with each of the versions pinned in `mise.toml`, and CI does the same.
+Other versions are tool variants listed in `CURDLE_E2E_TOOLS`; mise installs
+them as needed:
+
+```bash
+CURDLE_E2E_TOOLS=tofu@1.11,terraform@1.15 mise run test:e2e
+```
+
+The [e2e-versions workflow](.github/workflows/e2e-versions.yml) runs the
+latest patch of the three newest minor versions of each tool. It also runs
+the newest prerelease of each, when one is out, which reports what it breaks
+without failing CI. No run ever applies: the tools are run through
+wrappers that refuse every command that changes state.
 
 After an intended change to the output, update the expected output in the
 scripts and review the diff:

@@ -61,7 +61,8 @@ run = "go test -race ./..."
 
 [tasks."test:e2e"]
 description = "Run the end-to-end tests with real OpenTofu and Terraform."
-env = { CURDLE_E2E_TOOLS = "tofu,terraform" }
+# The pinned versions by default; CI's e2e-versions workflow sets other ones.
+env = { CURDLE_E2E_TOOLS = "{{ env.CURDLE_E2E_TOOLS | default(value='tofu,terraform') }}" }
 run = "go test -count=1 ./e2e"
 
 [tasks."check:example"]

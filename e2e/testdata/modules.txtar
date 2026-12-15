@@ -15,20 +15,17 @@ exists stacks/dev_web
 grep '"source": "../../apps/web"' stacks/dev_web/config.tf.json
 grep '"source": "../../../../apps/web"' stacks/nested/dev/frontend-copy/config.tf.json
 
-[tofu] curdle plan dev/web
-[tofu] stdout 'module.app.terraform_data.page will be created'
-[tofu] stdout 'title *= "Welcome to dev"'
-[tofu] stdout 'template *= "\$\{not interpolated\}"'
-[tofu] stdout 'url *= "https://dev.example.com"'
+[tool] curdle plan dev/web
+[tool] stdout 'module.app.terraform_data.page will be created'
+[tool] stdout 'title *= "Welcome to dev"'
+[tool] stdout 'template *= "\$\{not interpolated\}"'
+[tool] stdout 'url *= "https://dev.example.com"'
 
 # The reading stack is only validated: planning it needs the state of
 # dev/web, which a plan does not write.
-[tofu] tofu -chdir=stacks/dev_frontend init -backend=false -input=false
-[tofu] tofu -chdir=stacks/dev_frontend validate
-[tofu] stdout 'The configuration is valid'
-[terraform] terraform -chdir=stacks/dev_frontend init -backend=false -input=false
-[terraform] terraform -chdir=stacks/dev_frontend validate
-[terraform] stdout 'The configuration is valid'
+[tool] tf -chdir=stacks/dev_frontend init -backend=false -input=false
+[tool] tf -chdir=stacks/dev_frontend validate
+[tool] stdout 'The configuration is valid'
 
 -- curdle.hcl --
 env "dev" {}

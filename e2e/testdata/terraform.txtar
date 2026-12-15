@@ -11,6 +11,11 @@ stdout '"name": "terraform"'
 [terraform] stdout 'Running "terraform init -input=false" for dev/app'
 [terraform] stdout 'terraform_data.app will be created'
 
+# curdle never runs OpenTofu in place of Terraform. In an OpenTofu variant,
+# Terraform is a stub that fails.
+[tofu] ! curdle plan
+[tofu] stderr 'The configuration asks for Terraform, but this variant runs OpenTofu\.'
+
 # Without Terraform, the run fails before anything starts.
 env PATH=$WORK/empty
 env CURDLE_TERRAFORM=
