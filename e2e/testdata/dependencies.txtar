@@ -1,0 +1,124 @@
+# Run order and selection through needs, env after and
+# include_with_dependents.
+
+curdle list
+cmp stdout want/list.txt
+
+# A filter selects only what it names, plus stacks that set
+# include_with_dependents.
+curdle list prod/api
+cmp stdout want/list-prod-api.txt
+
+curdle list --with-deps prod/api
+cmp stdout want/list-prod-api-with-deps.txt
+
+curdle list /api
+cmp stdout want/list-api.txt
+
+curdle graph prod/
+cmp stdout want/graph.dot
+
+! curdle list staging/
+status 1
+stderr 'staging/'
+
+curdle validate
+stdout 'valid: 8 stack instances'
+
+-- curdle.hcl --
+env "global" {}
+
+env "dev" {
+  after = [envs.global]
+}
+
+env "prod" {
+  after = [envs.dev]
+}
+
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+
+stack "projects" {
+  envs                    = [envs.global]
+  include_with_dependents = true
+}
+
+stack "dns" {
+  envs = [envs.global]
+}
+
+stack "network" {
+  envs = [envs.dev, envs.prod]
+}
+
+stack "database" {
+  envs  = [envs.dev, envs.prod]
+  needs = [stacks.network]
+}
+
+stack "api" {
+  envs  = [envs.dev, envs.prod]
+  needs = [stacks.database, envs.global.stacks.dns]
+}
+-- want/list.txt --
+global/dns
+global/projects
+dev/network
+dev/database
+dev/api
+prod/network
+prod/database
+prod/api
+-- want/list-prod-api.txt --
+global/projects
+prod/api
+-- want/list-prod-api-with-deps.txt --
+global/dns
+global/projects
+dev/network
+dev/database
+dev/api
+prod/network
+prod/database
+prod/api
+-- want/list-api.txt --
+global/projects
+dev/api
+prod/api
+-- want/graph.dot --
+digraph curdle {
+  compound=true;
+  rankdir=LR;
+  node [shape=box];
+
+  subgraph "cluster_dev" {
+    label="dev";
+    "dev/network" [color=grey, fontcolor=grey];
+    "dev/database" [color=grey, fontcolor=grey];
+    "dev/api" [color=grey, fontcolor=grey];
+  }
+
+  subgraph "cluster_global" {
+    label="global";
+    "global/dns" [color=grey, fontcolor=grey];
+    "global/projects" [peripheries=2, style=filled, fillcolor="#dbe8f5"];
+  }
+
+  subgraph "cluster_prod" {
+    label="prod";
+    "prod/network" [style=filled, fillcolor="#dbe8f5"];
+    "prod/database" [style=filled, fillcolor="#dbe8f5"];
+    "prod/api" [style=filled, fillcolor="#dbe8f5"];
+  }
+
+  "dev/network" -> "dev/database";
+  "dev/database" -> "dev/api";
+  "global/dns" -> "dev/api";
+  "prod/network" -> "prod/database";
+  "global/dns" -> "prod/api";
+  "prod/database" -> "prod/api";
+  "dev/network" -> "prod/network" [ltail="cluster_dev", lhead="cluster_prod", style=dashed];
+  "global/dns" -> "dev/network" [ltail="cluster_global", lhead="cluster_dev", style=dashed];
+}

@@ -67,6 +67,32 @@ jobs:
       - name: Check the example's generated files
         run: mise run check:example
 
+  # The test job already runs the end-to-end scripts without OpenTofu and
+  # Terraform; this one runs them with both, so that configuration either
+  # tool rejects fails CI.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.9
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/curdle/e2e-plugins
+          key: e2e-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml', 'e2e/testdata/*.txtar') }}
+          restore-keys: e2e-${{ runner.os }}-
+
+      - name: Run the end-to-end tests with OpenTofu and Terraform
+        run: mise run test:e2e
+
   # The site is not published yet; building it keeps broken links and
   # invalid pages from piling up until it is.
   docs:

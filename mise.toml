@@ -11,6 +11,9 @@ zizmor = "1.33.1"
 typos = "1.53.0"
 lefthook = "2.3.3"
 opentofu = "1.13.11"
+# Only the end-to-end tests run Terraform, to check that it accepts what
+# OpenCurdle generates.
+terraform = "1.17.3"
 rumdl = "0.4.2"
 
 [tasks.fmt]
@@ -56,6 +59,11 @@ depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu"
 description = "Run the Go tests with the race detector."
 run = "go test -race ./..."
 
+[tasks."test:e2e"]
+description = "Run the end-to-end tests with real OpenTofu and Terraform."
+env = { CURDLE_E2E_TOOLS = "tofu,terraform" }
+run = "go test -count=1 ./e2e"
+
 [tasks."check:example"]
 description = "Check that the example's committed generated files are up to date."
 run = "go run ./cmd/curdle check --dir examples/multi-env"
@@ -67,4 +75,4 @@ run = ["npm ci --no-audit --no-fund", "npm run build"]
 
 [tasks.ci]
 description = "Run every check that CI runs."
-depends = ["lint", "test", "check:example", "docs:build"]
+depends = ["lint", "test", "test:e2e", "check:example", "docs:build"]

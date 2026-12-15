@@ -1,0 +1,40 @@
+# A custom stacks_dir, relative to the file that sets it, and a configuration
+# found through a pointer file from another folder.
+
+cd repo/somewhere/deep
+curdle generate
+stdout 'Generated 1 stack instance into ../../infra/generated'
+exists ../../infra/generated/dev/app/config.tf.json
+! exists ../../infra/stacks
+
+curdle check
+stdout 'in ../../infra/generated are up to date'
+
+cd $WORK/repo/infra/generated/dev/app
+curdle list
+stdout '^dev/app$'
+
+# An absolute stacks_dir would make the output depend on the machine.
+cd $WORK/absolute
+! curdle validate
+status 1
+stderr 'Absolute path'
+
+-- repo/.git/HEAD --
+ref: refs/heads/main
+-- repo/.curdle --
+dir = "infra"
+-- repo/somewhere/deep/.keep --
+-- repo/infra/curdle.hcl --
+stacks_dir = "generated"
+
+env "dev" {}
+
+stack "app" {
+  envs = [envs.dev]
+  dir  = "${env.id}/${stack.name}"
+}
+-- absolute/curdle.hcl --
+stacks_dir = "/srv/stacks"
+
+env "dev" {}

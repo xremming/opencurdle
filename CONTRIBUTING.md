@@ -23,7 +23,8 @@ Each check is a mise task, and CI runs the same tasks:
 | `mise run lint:typos` | typos on code and documentation, with [`_typos.toml`](_typos.toml) for accepted words. |
 | `mise run lint:tofu` | `tofu fmt -check` and `tofu validate` on the example's apps. |
 | `mise run lint` | Every linter above. |
-| `mise run test` | The Go tests with the race detector. |
+| `mise run test` | The Go tests with the race detector, including the end-to-end scripts without OpenTofu and Terraform. |
+| `mise run test:e2e` | The [end-to-end scripts](#end-to-end-tests) with OpenTofu and Terraform. |
 | `mise run check:example` | Checks that the example's committed generated files are up to date. |
 | `mise run docs:build` | Builds the documentation site, which also checks its internal links. |
 | `mise run ci` | Everything CI runs. |
@@ -57,6 +58,27 @@ diff:
 
 ```bash
 go run ./cmd/curdle generate --dir examples/multi-env
+```
+
+## End-to-end tests
+
+The tests in [`e2e`](e2e) build the `curdle` binary and run the scripts in
+[`e2e/testdata`](e2e/testdata) against it, the way people use it. Each script
+is a single file that holds a configuration and the commands to run, with
+their expected output. Adding a case needs only a new file;
+[`e2e/testdata/README.md`](e2e/testdata/README.md) describes the format.
+
+`go test ./...` runs the scripts without OpenTofu and Terraform, so it stays
+fast and offline. `mise run test:e2e` also runs the lines that need them,
+with the versions pinned in `mise.toml`, and CI does the same. Neither ever
+applies: the tools are run through wrappers that refuse every command that
+changes state.
+
+After an intended change to the output, update the expected output in the
+scripts and review the diff:
+
+```bash
+go test ./e2e -update
 ```
 
 ## Style

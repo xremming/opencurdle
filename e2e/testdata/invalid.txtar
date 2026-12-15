@@ -1,0 +1,73 @@
+# Invalid configurations and command lines fail with the expected
+# diagnostics and exit statuses, and nothing is written.
+
+cd syntax
+! curdle validate --diagnostics compact
+status 1
+cmp stderr $WORK/want/syntax.txt
+! exists stacks
+
+cd $WORK/reference
+! curdle validate --diagnostics compact
+status 1
+cmp stderr $WORK/want/reference.txt
+
+! curdle generate
+status 1
+stderr 'Stack not in needs'
+! exists stacks
+
+cd $WORK/cycle
+! curdle validate --diagnostics json
+status 1
+stderr '"summary":"Cycle in stack dependencies"'
+
+cd $WORK/reference
+! curdle validate --diagnostics github
+status 1
+stdout '^::error file=curdle.hcl,line=8,col=14,'
+
+# Usage errors exit with status 2.
+! curdle generate extra
+status 2
+stderr '^Generate takes no arguments'
+
+! curdle validate --diagnostics xml
+status 2
+
+! curdle no-such-command
+status 2
+
+-- syntax/curdle.hcl --
+env "dev" {
+
+stack "app" {
+  envs = [envs.dev]
+}
+-- reference/curdle.hcl --
+env "dev" {}
+
+stack "app" {
+  envs = [envs.dev]
+
+  app {
+    source = "./apps/app"
+    url    = needs.database.url
+  }
+}
+-- cycle/curdle.hcl --
+env "dev" {}
+
+stack "a" {
+  envs  = [envs.dev]
+  needs = [stacks.b]
+}
+
+stack "b" {
+  envs  = [envs.dev]
+  needs = [stacks.a]
+}
+-- want/syntax.txt --
+curdle.hcl:1:11: error: Unclosed configuration block: There is no closing brace for this block before the end of the file. This may be caused by incorrect brace nesting elsewhere in this file.
+-- want/reference.txt --
+curdle.hcl:8:14: error: Stack not in needs: This stack instance does not need database, so it cannot read its outputs. Add the stack to needs first. This happened while evaluating the stack instance dev/app.
