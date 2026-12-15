@@ -1,0 +1,22 @@
+# The API service of an env.
+# This is an example module: it only declares its interface.
+
+variable "hostname" {
+  type        = string
+  description = "The public hostname of the API."
+}
+
+variable "min_instances" {
+  type        = number
+  description = "The minimum number of instances to keep running."
+}
+
+variable "tenant_ids" {
+  type        = list(string)
+  description = "The IDs of the tenants the API serves."
+}
+
+output "url" {
+  value       = "https://${var.hostname}"
+  description = "The public URL of the API."
+}

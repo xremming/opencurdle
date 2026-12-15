@@ -1,0 +1,43 @@
+# Multi-env example
+
+A realistic opencurdle setup for a made-up company, Acme. It is also the
+generator's acceptance test: the committed `stacks/` folder is the expected
+output, and CI fails when generating it again gives a different result.
+
+## What it shows
+
+- Seven envs. `global` and `tools` share one cloud project, because envs are
+  deployment targets, not cloud accounts. `backups` keeps its state in a bucket
+  of its own, and `local` keeps it on disk.
+- `dev`, `staging` and `prod` are ordered with `after`, so every prod stack
+  runs after every staging stack.
+- Stacks that run in several envs, with per-env overrides: more subnets and a
+  larger database in prod, and different `needs` on developer machines.
+- `include_with_dependents` on the `projects` stack, which every other stack
+  needs.
+- Secrets in provider configuration (`keycloak`) and in provider environment
+  variables (`cloudflare`, `github`), read with `pass` when OpenTofu runs.
+- A JSON data file, `data/tenants.json`, that every stack receives as a typed
+  `tenants` variable.
+- A remote app source with a version, and literal `${...}` placeholders passed
+  to a module.
+
+## Try it
+
+From the repository root:
+
+```bash
+go run ./cmd/opencurdle list --dir examples/multi-env
+go run ./cmd/opencurdle graph --dir examples/multi-env prod/api | dot -Tsvg > graph.svg
+go run ./cmd/opencurdle check --dir examples/multi-env
+```
+
+After an intended change to the generator or to this configuration, update the
+expected output with:
+
+```bash
+go run ./cmd/opencurdle generate --dir examples/multi-env
+```
+
+Every folder under `stacks/` is plain OpenTofu: it works with `tofu` alone,
+without opencurdle.

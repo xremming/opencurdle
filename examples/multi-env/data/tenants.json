@@ -1,0 +1,22 @@
+{
+  "tenants": [
+    {
+      "id": "acme",
+      "name": "Acme",
+      "domains": ["example.com", "www.example.com"],
+      "plan": "enterprise"
+    },
+    {
+      "id": "globex",
+      "name": "Globex",
+      "domains": ["globex.example.org"],
+      "plan": "standard"
+    },
+    {
+      "id": "initech",
+      "name": "Initech",
+      "domains": ["initech.example.net"],
+      "plan": "standard"
+    }
+  ]
+}

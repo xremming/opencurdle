@@ -1,0 +1,5 @@
+# Running OpenTofu in an example stack leaves these behind.
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*

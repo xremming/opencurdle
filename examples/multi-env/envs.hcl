@@ -1,0 +1,93 @@
+env "global" {
+  description = "Infrastructure every other env builds on."
+
+  vars {
+    cloud_project = "acme-shared"
+    region        = "europe-west1"
+    domain        = "example.com"
+  }
+}
+
+# Envs are deployment targets, not cloud accounts: tools shares its cloud
+# project with global.
+env "tools" {
+  name        = "Tools"
+  description = "Internal tooling."
+  after       = [envs.global]
+
+  vars {
+    cloud_project = "acme-shared"
+    region        = "europe-west1"
+    domain        = "tools.example.com"
+  }
+}
+
+# Backups keep their state in a separate bucket, so that losing the main state
+# bucket cannot take the backups' state with it.
+env "backups" {
+  name  = "Backups"
+  after = [envs.global]
+
+  backend "gcs" {
+    bucket = "acme-tofu-state-backups"
+  }
+
+  vars {
+    cloud_project = "acme-backups"
+    region        = "europe-north1"
+    domain        = "example.com"
+  }
+}
+
+env "local" {
+  name        = "Local"
+  description = "Developer machines, with state on disk."
+
+  backend "local" {}
+
+  vars {
+    cloud_project = "acme-dev"
+    region        = "europe-west1"
+    domain        = "localhost"
+  }
+}
+
+env "dev" {
+  name  = "Development"
+  after = [envs.global]
+
+  vars {
+    cloud_project = "acme-dev"
+    region        = "europe-west1"
+    domain        = "dev.example.com"
+    cidr          = "10.10.0.0/16"
+  }
+}
+
+env "staging" {
+  name  = "Staging"
+  after = [envs.dev]
+
+  vars {
+    cloud_project = "acme-staging"
+    region        = "europe-west1"
+    domain        = "staging.example.com"
+    cidr          = "10.20.0.0/16"
+  }
+}
+
+env "prod" {
+  name  = "Production"
+  after = [envs.staging]
+
+  vars {
+    cloud_project = "acme-prod"
+    region        = "europe-west1"
+    domain        = "example.com"
+    cidr          = "10.30.0.0/16"
+  }
+
+  labels {
+    criticality = "high"
+  }
+}
