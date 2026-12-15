@@ -172,6 +172,27 @@ usual and then stops the run before the next OpenTofu command, including the
 next command of the same instance. A `SIGTERM` is passed
 on to the running OpenTofu process.
 
+### Provider plugin cache
+
+By default, `tofu init` downloads every provider into the stack folder's own
+`.terraform` folder, so stacks that use the same provider each download it
+again. opencurdle therefore runs OpenTofu with `TF_PLUGIN_CACHE_DIR` set to a
+cache shared by all stacks, `.terraform/plugin-cache` in the stacks folder,
+and creates that folder first. Set
+[`plugin_cache_dir`](/reference/configuration/#opentofu) in the `opentofu`
+block to use another folder or to turn the cache off.
+
+A cache you set up yourself is never replaced. opencurdle leaves the
+variable alone when it is already set, when a CLI configuration file sets
+`plugin_cache_dir`, and for stack instances whose `environment` block sets
+`TF_PLUGIN_CACHE_DIR`.
+
+OpenTofu takes a provider from the cache only when it matches a checksum in
+the stack's `.terraform.lock.hcl`. Without a lock file, the first `init` of
+each stack still downloads the provider to record its checksums, so commit
+the lock files. The cache never changes what a stack does: running the
+folder with plain `tofu` and no cache gives the same result.
+
 ## inspect
 
 ```text
@@ -179,10 +200,10 @@ opencurdle inspect
 ```
 
 Prints the evaluated configuration as JSON: the stacks folder, the OpenTofu
-version, the envs, and every stack instance with its merged settings, params,
-labels, variables, providers, backend, app and secrets. Secret values appear
-as `${secret.<name>}`. Useful for finding out why a generated file looks the
-way it does, and for scripts:
+version, the provider plugin cache folder, the envs, and every stack instance
+with its merged settings, params, labels, variables, providers, backend, app
+and secrets. Secret values appear as `${secret.<name>}`. Useful for finding
+out why a generated file looks the way it does, and for scripts:
 
 ```bash
 opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
@@ -194,4 +215,5 @@ opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 |---|---|---|
 | `OPENCURDLE_DIR` | every command | The configuration folder, when `--dir` is not given. See [Finding the configuration](#finding-the-configuration). |
 | `OPENCURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
+| `TF_PLUGIN_CACHE_DIR` | `init`, `plan`, `apply` | When set, even to an empty value, OpenTofu uses it and opencurdle does not set up its [provider plugin cache](#provider-plugin-cache). |
 | `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |

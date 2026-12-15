@@ -93,6 +93,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 	return map[string]any{
 		"stacks_dir":       cfg.StacksDir,
 		"opentofu_version": cfg.OpenTofu.Version,
+		"plugin_cache_dir": cfg.OpenTofu.PluginCacheDir,
 		"envs":             envs,
 		"instances":        instances,
 	}

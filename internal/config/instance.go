@@ -37,6 +37,12 @@ func (st *state) evaluate() *Config {
 	}
 
 	cfg := &Config{StacksDir: st.stacksDir, OpenTofu: st.opentofu}
+	// The cache lives in the stacks folder by default, where the .gitignore
+	// entry for OpenTofu's .terraform folders already covers it.
+	cfg.OpenTofu.PluginCacheDir = filepath.Join(st.stacksDir, ".terraform", "plugin-cache")
+	if st.pluginCacheDir != nil {
+		cfg.OpenTofu.PluginCacheDir = *st.pluginCacheDir
+	}
 	for _, id := range st.envOrder {
 		cfg.Envs = append(cfg.Envs, st.envs[id].env)
 	}

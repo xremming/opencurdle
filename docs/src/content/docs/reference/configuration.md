@@ -40,13 +40,15 @@ sets it. Defaults to `stacks` next to the configuration.
 
 ```hcl
 opentofu {
-  version = "~> 1.12"
+  version          = "~> 1.12"
+  plugin_cache_dir = "../.cache/providers"
 }
 ```
 
 | Argument | Description |
 |---|---|
 | `version` | Optional. A version constraint, written as `terraform.required_version`. Cannot reference any names. |
+| `plugin_cache_dir` | Optional. The [provider plugin cache](/reference/cli/#provider-plugin-cache) that `init`, `plan` and `apply` give OpenTofu, relative to the file that sets it. Defaults to `.terraform/plugin-cache` in the stacks folder; `""` turns the cache off. Cannot reference any names. |
 
 ### data
 

@@ -14,7 +14,8 @@ stacks/
 ```
 
 Other files in the folder are left alone, so hand-written `.tf` files can sit
-next to the generated ones.
+next to the generated ones, and OpenTofu's `.terraform` folder and
+`.terraform.lock.hcl` are never touched.
 
 Both files use OpenTofu's [JSON
 syntax](https://opentofu.org/docs/language/syntax/json/), with sorted keys and

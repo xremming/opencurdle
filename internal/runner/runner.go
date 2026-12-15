@@ -91,6 +91,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	if len(errs) > 0 {
 		return fmt.Errorf("cannot start OpenTofu: %w", errors.Join(errs...))
 	}
+	usePluginCache(cfg, instances, environs, resolver.base, opts)
 
 	display := opts.Display
 	if display == nil {
@@ -126,6 +127,38 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 
 	return nil
+}
+
+// usePluginCache points the OpenTofu processes at a provider plugin cache
+// shared by all stacks, so that a provider is downloaded once instead of once
+// per stack folder. The cache is only an optimisation: OpenTofu uses a cached
+// provider only when it matches the checksums in the stack's lock file, so a
+// stack behaves the same without it. An instance whose environment block sets
+// the variable keeps its own value.
+func usePluginCache(cfg *config.Config, instances []*config.Instance, environs map[string][]string, base map[string]string, opts Options) {
+	dir := pluginCacheDir(cfg.OpenTofu.PluginCacheDir, base)
+	if dir == "" {
+		return
+	}
+
+	var ids []string
+	for _, inst := range instances {
+		if _, ok := inst.Environment[pluginCacheVar]; !ok {
+			ids = append(ids, inst.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+
+	// OpenTofu does not create the folder itself.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(opts.Stderr, "Warning: cannot create the provider plugin cache: %s. OpenTofu runs without it.\n", err)
+		return
+	}
+	for _, id := range ids {
+		environs[id] = append(environs[id], pluginCacheVar+"="+dir)
+	}
 }
 
 // parallelism limits OpenTofu to one operation at a time for stacks whose

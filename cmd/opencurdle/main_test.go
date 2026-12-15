@@ -198,6 +198,14 @@ func TestPlanCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("OPENCURDLE_TOFU", tofu)
+	// A plugin cache the user set up would replace the default one.
+	t.Setenv("HOME", t.TempDir())
+	for _, name := range []string{"TF_PLUGIN_CACHE_DIR", "TF_CLI_CONFIG_FILE", "XDG_CONFIG_HOME", "APPDATA"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	code, stdout, stderr := runCommand(t, "plan", "--dir", dir, "dev/database")
 	if code != 0 {
@@ -216,7 +224,10 @@ func TestPlanCommand(t *testing.T) {
 		t.Errorf("tofu calls = %q, want %q", content, want)
 	}
 
-	// Only the selected stacks were generated.
+	// Only the selected stacks were generated, next to the plugin cache.
+	if _, err := os.Stat(filepath.Join(dir, "stacks", ".terraform", "plugin-cache")); err != nil {
+		t.Errorf("plugin cache: %v", err)
+	}
 	entries, err := os.ReadDir(filepath.Join(dir, "stacks"))
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +236,7 @@ func TestPlanCommand(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if strings.Join(names, ",") != "dev_database,global_projects" {
+	if strings.Join(names, ",") != ".terraform,dev_database,global_projects" {
 		t.Errorf("generated folders = %v", names)
 	}
 }

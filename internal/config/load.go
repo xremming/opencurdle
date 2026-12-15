@@ -112,6 +112,10 @@ type state struct {
 	stacksDir string
 	opentofu  OpenTofu
 
+	// pluginCacheDir is the plugin_cache_dir of the opentofu block, or nil
+	// without one.
+	pluginCacheDir *string
+
 	data   map[string]map[string]cty.Value
 	locals map[string]cty.Value
 
@@ -304,6 +308,24 @@ func (st *state) loadOpenTofu(blocks []*hcl.Block) {
 			version, diags := evalString(attr, st.globalContext(nil), noRefScope.with("the opentofu block"))
 			st.diags = append(st.diags, diags...)
 			st.opentofu.Version = version
+		}
+		if attr := content.Attributes["plugin_cache_dir"]; attr != nil {
+			dir, diags := evalString(attr, st.globalContext(nil), noRefScope.with("the opentofu block"))
+			st.diags = append(st.diags, diags...)
+			if diags.HasErrors() {
+				continue
+			}
+			// Like stacks_dir, the folder is relative to the file that sets
+			// it. An empty string turns the cache off.
+			if dir != "" {
+				if !filepath.IsAbs(dir) {
+					dir = filepath.Join(filepath.Dir(attr.Range.Filename), dir)
+				}
+				if abs, err := filepath.Abs(dir); err == nil {
+					dir = abs
+				}
+			}
+			st.pluginCacheDir = &dir
 		}
 	}
 }

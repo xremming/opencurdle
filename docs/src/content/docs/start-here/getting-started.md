@@ -165,6 +165,17 @@ source of truth for what OpenTofu runs, and reviewing them in pull requests
 shows exactly what a configuration change does. See [Generated
 files](/reference/generated-files/) for everything that can appear in them.
 
+Commit the `.terraform.lock.hcl` file that `tofu init` writes into each stack
+folder too, so that every run uses the same provider versions, and ignore
+OpenTofu's working files:
+
+```text
+# .gitignore
+.terraform/
+*.tfstate
+*.tfstate.*
+```
+
 ## Run OpenTofu
 
 The folders work with OpenTofu directly:
@@ -184,6 +195,10 @@ opencurdle plan            # every stack instance
 opencurdle plan dev/       # every stack instance in dev
 opencurdle plan /network   # the network stack in every env
 ```
+
+The stacks share one [provider plugin
+cache](/reference/cli/#provider-plugin-cache), so a provider that many stacks
+use is downloaded once.
 
 `opencurdle list` shows the order in which instances run:
 

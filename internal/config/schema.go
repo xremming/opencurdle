@@ -24,6 +24,7 @@ var rootSchema = &hcl.BodySchema{
 var opentofuSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
 		{Name: "version"},
+		{Name: "plugin_cache_dir"},
 	},
 }
 

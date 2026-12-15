@@ -435,3 +435,135 @@ func TestSignals(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginCache(t *testing.T) {
+	const logCache = `#!/bin/sh
+echo "${TF_PLUGIN_CACHE_DIR-unset}" >> "$TOFU_LOG"
+`
+	config := func(extra string) string {
+		return `env "dev" {}
+defaults {
+  dir = "app"
+}
+` + extra + `
+stack "app" {
+  envs = [envs.dev]
+}
+`
+	}
+
+	tests := []struct {
+		name string
+		src  string
+		// files are written below a home folder, which HOME points at.
+		files map[string]string
+		env   []string
+		// want is the cache OpenTofu gets, with DIR for the configuration
+		// folder and HOME for the home folder.
+		want string
+		// created reports whether the default cache folder exists afterwards.
+		created bool
+	}{
+		{
+			name:    "default",
+			src:     config(""),
+			want:    "DIR/stacks/.terraform/plugin-cache",
+			created: true,
+		},
+		{
+			name: "variable already set",
+			src:  config(""),
+			env:  []string{"TF_PLUGIN_CACHE_DIR=/elsewhere"},
+			want: "/elsewhere",
+		},
+		{
+			name: "variable set but empty",
+			src:  config(""),
+			env:  []string{"TF_PLUGIN_CACHE_DIR="},
+			want: "",
+		},
+		{
+			name:  "tofurc",
+			src:   config(""),
+			files: map[string]string{".tofurc": "plugin_cache_dir = \"$HOME/.cache/tofu\"\n"},
+			want:  "unset",
+		},
+		{
+			name:  "json in the configuration folder",
+			src:   config(""),
+			files: map[string]string{".terraform.d/cache.tfrc.json": `{"plugin_cache_dir": "/cache"}`},
+			want:  "unset",
+		},
+		{
+			name:  "TF_CLI_CONFIG_FILE",
+			src:   config(""),
+			files: map[string]string{"custom.tfrc": "  plugin_cache_dir=\"/cache\"\n"},
+			env:   []string{"TF_CLI_CONFIG_FILE=HOME/custom.tfrc"},
+			want:  "unset",
+		},
+		{
+			name:    "commented out in tofurc",
+			src:     config(""),
+			files:   map[string]string{".tofurc": "# plugin_cache_dir = \"/cache\"\n"},
+			want:    "DIR/stacks/.terraform/plugin-cache",
+			created: true,
+		},
+		{
+			name: "turned off",
+			src:  config(`opentofu { plugin_cache_dir = "" }`),
+			want: "unset",
+		},
+		{
+			name: "own folder",
+			src:  config(`opentofu { plugin_cache_dir = "cache" }`),
+			want: "DIR/cache",
+		},
+		{
+			name: "environment block",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "app"
+  environment {
+    TF_PLUGIN_CACHE_DIR = "/mine"
+  }
+}
+`,
+			want: "/mine",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			for name, content := range tt.files {
+				p := filepath.Join(home, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := []string{"HOME=" + home}
+			for _, kv := range tt.env {
+				env = append(env, strings.ReplaceAll(kv, "HOME", home))
+			}
+
+			h := newHarness(t, tt.src, env...)
+			h.writeScript("tofu", logCache)
+			if err := h.run(Init, false, "dev/app"); err != nil {
+				t.Fatal(err)
+			}
+
+			want := strings.NewReplacer("DIR", h.dir, "HOME", home).Replace(tt.want)
+			if got := h.lines(h.tofuLog); !slices.Equal(got, []string{want}) {
+				t.Errorf("TF_PLUGIN_CACHE_DIR = %q, want %q", got, want)
+			}
+			_, err := os.Stat(filepath.Join(h.cfg.StacksDir, ".terraform", "plugin-cache"))
+			if created := err == nil; created != tt.created {
+				t.Errorf("default cache folder created = %v, want %v", created, tt.created)
+			}
+		})
+	}
+}

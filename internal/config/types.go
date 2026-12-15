@@ -28,6 +28,10 @@ type Config struct {
 type OpenTofu struct {
 	// Version is the version constraint, or empty when none was given.
 	Version string
+
+	// PluginCacheDir is the absolute path of the provider plugin cache that
+	// OpenTofu runs with, or empty when the cache is turned off.
+	PluginCacheDir string
 }
 
 // Env is a deployment target that stacks are instantiated in.
