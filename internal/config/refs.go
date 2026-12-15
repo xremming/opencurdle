@@ -298,7 +298,7 @@ func evalRefs(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope, want refKind) 
 	}
 
 	ty := val.Type()
-	if val.IsMarked() || !val.IsKnown() || val.IsNull() || !(ty.IsListType() || ty.IsTupleType() || ty.IsSetType()) {
+	if val.IsMarked() || !val.IsKnown() || val.IsNull() || (!ty.IsListType() && !ty.IsTupleType() && !ty.IsSetType()) {
 		return nil, append(diags, &hcl.Diagnostic{
 			Severity: hcl.DiagError,
 			Summary:  "Invalid value",

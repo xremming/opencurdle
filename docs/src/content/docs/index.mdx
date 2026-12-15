@@ -16,21 +16,21 @@ hero:
 import { Card, CardGrid } from '@astrojs/starlight/components';
 
 <CardGrid>
-	<Card title="Plain OpenTofu output" icon="document">
-		Every generated folder is an ordinary OpenTofu root module. You can `cd`
-		into it and run `tofu` without opencurdle installed.
-	</Card>
-	<Card title="Layers instead of copies" icon="seti:config">
-		Defaults, environments, stacks and per-environment overrides merge into
-		each stack instance, so shared settings live in one place.
-	</Card>
-	<Card title="Ordered runs" icon="list-format">
-		Stacks declare what they need and environments declare what they come
-		after. `plan` and `apply` follow that order, and filters pick what to
-		run.
-	</Card>
-	<Card title="Secrets stay out of files" icon="warning">
-		Secrets are read by a command you choose when OpenTofu runs, and never
-		written to generated files.
-	</Card>
+    <Card title="Plain OpenTofu output" icon="document">
+        Every generated folder is an ordinary OpenTofu root module. You can `cd`
+        into it and run `tofu` without opencurdle installed.
+    </Card>
+    <Card title="Layers instead of copies" icon="seti:config">
+        Defaults, environments, stacks and per-environment overrides merge into
+        each stack instance, so shared settings live in one place.
+    </Card>
+    <Card title="Ordered runs" icon="list-format">
+        Stacks declare what they need and environments declare what they come
+        after. `plan` and `apply` follow that order, and filters pick what to
+        run.
+    </Card>
+    <Card title="Secrets stay out of files" icon="warning">
+        Secrets are read by a command you choose when OpenTofu runs, and never
+        written to generated files.
+    </Card>
 </CardGrid>

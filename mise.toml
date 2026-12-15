@@ -1,0 +1,65 @@
+# Every tool used to build, lint and test opencurdle, pinned once. The git
+# hooks (lefthook.yml) and CI (.github/workflows/ci.yml) run the tasks below,
+# so a local run checks exactly what CI checks.
+
+[tools]
+go = "1.27.5"
+node = "24.24.0"
+golangci-lint = "2.16.0"
+actionlint = "1.7.12"
+zizmor = "1.33.1"
+typos = "1.53.0"
+lefthook = "2.3.3"
+opentofu = "1.13.11"
+rumdl = "0.4.2"
+
+[tasks.fmt]
+description = "Format Go code and the example's OpenTofu files."
+run = [
+  "golangci-lint fmt",
+  "tofu fmt -recursive examples/multi-env/apps",
+]
+
+[tasks."lint:go"]
+description = "Lint and check the formatting of Go code."
+run = "golangci-lint run"
+
+[tasks."lint:actions"]
+description = "Lint the GitHub Actions workflows."
+run = [
+  "actionlint",
+  "zizmor --offline --min-severity=low .github/workflows",
+]
+
+[tasks."lint:markdown"]
+description = "Lint Markdown files."
+run = "rumdl check"
+
+[tasks."lint:typos"]
+description = "Check spelling in code and documentation."
+run = "typos"
+
+[tasks."lint:tofu"]
+description = "Check the formatting of the example apps and validate them."
+run = "tofu fmt -check -recursive examples/multi-env/apps && scripts/validate-apps.sh"
+
+[tasks.lint]
+description = "Run every linter."
+depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu"]
+
+[tasks.test]
+description = "Run the Go tests with the race detector."
+run = "go test -race ./..."
+
+[tasks."check:example"]
+description = "Check that the example's committed generated files are up to date."
+run = "go run ./cmd/opencurdle check --dir examples/multi-env"
+
+[tasks."docs:build"]
+description = "Build the documentation site, which also checks its links."
+dir = "docs"
+run = ["npm ci --no-audit --no-fund", "npm run build"]
+
+[tasks.ci]
+description = "Run every check that CI runs."
+depends = ["lint", "test", "check:example", "docs:build"]

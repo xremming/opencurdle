@@ -12,8 +12,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
-	"github.com/xremming/opencurdle/internal/config"
 	"github.com/zclconf/go-cty/cty"
+
+	"github.com/xremming/opencurdle/internal/config"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files from the current output")

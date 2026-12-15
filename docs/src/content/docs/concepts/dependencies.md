@@ -117,8 +117,9 @@ them.
 opencurdle does not pass values between stacks. A stack that needs another
 stack's outputs reads them from its state with a `terraform_remote_state`
 data source: inside its app, or in an [OpenTofu file in its
-folder](/concepts/stack-files/) when it has no app. The other stack re-exports the outputs through its
-app's [`outputs`](/concepts/apps/#outputs) block.
+folder](/concepts/stack-files/) when it has no app. The other stack
+re-exports the outputs through its app's [`outputs`](/concepts/apps/#outputs)
+block.
 
 This keeps every stack folder usable with plain OpenTofu.
 

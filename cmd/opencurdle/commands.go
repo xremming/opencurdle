@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/hashicorp/hcl/v2"
+
 	"github.com/xremming/opencurdle/internal/config"
 	"github.com/xremming/opencurdle/internal/graph"
 	"github.com/xremming/opencurdle/internal/render"

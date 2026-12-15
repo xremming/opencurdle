@@ -14,8 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xremming/opencurdle/internal/config"
 	"github.com/zclconf/go-cty/cty"
+
+	"github.com/xremming/opencurdle/internal/config"
 )
 
 // Action is the OpenTofu command to run in each stack folder.

@@ -1,0 +1,3 @@
+[default.extend-words]
+# An app is a complete, applyable unit: one that tofu apply can deploy.
+applyable = "applyable"

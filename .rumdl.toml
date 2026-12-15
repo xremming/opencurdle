@@ -1,0 +1,10 @@
+# Markdown lint settings for the READMEs, the contributing guide and the
+# documentation site.
+
+[global]
+line-length = 80
+
+[MD013]
+# Code blocks show real command output and generated files, which cannot be
+# wrapped.
+code-blocks = false

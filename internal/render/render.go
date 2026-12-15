@@ -16,8 +16,9 @@ import (
 
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
-	"github.com/xremming/opencurdle/internal/config"
 	"github.com/zclconf/go-cty/cty"
+
+	"github.com/xremming/opencurdle/internal/config"
 )
 
 // The files opencurdle owns in every stack folder. Any other file in a stack
@@ -398,7 +399,7 @@ func (r *renderer) convertString(s string, template, fromSecret bool) (any, erro
 	for i, part := range parts {
 		if part.Secret != "" {
 			r.secrets[part.Secret] = true
-			out.WriteString(fmt.Sprintf("${var.%s}", part.Secret))
+			fmt.Fprintf(&out, "${var.%s}", part.Secret)
 			continue
 		}
 

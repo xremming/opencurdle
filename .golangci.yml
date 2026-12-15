@@ -1,0 +1,44 @@
+version: "2"
+
+linters:
+  # The standard set (errcheck, govet, ineffassign, staticcheck, unused) plus
+  # linters that catch real mistakes without dictating style.
+  default: standard
+  enable:
+    - errorlint
+    - gocritic
+    - intrange
+    - misspell
+    - modernize
+    - nolintlint
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        # Every package is internal or a command, so doc comments on each
+        # exported name would mostly repeat the name.
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      module-path: github.com/xremming/opencurdle
+    goimports:
+      local-prefixes:
+        - github.com/xremming/opencurdle

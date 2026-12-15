@@ -1,12 +1,14 @@
 package main
 
 import (
-	"fmt"
 	"math/big"
+	"strconv"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
-	"github.com/xremming/opencurdle/internal/config"
 	"github.com/zclconf/go-cty/cty"
+
+	"github.com/xremming/opencurdle/internal/config"
 )
 
 // inspectConfig converts a configuration into plain values for printing.
@@ -103,10 +105,11 @@ func plainBody(body *config.Body) map[string]any {
 
 	out := plainMap(body.Attributes)
 	for _, block := range body.Blocks {
-		key := block.Type
+		parts := []string{block.Type}
 		for _, label := range block.Labels {
-			key += fmt.Sprintf(" %q", label)
+			parts = append(parts, strconv.Quote(label))
 		}
+		key := strings.Join(parts, " ")
 		blocks, _ := out[key].([]any)
 		out[key] = append(blocks, plainBody(block.Body))
 	}

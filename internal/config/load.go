@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -233,9 +234,7 @@ func (st *state) globalContext(extra map[string]cty.Value) *hcl.EvalContext {
 		"local": cty.ObjectVal(st.locals),
 		"data":  st.dataValue(),
 	}
-	for name, val := range extra {
-		vars[name] = val
-	}
+	maps.Copy(vars, extra)
 
 	return &hcl.EvalContext{Variables: vars, Functions: st.funcs}
 }

@@ -514,7 +514,7 @@ func (ev *instanceEval) evalAppProviders(attr *hcl.Attribute, inst *Instance) ma
 	// map passes no providers at all, while nil inherits the defaults.
 	out := map[string]string{}
 	ty := val.Type()
-	if val.IsMarked() || !val.IsKnown() || val.IsNull() || !(ty.IsObjectType() || ty.IsMapType()) {
+	if val.IsMarked() || !val.IsKnown() || val.IsNull() || (!ty.IsObjectType() && !ty.IsMapType()) {
 		ev.errorf(attr.Expr.Range().Ptr(), "Invalid value",
 			"The app's providers must be a map from provider addresses in the app module, such as \"aws.src\", to providers of the stack, such as provider.aws.us_east_1.")
 		return out

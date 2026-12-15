@@ -29,6 +29,7 @@ stops at the first one that has one of these:
 
 - **`opencurdle.hcl`**: the folder is the configuration. The other `.hcl`
   files next to it belong to the configuration too.
+
 - **`.opencurdle`** or **`.config/opencurdle.hcl`**: a pointer to the
   configuration, usually at the root of a repository whose configuration is
   in a subfolder:
@@ -141,9 +142,11 @@ These commands run OpenTofu in the folders of the selected stack instances:
 
 1. The generated files of the selected instances are written, so OpenTofu
    always runs the current configuration.
+
 2. Every secret the selected instances need is read. If one cannot be read,
    nothing runs. See [When secrets are
    read](/concepts/providers-and-secrets/#when-secrets-are-read).
+
 3. The instances run one at a time, in run order:
 
    | Command | Runs in each stack folder |

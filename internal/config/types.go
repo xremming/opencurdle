@@ -253,15 +253,15 @@ func SplitSecretPlaceholders(s string) ([]StringPart, bool) {
 			break
 		}
 		rest := s[start+len(secretPlaceholderPrefix):]
-		end := strings.Index(rest, secretPlaceholderSuffix)
-		if end < 0 {
+		before, after, ok := strings.Cut(rest, secretPlaceholderSuffix)
+		if !ok {
 			return nil, true
 		}
 		if start > 0 {
 			parts = append(parts, StringPart{Text: s[:start]})
 		}
-		parts = append(parts, StringPart{Secret: rest[:end]})
-		s = rest[end+len(secretPlaceholderSuffix):]
+		parts = append(parts, StringPart{Secret: before})
+		s = after
 	}
 	if s != "" {
 		parts = append(parts, StringPart{Text: s})

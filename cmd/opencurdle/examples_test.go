@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
 	"github.com/xremming/opencurdle/internal/config"
 	"github.com/xremming/opencurdle/internal/jsondiff"
 	"github.com/xremming/opencurdle/internal/render"

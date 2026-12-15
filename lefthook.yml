@@ -1,0 +1,35 @@
+# Git hooks. Every command runs a task from mise.toml, the same task that CI
+# runs, so a commit that passes the hooks passes CI. Install them with
+# `lefthook install`.
+
+pre-commit:
+  parallel: true
+  commands:
+    go:
+      glob: "*.go"
+      run: mise run lint:go
+    actions:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: mise run lint:actions
+    markdown:
+      glob: "*.{md,mdx}"
+      run: mise run lint:markdown
+    typos:
+      run: mise run lint:typos
+    tofu-fmt:
+      glob: "examples/**/*.tf"
+      run: tofu fmt -check -recursive examples/multi-env/apps
+    example:
+      glob: "{*.go,examples/**}"
+      run: mise run check:example
+
+pre-push:
+  parallel: true
+  commands:
+    test:
+      run: mise run test
+    tofu:
+      run: mise run lint:tofu
+    docs:
+      glob: "docs/**"
+      run: mise run docs:build
