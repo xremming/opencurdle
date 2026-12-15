@@ -3,477 +3,233 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
-	"path"
-	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
-	"github.com/hashicorp/hcl/v2"
+	"github.com/spf13/cobra"
 	"github.com/xremming/opencurdle/internal/config"
-	"github.com/xremming/opencurdle/internal/graph"
-	"github.com/xremming/opencurdle/internal/render"
 	"github.com/xremming/opencurdle/internal/runner"
-	"github.com/xremming/opencurdle/internal/textdiff"
 )
 
-const usage = `Usage: opencurdle <command> [flags] [filters]
+const rootLong = `opencurdle generates OpenTofu root configurations for every stack in every
+env from an HCL configuration, and runs OpenTofu for them in dependency order.
 
-Commands:
-  generate  Write the OpenTofu files of every stack instance into the stacks
-            folder.
-  check     Compare the generated files with the stacks folder without
-            writing anything, and exit with status 1 if they differ.
-  graph     Print the dependencies between stack instances in Graphviz's DOT
-            language. With filters, the selected instances are highlighted.
-  list      Print the selected stack instances in the order they run.
-  init      Run "tofu init" for the selected stack instances.
-  plan      Run "tofu init" and "tofu plan" for the selected stack instances.
-  apply     Run "tofu init" and "tofu apply" for the selected stack instances.
-  inspect   Print the evaluated stack instances as JSON.
+Every generated stack folder is plain OpenTofu and works without opencurdle.`
 
-Flags:
-  -dir DIR        Load the configuration in DIR instead of the current folder.
-  -with-deps      Also select every dependency of the selected instances.
-  -auto-approve   Apply without asking for approval in every stack (apply
-                  only).
+const filtersHelp = `
+Filters select stack instances: "prod/" selects every stack in the prod env,
+"/api" the api stack in every env, and "prod/api" one instance. Without
+filters every instance is selected. Dependencies of the selection are added
+when their stack sets include_with_dependents, or all of them with
+--with-deps.`
 
-Filters select stack instances for graph, list, init, plan and apply: "prod/"
-selects every stack in the prod env, "/api" the api stack in every env, and
-"prod/api" one instance. Without filters every instance is selected.
-Dependencies of the selection are added when their stack sets
-include_with_dependents.
+const runHelp = filtersHelp + `
 
-Init, plan and apply first update the generated files of the selected
-instances. They run OpenTofu from the OPENCURDLE_TOFU environment variable,
-or "tofu" from PATH, and stop at the first stack that fails. Secrets are read
-before OpenTofu starts; a secret already set in the environment as
-TF_VAR_<name>, or as the provider environment variable that uses it, is not
-read again.
-`
+The generated files of the selected instances are updated first. OpenTofu
+comes from the OPENCURDLE_TOFU environment variable, or "tofu" from PATH, and
+the run stops at the first stack that fails. Secrets are read before OpenTofu
+starts; a secret already set in the environment as TF_VAR_<name>, or as the
+provider environment variable that uses it, is not read again.`
 
-// options holds the parsed arguments of a command.
-type options struct {
-	dir         string
-	withDeps    bool
-	autoApprove bool
-	filters     []string
-
-	stdin          io.Reader
-	stdout, stderr io.Writer
+// exitError carries the exit status of a command that has already printed
+// why it failed.
+type exitError struct {
+	code int
 }
 
-type command struct {
-	run func(opts *options) int
-
-	// selects is true for commands that take filters and -with-deps.
-	selects bool
-
-	// approves is true for commands that take -auto-approve.
-	approves bool
+func (e *exitError) Error() string {
+	return fmt.Sprintf("exit status %d", e.code)
 }
 
-var commands = map[string]command{
-	"generate": {run: generate},
-	"check":    {run: check},
-	"graph":    {run: graphCommand, selects: true},
-	"list":     {run: list, selects: true},
-	"init":     {run: runAction(runner.Init), selects: true},
-	"plan":     {run: runAction(runner.Plan), selects: true},
-	"apply":    {run: runAction(runner.Apply), selects: true, approves: true},
-	"inspect":  {run: inspect},
+func exitCode(code int) error {
+	if code == 0 {
+		return nil
+	}
+
+	return &exitError{code: code}
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
-		return 2
-	}
+// run executes the command line in args and returns the exit status: 0 on
+// success, 1 when a command fails and 2 for invalid usage.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	root := newRootCommand(stdin)
+	root.SetArgs(args)
+	root.SetIn(stdin)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
 
-	switch args[0] {
-	case "help", "-h", "-help", "--help":
-		fmt.Fprint(stdout, usage)
+	err := root.Execute()
+	var exit *exitError
+	switch {
+	case err == nil:
 		return 0
-	}
-
-	cmd, ok := commands[args[0]]
-	if !ok {
-		fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
+	case errors.As(err, &exit):
+		return exit.code
+	default:
+		fmt.Fprintf(stderr, "%s.\nRun \"opencurdle --help\" for usage.\n", capitalize(err.Error()))
 		return 2
 	}
-
-	opts := &options{stdin: os.Stdin, stdout: stdout, stderr: stderr}
-	err := parseArgs(args[0], args[1:], cmd, opts)
-	if errors.Is(err, flag.ErrHelp) {
-		fmt.Fprint(stdout, usage)
-		return 0
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "%s.\n\n%s", capitalize(err.Error()), usage)
-		return 2
-	}
-
-	return cmd.run(opts)
 }
 
-// parseArgs parses flags and filters. Unlike the flag package on its own, it
-// accepts flags after filters, as in "opencurdle list prod/ -with-deps".
-func parseArgs(name string, args []string, cmd command, opts *options) error {
-	flags := flag.NewFlagSet(name, flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	flags.StringVar(&opts.dir, "dir", ".", "")
-	if cmd.selects {
-		flags.BoolVar(&opts.withDeps, "with-deps", false, "")
-	}
-	if cmd.approves {
-		flags.BoolVar(&opts.autoApprove, "auto-approve", false, "")
-	}
+func newRootCommand(stdin io.Reader) *cobra.Command {
+	var dir string
 
-	// Everything after "--" is a filter, even when it looks like a flag.
-	var rest []string
-	if i := slices.Index(args, "--"); i >= 0 {
-		args, rest = args[:i], args[i+1:]
-	}
+	root := &cobra.Command{
+		Use:   "opencurdle",
+		Short: "Generate and run OpenTofu stacks from an HCL configuration",
+		Long:  rootLong,
 
-	for {
-		if err := flags.Parse(args); err != nil {
-			return err
+		// Commands print their own errors in full sentences, and usage is
+		// only shown when asked for.
+		SilenceErrors: true,
+		SilenceUsage:  true,
+	}
+	root.PersistentFlags().StringVarP(&dir, "dir", "d", ".", "load the configuration in `DIR`")
+	_ = root.MarkPersistentFlagDirname("dir")
+
+	// newOptions builds a command's options from its flags and arguments.
+	// Flags a command does not define read as false.
+	newOptions := func(cmd *cobra.Command, args []string) *options {
+		withDeps, _ := cmd.Flags().GetBool("with-deps")
+		autoApprove, _ := cmd.Flags().GetBool("auto-approve")
+		return &options{
+			dir:         dir,
+			withDeps:    withDeps,
+			autoApprove: autoApprove,
+			filters:     args,
+			stdin:       stdin,
+			stdout:      cmd.OutOrStdout(),
+			stderr:      cmd.ErrOrStderr(),
 		}
-		if flags.NArg() == 0 {
-			break
-		}
-		opts.filters = append(opts.filters, flags.Arg(0))
-		args = flags.Args()[1:]
 	}
-	opts.filters = append(opts.filters, rest...)
 
-	if !cmd.selects && len(opts.filters) > 0 {
-		return fmt.Errorf("%s takes no filters, but got %q", name, opts.filters)
+	plain := func(use, short, long string, run func(*options) int) *cobra.Command {
+		return &cobra.Command{
+			Use:   use,
+			Short: short,
+			Long:  long,
+			Args:  noArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return exitCode(run(newOptions(cmd, args)))
+			},
+		}
+	}
+
+	selecting := func(use, short, long string, run func(*options) int) *cobra.Command {
+		cmd := plain(use+" [filters]", short, long, run)
+		cmd.Args = cobra.ArbitraryArgs
+		cmd.ValidArgsFunction = completeFilters(&dir)
+		cmd.Flags().Bool("with-deps", false, "also select every dependency of the selected instances")
+		return cmd
+	}
+
+	apply := selecting("apply",
+		`Run "tofu init" and "tofu apply" for the selected stack instances`,
+		`Run "tofu init" and "tofu apply" for the selected stack instances, in
+dependency order. OpenTofu asks for approval in every stack unless
+--auto-approve is given.
+`+runHelp,
+		runAction(runner.Apply))
+	apply.Flags().Bool("auto-approve", false, "apply without asking for approval in every stack")
+
+	root.AddCommand(
+		plain("generate",
+			"Write the OpenTofu files of every stack instance",
+			"Write the OpenTofu files of every stack instance into the stacks folder.\nFiles whose content did not change are left untouched.",
+			generate),
+		plain("check",
+			"Check that the generated files are up to date",
+			"Compare the generated files with the stacks folder without writing anything,\nand exit with status 1 if any file differs or a folder matches no stack\ninstance.",
+			check),
+		selecting("graph",
+			"Print the dependencies between stack instances as DOT",
+			"Print the dependencies between stack instances in Graphviz's DOT language.\nWith filters, the selected instances are highlighted.\n"+filtersHelp,
+			graphCommand),
+		selecting("list",
+			"Print the selected stack instances in run order",
+			"Print the selected stack instances in the order they run, one per line.\n"+filtersHelp,
+			list),
+		selecting("init",
+			`Run "tofu init" for the selected stack instances`,
+			`Run "tofu init" for the selected stack instances, in dependency order.`+"\n"+runHelp,
+			runAction(runner.Init)),
+		selecting("plan",
+			`Run "tofu init" and "tofu plan" for the selected stack instances`,
+			`Run "tofu init" and "tofu plan" for the selected stack instances, in
+dependency order. Plans of stacks that depend on other selected stacks are
+based on the current state of those stacks, so they can change once those
+stacks are applied.
+`+runHelp,
+			runAction(runner.Plan)),
+		apply,
+		plain("inspect",
+			"Print the evaluated stack instances as JSON",
+			"Print the evaluated configuration and its stack instances as JSON.",
+			inspect),
+	)
+
+	return root
+}
+
+// noArgs rejects arguments with a clearer message than cobra.NoArgs, which
+// reports them as unknown subcommands.
+func noArgs(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("%s takes no arguments, but got %q", cmd.Name(), args)
 	}
 
 	return nil
 }
 
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-// load loads the configuration and prints its diagnostics. It returns nil
-// when the configuration has errors. The returned function prints later
-// diagnostics with the configuration's source.
-func load(opts *options) (*config.Config, func(hcl.Diagnostics)) {
-	loader := config.NewLoader()
-	printDiags := func(diags hcl.Diagnostics) {
-		if len(diags) == 0 {
-			return
-		}
-		writer := hcl.NewDiagnosticTextWriter(opts.stderr, loader.Files(), 100, false)
-		if err := writer.WriteDiagnostics(diags); err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to write diagnostics: %s.\n", err)
-		}
-	}
-
-	cfg, diags := loader.LoadDir(opts.dir)
-	printDiags(diags)
-	if diags.HasErrors() {
-		return nil, printDiags
-	}
-
-	return cfg, printDiags
-}
-
-// loadAndRender loads the configuration in dir and renders its files. It
-// returns a nil configuration after printing the reason when either fails.
-func loadAndRender(opts *options) (*config.Config, []render.File) {
-	cfg, _ := load(opts)
-	if cfg == nil {
-		return nil, nil
-	}
-
-	files, err := render.Render(cfg)
-	if err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to generate the stacks:\n%s\n", err)
-		return nil, nil
-	}
-
-	return cfg, files
-}
-
-func generate(opts *options) int {
-	stdout, stderr := opts.stdout, opts.stderr
-	cfg, files := loadAndRender(opts)
-	if cfg == nil {
-		return 1
-	}
-
-	changed, err := render.Write(cfg.StacksDir, files)
-	for _, path := range changed {
-		fmt.Fprintf(stdout, "Wrote %s.\n", stackPath(cfg, path))
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "Failed to write the stacks: %s.\n", err)
-		return 1
-	}
-
-	// Leftover folders are only reported: deleting them is not safe to do
-	// implicitly, because their state may still hold resources.
-	orphans, err := render.Orphans(cfg.StacksDir, files)
-	if err != nil {
-		fmt.Fprintf(stderr, "Failed to look for leftover stack folders: %s.\n", err)
-		return 1
-	}
-	for _, orphan := range orphans {
-		fmt.Fprintf(stderr, "Warning: %s was generated by opencurdle but matches no stack instance.\n", stackPath(cfg, orphan))
-	}
-
-	fmt.Fprintf(stdout, "Generated %s into %s; %d of %s changed.\n",
-		plural(len(cfg.Instances), "stack instance"), displayPath(cfg.StacksDir),
-		len(changed), plural(len(files), "file"))
-
-	return 0
-}
-
-func check(opts *options) int {
-	stdout, stderr := opts.stdout, opts.stderr
-	cfg, files := loadAndRender(opts)
-	if cfg == nil {
-		return 1
-	}
-
-	changes, err := render.Compare(cfg.StacksDir, files)
-	if err != nil {
-		fmt.Fprintf(stderr, "Failed to read the stacks: %s.\n", err)
-		return 1
-	}
-	orphans, err := render.Orphans(cfg.StacksDir, files)
-	if err != nil {
-		fmt.Fprintf(stderr, "Failed to look for leftover stack folders: %s.\n", err)
-		return 1
-	}
-
-	if len(changes) == 0 && len(orphans) == 0 {
-		fmt.Fprintf(stdout, "All %s in %s are up to date.\n", plural(len(files), "generated file"), displayPath(cfg.StacksDir))
-		return 0
-	}
-
-	for _, change := range changes {
-		path := stackPath(cfg, change.File.Path)
-		oldName := path
-		if change.Old == nil {
-			fmt.Fprintf(stdout, "%s is missing.\n", path)
-			oldName = "/dev/null"
-		} else {
-			fmt.Fprintf(stdout, "%s is out of date.\n", path)
-		}
-		fmt.Fprint(stdout, textdiff.Unified(oldName, path+" (generated)", string(change.Old), string(change.File.Content)))
-		fmt.Fprintln(stdout)
-	}
-	for _, orphan := range orphans {
-		fmt.Fprintf(stdout, "%s was generated by opencurdle but matches no stack instance.\n", stackPath(cfg, orphan))
-	}
-
-	var problems []string
-	if len(changes) > 0 {
-		problems = append(problems, fmt.Sprintf("%s out of date", plural(len(changes), "generated file")))
-	}
-	if len(orphans) > 0 {
-		problems = append(problems, fmt.Sprintf("%s without a stack instance", plural(len(orphans), "folder")))
-	}
-	fmt.Fprintf(stderr, "Found %s. Run \"opencurdle generate\" to update the files, and remove leftover folders once their state is destroyed or moved.\n",
-		strings.Join(problems, " and "))
-
-	return 1
-}
-
-// loadGraph loads the configuration, builds its graph and selects the
-// instances matching the filters. It returns a nil graph after printing the
-// reason when any step fails.
-func loadGraph(opts *options) (*config.Config, *graph.Graph, []string) {
-	cfg, printDiags := load(opts)
-	if cfg == nil {
-		return nil, nil, nil
-	}
-
-	g, diags := graph.Build(cfg)
-	printDiags(diags)
-	if diags.HasErrors() {
-		return nil, nil, nil
-	}
-
-	var filters []graph.Filter
-	for _, arg := range opts.filters {
-		filter, err := graph.ParseFilter(arg)
-		if err != nil {
-			fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
-			return nil, nil, nil
-		}
-		filters = append(filters, filter)
-	}
-
-	selected, err := g.Select(filters, opts.withDeps)
-	if err != nil {
-		fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
-		return nil, nil, nil
-	}
-
-	return cfg, g, selected
-}
-
-func graphCommand(opts *options) int {
-	_, g, selected := loadGraph(opts)
-	if g == nil {
-		return 1
-	}
-
-	// Without filters everything is selected, which highlighting would not
-	// make any clearer.
-	if len(opts.filters) == 0 {
-		selected = nil
-	}
-	if err := g.WriteDOT(opts.stdout, selected); err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to write the graph: %s.\n", err)
-		return 1
-	}
-
-	return 0
-}
-
-func list(opts *options) int {
-	_, g, selected := loadGraph(opts)
-	if g == nil {
-		return 1
-	}
-
-	for _, id := range selected {
-		fmt.Fprintln(opts.stdout, id)
-	}
-
-	return 0
-}
-
-// runAction returns a command that runs OpenTofu for the selected instances.
-func runAction(action runner.Action) func(opts *options) int {
-	return func(opts *options) int {
-		cfg, g, selected := loadGraph(opts)
-		if g == nil {
-			return 1
+// completeFilters completes filters from the configuration in the folder of
+// the --dir flag: "env/" for every env, "/stack" for every stack and the ID of
+// every instance.
+func completeFilters(dir *string) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		// Completion must stay quiet, so diagnostics are dropped and a broken
+		// configuration simply offers nothing.
+		cfg, diags := config.NewLoader().LoadDir(*dir)
+		if diags.HasErrors() || cfg == nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
-		files, err := render.Render(cfg)
-		if err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to generate the stacks:\n%s\n", err)
-			return 1
+		var candidates []string
+		seen := map[string]bool{}
+		add := func(c string) {
+			if !seen[c] && !slices.Contains(args, c) && strings.HasPrefix(c, toComplete) {
+				seen[c] = true
+				candidates = append(candidates, c)
+			}
+		}
+		for _, inst := range cfg.Instances {
+			add(inst.Env + "/")
+			add("/" + inst.Name)
 		}
 
-		// Only the selected stacks are updated, so that a run never touches
-		// the files of stacks it does not run.
-		dirs := map[string]bool{}
-		instances := make([]*config.Instance, 0, len(selected))
-		for _, id := range selected {
-			inst := g.Instance(id)
-			dirs[inst.Dir] = true
-			instances = append(instances, inst)
+		// Instance IDs are offered once an env is typed, so that the first
+		// completion stays short.
+		if strings.Contains(toComplete, "/") && !strings.HasPrefix(toComplete, "/") {
+			for _, inst := range cfg.Instances {
+				add(inst.ID)
+			}
 		}
-		files = slices.DeleteFunc(files, func(f render.File) bool { return !dirs[path.Dir(f.Path)] })
+		slices.Sort(candidates)
 
-		changed, err := render.Write(cfg.StacksDir, files)
-		for _, p := range changed {
-			fmt.Fprintf(opts.stdout, "Wrote %s.\n", stackPath(cfg, p))
-		}
-		if err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to write the stacks: %s.\n", err)
-			return 1
+		// After "env/" the user usually goes on to name a stack, so no space
+		// follows while every candidate is an env.
+		directive := cobra.ShellCompDirectiveNoFileComp
+		if len(candidates) > 0 && !slices.ContainsFunc(candidates, func(c string) bool { return !strings.HasSuffix(c, "/") }) {
+			directive |= cobra.ShellCompDirectiveNoSpace
 		}
 
-		tofu := os.Getenv("OPENCURDLE_TOFU")
-		if tofu == "" {
-			tofu = "tofu"
-		}
-
-		// Signals are handled by the runner, which stops between steps and
-		// forwards them to OpenTofu where needed, instead of opencurdle exiting
-		// while OpenTofu holds state locks.
-		sigs := make(chan os.Signal, 1)
-		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(sigs)
-
-		err = runner.Run(context.Background(), cfg, instances, action, runner.Options{
-			Signals:     sigs,
-			Tofu:        tofu,
-			AutoApprove: opts.autoApprove,
-			Environ:     os.Environ(),
-			Stdin:       opts.stdin,
-			Stdout:      opts.stdout,
-			Stderr:      opts.stderr,
-			Display:     displayPath,
-		})
-		if err != nil {
-			fmt.Fprintf(opts.stderr, "\nThe run failed: %s.\n", err)
-			return 1
-		}
-
-		fmt.Fprintf(opts.stdout, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
-
-		return 0
+		return candidates, directive
 	}
-}
-
-func inspect(opts *options) int {
-	cfg, _ := load(opts)
-	if cfg == nil {
-		return 1
-	}
-
-	encoder := json.NewEncoder(opts.stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(inspectConfig(cfg)); err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to write the configuration: %s.\n", err)
-		return 1
-	}
-
-	return 0
-}
-
-// stackPath turns a path relative to the stacks folder into one for display.
-func stackPath(cfg *config.Config, rel string) string {
-	return displayPath(filepath.Join(cfg.StacksDir, filepath.FromSlash(rel)))
-}
-
-// displayPath shortens an absolute path to one relative to the working
-// directory when it is inside it, which keeps CI logs readable.
-func displayPath(path string) string {
-	wd, err := os.Getwd()
-	if err != nil {
-		return path
-	}
-	rel, err := filepath.Rel(wd, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return path
-	}
-
-	return rel
-}
-
-func plural(n int, noun string) string {
-	if n == 1 {
-		return fmt.Sprintf("1 %s", noun)
-	}
-
-	return fmt.Sprintf("%d %ss", n, noun)
 }
