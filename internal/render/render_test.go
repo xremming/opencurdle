@@ -497,3 +497,68 @@ stack "app" {
 		t.Errorf("error = %q", err)
 	}
 }
+
+func TestCompare(t *testing.T) {
+	dir := t.TempDir()
+	files := []File{
+		{Path: "a/config.tf.json", Content: []byte("same\n")},
+		{Path: "b/config.tf.json", Content: []byte("new\n")},
+		{Path: "c/config.tf.json", Content: []byte("missing\n")},
+	}
+	if _, err := Write(dir, files[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b", "config.tf.json"), []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	changes, err := Compare(dir, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Change{
+		{File: files[1], Old: []byte("old\n")},
+		{File: files[2]},
+	}
+	if diff := cmp.Diff(want, changes); diff != "" {
+		t.Errorf("Compare (-want +got):\n%s", diff)
+	}
+}
+
+func TestOrphans(t *testing.T) {
+	dir := t.TempDir()
+	generated, err := encode(map[string]any{"//": generatedComment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel string, content []byte) {
+		t.Helper()
+		target := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("dev/app/config.tf.json", generated)
+	write("dev/old/config.tf.json", generated)
+	write("removed_stack/config.tf.json", generated)
+	write("hand-written/config.tf.json", []byte(`{"terraform": {}}`))
+	write("not-json/config.tf.json", []byte("not json"))
+	write("dev/app/.terraform/modules/x/config.tf.json", generated)
+
+	files := []File{{Path: "dev/app/config.tf.json", Content: generated}}
+	orphans, err := Orphans(dir, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"dev/old", "removed_stack"}, orphans); diff != "" {
+		t.Errorf("Orphans (-want +got):\n%s", diff)
+	}
+
+	if orphans, err := Orphans(filepath.Join(dir, "does-not-exist"), files); err != nil || len(orphans) != 0 {
+		t.Errorf("Orphans of a missing folder = %v, %v", orphans, err)
+	}
+}
