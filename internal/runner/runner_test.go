@@ -58,7 +58,7 @@ func newHarness(t *testing.T, src string, extraEnv ...string) *harness {
 	secrets := h.writeScript("secrets", fakeSecrets)
 
 	src = strings.ReplaceAll(src, "SECRETS", secrets)
-	if err := os.WriteFile(filepath.Join(dir, "main.hcl"), []byte(src), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

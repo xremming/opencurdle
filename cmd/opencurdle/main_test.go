@@ -103,7 +103,7 @@ func TestCheckReportsDifferences(t *testing.T) {
 
 func TestCheckConfigurationErrors(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.hcl"), []byte("stack \"x\" {}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte("stack \"x\" {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,7 +179,7 @@ stack "b" {
   needs = [stacks.a]
 }
 `
-	if err := os.WriteFile(filepath.Join(dir, "main.hcl"), []byte(src), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -266,4 +266,63 @@ func TestNoArgsMessage(t *testing.T) {
 	if code != 2 || !strings.Contains(stderr, `Check takes no arguments, but got ["extra"].`) {
 		t.Errorf("check extra: code %d, stderr %q", code, stderr)
 	}
+}
+
+// Without --dir, commands find the configuration from anywhere in the
+// repository, as in the layout the documentation recommends.
+func TestFindConfigurationFromSubfolders(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		".opencurdle": `dir = "infra"`,
+		"infra/opencurdle.hcl": `env "dev" {}
+env "prod" {}
+stack "api" { envs = [envs.dev, envs.prod] }
+`,
+	}
+	for _, d := range []string{".git", "src/deep", "infra/apps"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, wd := range []string{".", "infra", "infra/apps", "src/deep"} {
+		t.Run(wd, func(t *testing.T) {
+			t.Chdir(filepath.Join(root, wd))
+
+			code, stdout, stderr := runCommand(t, "list", "prod/")
+			if code != 0 || strings.TrimSpace(stdout) != "prod/api" {
+				t.Errorf("list: code %d, stdout %q, stderr %q", code, stdout, stderr)
+			}
+
+			code, stdout, _ = runCommand(t, "__complete", "list", "")
+			if code != 0 || !strings.Contains(stdout, "prod/\n") {
+				t.Errorf("completion: code %d, stdout %q", code, stdout)
+			}
+		})
+	}
+
+	t.Run("environment variable", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("OPENCURDLE_DIR", filepath.Join(root, "infra"))
+		if code, stdout, stderr := runCommand(t, "list", "dev/"); code != 0 || strings.TrimSpace(stdout) != "dev/api" {
+			t.Errorf("list: code %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+	})
+
+	t.Run("nothing found", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		code, _, stderr := runCommand(t, "list")
+		if code != 1 || !strings.Contains(stderr, "No configuration found") {
+			t.Errorf("list: code %d, stderr %q", code, stderr)
+		}
+	})
 }

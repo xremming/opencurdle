@@ -20,8 +20,9 @@ on your `PATH`, or its path in the `OPENCURDLE_TOFU` environment variable.
 
 ## Write a configuration
 
-A configuration is a folder of `.hcl` files. opencurdle reads every `.hcl` file
-directly in the folder, in any split you like. Create `infra/opencurdle.hcl`:
+A configuration is a folder of `.hcl` files with an `opencurdle.hcl` among
+them. opencurdle reads every `.hcl` file directly in the folder, in any split
+you like. Create `infra/opencurdle.hcl`:
 
 ```hcl
 opentofu {
@@ -101,7 +102,7 @@ What this says:
 
 ## Generate
 
-From the `infra` folder:
+From the `infra` folder, or any folder inside it:
 
 ```console
 $ opencurdle generate
@@ -111,6 +112,15 @@ Wrote stacks/prod_network/config.tf.json.
 Wrote stacks/prod_network/variables.auto.tfvars.json.
 Generated 2 stack instances into stacks; 4 of 4 files changed.
 ```
+
+To run opencurdle from anywhere else in the repository too, add a
+`.opencurdle` file at the repository root that points to the configuration:
+
+```hcl
+dir = "infra"
+```
+
+See [Finding the configuration](/reference/cli/#finding-the-configuration).
 
 Every stack instance gets a folder. `stacks/prod_network/config.tf.json` is
 plain OpenTofu configuration in JSON syntax:

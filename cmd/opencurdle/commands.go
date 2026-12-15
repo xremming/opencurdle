@@ -47,13 +47,44 @@ func load(opts *options) (*config.Config, func(hcl.Diagnostics)) {
 		}
 	}
 
-	cfg, diags := loader.LoadDir(opts.dir)
+	dir, diags := configDir(loader, opts.dir)
+	if diags.HasErrors() {
+		printDiags(diags)
+		return nil, printDiags
+	}
+	cfg, loadDiags := loader.LoadDir(dir)
+	diags = append(diags, loadDiags...)
 	printDiags(diags)
 	if diags.HasErrors() {
 		return nil, printDiags
 	}
 
 	return cfg, printDiags
+}
+
+// configDir returns the configuration folder: the --dir flag, then the
+// OPENCURDLE_DIR environment variable, then the result of searching upwards
+// from the working directory. A found folder is relative to the working
+// directory, so that file names in diagnostics stay short.
+func configDir(loader *config.Loader, flag string) (string, hcl.Diagnostics) {
+	if flag != "" {
+		return flag, nil
+	}
+	if env := os.Getenv("OPENCURDLE_DIR"); env != "" {
+		return env, nil
+	}
+
+	found, diags := loader.FindDir(".")
+	if diags.HasErrors() {
+		return "", diags
+	}
+	if wd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(wd, found); err == nil {
+			return rel, diags
+		}
+	}
+
+	return found, diags
 }
 
 // loadAndRender loads the configuration in dir and renders its files. It
@@ -314,18 +345,47 @@ func stackPath(cfg *config.Config, rel string) string {
 }
 
 // displayPath shortens an absolute path to one relative to the working
-// directory when it is inside it, which keeps CI logs readable.
+// directory when it is inside it, or inside the same repository, which keeps
+// CI logs readable. Other paths stay absolute, since a long chain of parent
+// folders would be harder to read.
 func displayPath(path string) string {
 	wd, err := os.Getwd()
 	if err != nil {
 		return path
 	}
 	rel, err := filepath.Rel(wd, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil {
 		return path
 	}
+	if !isOutside(rel) {
+		return rel
+	}
+	if root := repositoryRoot(wd); root != "" {
+		if inRepo, err := filepath.Rel(root, path); err == nil && !isOutside(inRepo) {
+			return rel
+		}
+	}
 
-	return rel
+	return path
+}
+
+func isOutside(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// repositoryRoot returns the first folder from dir upwards with a .git entry,
+// or an empty string outside a repository.
+func repositoryRoot(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 func plural(n int, noun string) string {

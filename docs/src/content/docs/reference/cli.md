@@ -14,7 +14,40 @@ of commands. `opencurdle <command> --help` describes one command.
 
 | Flag | Default | Description |
 |---|---|---|
-| `-d`, `--dir <path>` | `.` | The folder with the configuration. Every `.hcl` file directly in it is read; subfolders are not. |
+| `-d`, `--dir <path>` | found by searching | The folder with the configuration. Every `.hcl` file directly in it is read; subfolders are not. |
+
+## Finding the configuration
+
+The configuration folder is, in this order:
+
+1. the `--dir` flag;
+2. the `OPENCURDLE_DIR` environment variable;
+3. the first folder found by searching upwards from the current folder.
+
+The search looks at the current folder and then at each parent folder, and
+stops at the first one that has one of these:
+
+- **`opencurdle.hcl`**: the folder is the configuration. The other `.hcl`
+  files next to it belong to the configuration too.
+- **`.opencurdle`** or **`.config/opencurdle.hcl`**: a pointer to the
+  configuration, usually at the root of a repository whose configuration is
+  in a subfolder:
+
+  ```hcl
+  dir = "infra"
+  ```
+
+  `dir` is a literal path, relative to the folder that holds `.opencurdle` or
+  the `.config` folder. It must lead to a folder with `opencurdle.hcl`. A
+  folder can have only one of the two pointer files.
+
+The search stops at the root of the repository, the first folder with a
+`.git` entry, and at the root of the filesystem. With a pointer at the
+repository root, opencurdle works from every folder of the repository,
+including the generated stack folders. Shell completion uses the same search.
+
+Paths in the output, such as file names in errors, are relative to the
+current folder when they are inside it or inside the same repository.
 
 ## Exit codes
 
@@ -156,5 +189,6 @@ opencurdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 
 | Variable | Used by | Description |
 |---|---|---|
+| `OPENCURDLE_DIR` | every command | The configuration folder, when `--dir` is not given. See [Finding the configuration](#finding-the-configuration). |
 | `OPENCURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
 | `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |

@@ -737,7 +737,7 @@ stack "app" {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": tt.src})
+			cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": tt.src})
 			if cfg != nil {
 				t.Errorf("expected no config when there are errors")
 			}
@@ -760,7 +760,7 @@ stack "app" {
 
 func TestSharedLayerErrorsAreReportedOnce(t *testing.T) {
 	t.Run("structure", func(t *testing.T) {
-		_, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+		_, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `env "dev" {}
 env "prod" {}
 defaults {
   unknown = true
@@ -774,7 +774,7 @@ stack "b" { envs = [envs.dev, envs.prod] }
 	})
 
 	t.Run("evaluation", func(t *testing.T) {
-		_, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+		_, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `env "dev" {}
 env "prod" {}
 defaults {
   labels {
@@ -809,7 +809,7 @@ func TestLoadMultipleFiles(t *testing.T) {
 }
 
 func TestDuplicateStackFolderReportedOnce(t *testing.T) {
-	_, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "a" {}
+	_, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `env "a" {}
 env "b" {}
 env "c" {}
 defaults {
@@ -824,7 +824,7 @@ stack "app" { envs = [envs.a, envs.b, envs.c] }
 
 func TestLoadEdgeCases(t *testing.T) {
 	t.Run("local value through index syntax", func(t *testing.T) {
-		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `locals {
+		cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `locals {
   a = local["b"]
   b = "x"
 }
@@ -842,7 +842,7 @@ stack "app" {
 	})
 
 	t.Run("environment value marked as a whole", func(t *testing.T) {
-		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+		cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `env "dev" {}
 secret_source "vault" { command = ["vault"] }
 secret "s" {
   source = secret_source.vault
@@ -875,7 +875,7 @@ stack "app" {
 	})
 
 	t.Run("replaced backend attribute is not evaluated", func(t *testing.T) {
-		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+		cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `env "dev" {}
 defaults {
   backend "gcs" {
     bucket = params.bucket
@@ -898,7 +898,7 @@ stack "app" {
 	})
 
 	t.Run("repeated nested blocks replace the lower layer's", func(t *testing.T) {
-		cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+		cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `env "dev" {}
 defaults {
   backend "s3" {
     rule { n = 1 }
@@ -944,7 +944,7 @@ stack "app" {
 }
 
 func TestVariableBlocksMergeAcrossLayers(t *testing.T) {
-	cfg, diags, loader := loadSource(t, map[string]string{"main.hcl": `env "dev" {}
+	cfg, diags, loader := loadSource(t, map[string]string{"opencurdle.hcl": `env "dev" {}
 defaults {
   variable "x" {
     type        = list(string)

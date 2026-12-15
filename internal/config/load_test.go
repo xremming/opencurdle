@@ -310,7 +310,7 @@ func variableValues(vars map[string]*Variable) map[string]cty.Value {
 // the attributes that identify stacks or envs must not change what a
 // reference to the provider is.
 func TestProviderAliasesNamedLikeOtherKinds(t *testing.T) {
-	cfg, diags, _ := loadSource(t, map[string]string{"main.hcl": `
+	cfg, diags, _ := loadSource(t, map[string]string{"opencurdle.hcl": `
 env "dev" {}
 
 required_provider "aws" {

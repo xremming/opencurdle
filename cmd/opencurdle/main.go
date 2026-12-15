@@ -18,7 +18,12 @@ import (
 const rootLong = `opencurdle generates OpenTofu root configurations for every stack in every
 env from an HCL configuration, and runs OpenTofu for them in dependency order.
 
-Every generated stack folder is plain OpenTofu and works without opencurdle.`
+Every generated stack folder is plain OpenTofu and works without opencurdle.
+
+The configuration is the folder named by --dir or OPENCURDLE_DIR. Without
+either, opencurdle searches upwards from the current folder, up to the
+repository root, for a folder with opencurdle.hcl, or for a .opencurdle or
+.config/opencurdle.hcl file whose dir argument names the configuration folder.`
 
 const filtersHelp = `
 Filters select stack instances: "prod/" selects every stack in the prod env,
@@ -92,7 +97,7 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
-	root.PersistentFlags().StringVarP(&dir, "dir", "d", ".", "load the configuration in `DIR`")
+	root.PersistentFlags().StringVarP(&dir, "dir", "d", "", "load the configuration in `DIR` instead of searching for it")
 	_ = root.MarkPersistentFlagDirname("dir")
 
 	// newOptions builds a command's options from its flags and arguments.
@@ -189,14 +194,19 @@ func noArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// completeFilters completes filters from the configuration in the folder of
-// the --dir flag: "env/" for every env, "/stack" for every stack and the ID of
-// every instance.
+// completeFilters completes filters from the configuration that the other
+// commands would load: "env/" for every env, "/stack" for every stack and the
+// ID of every instance.
 func completeFilters(dir *string) cobra.CompletionFunc {
 	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		// Completion must stay quiet, so diagnostics are dropped and a broken
 		// configuration simply offers nothing.
-		cfg, diags := config.NewLoader().LoadDir(*dir)
+		loader := config.NewLoader()
+		configDir, diags := configDir(loader, *dir)
+		if diags.HasErrors() {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		cfg, diags := loader.LoadDir(configDir)
 		if diags.HasErrors() || cfg == nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
