@@ -18,9 +18,24 @@ cmp stdout want/list-api.txt
 curdle graph prod/
 cmp stdout want/graph.dot
 
+# JSON for programs: list marks the instances that only run as
+# dependencies, and graph lists every edge with its reason.
+curdle list --json prod/api
+cmp stdout want/list-prod-api.json
+
+curdle list --json --with-deps /database
+cmp stdout want/list-database-with-deps.json
+
+curdle graph --json prod/api
+cmp stdout want/graph.json
+
 ! curdle list staging/
 status 1
 stderr 'staging/'
+
+! curdle list --json staging/
+status 1
+! stdout .
 
 curdle validate
 stdout 'valid: 8 stack instances'
@@ -87,6 +102,273 @@ prod/api
 global/projects
 dev/api
 prod/api
+-- want/list-prod-api.json --
+[
+  {
+    "id": "global/projects",
+    "env": "global",
+    "stack": "projects",
+    "dir": "stacks/global_projects",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "prod/api",
+    "env": "prod",
+    "stack": "api",
+    "dir": "stacks/prod_api",
+    "selected": true,
+    "needs": [
+      "prod/database",
+      "global/dns"
+    ]
+  }
+]
+-- want/list-database-with-deps.json --
+[
+  {
+    "id": "global/dns",
+    "env": "global",
+    "stack": "dns",
+    "dir": "stacks/global_dns",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "global/projects",
+    "env": "global",
+    "stack": "projects",
+    "dir": "stacks/global_projects",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "dev/network",
+    "env": "dev",
+    "stack": "network",
+    "dir": "stacks/dev_network",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "dev/database",
+    "env": "dev",
+    "stack": "database",
+    "dir": "stacks/dev_database",
+    "selected": true,
+    "needs": [
+      "dev/network"
+    ]
+  },
+  {
+    "id": "dev/api",
+    "env": "dev",
+    "stack": "api",
+    "dir": "stacks/dev_api",
+    "selected": false,
+    "needs": [
+      "dev/database",
+      "global/dns"
+    ]
+  },
+  {
+    "id": "prod/network",
+    "env": "prod",
+    "stack": "network",
+    "dir": "stacks/prod_network",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "prod/database",
+    "env": "prod",
+    "stack": "database",
+    "dir": "stacks/prod_database",
+    "selected": true,
+    "needs": [
+      "prod/network"
+    ]
+  }
+]
+-- want/graph.json --
+{
+  "nodes": [
+    {
+      "id": "global/dns",
+      "env": "global",
+      "stack": "dns",
+      "dir": "stacks/global_dns",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "global/projects",
+      "env": "global",
+      "stack": "projects",
+      "dir": "stacks/global_projects",
+      "selected": false,
+      "included": true,
+      "include_with_dependents": true
+    },
+    {
+      "id": "dev/network",
+      "env": "dev",
+      "stack": "network",
+      "dir": "stacks/dev_network",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "dev/database",
+      "env": "dev",
+      "stack": "database",
+      "dir": "stacks/dev_database",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "dev/api",
+      "env": "dev",
+      "stack": "api",
+      "dir": "stacks/dev_api",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/network",
+      "env": "prod",
+      "stack": "network",
+      "dir": "stacks/prod_network",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/database",
+      "env": "prod",
+      "stack": "database",
+      "dir": "stacks/prod_database",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/api",
+      "env": "prod",
+      "stack": "api",
+      "dir": "stacks/prod_api",
+      "selected": true,
+      "included": true,
+      "include_with_dependents": false
+    }
+  ],
+  "edges": [
+    {
+      "from": "global/dns",
+      "to": "dev/network",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "dev/database",
+      "reason": "needs"
+    },
+    {
+      "from": "global/dns",
+      "to": "dev/database",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/database",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "dev/api",
+      "reason": "needs"
+    },
+    {
+      "from": "global/dns",
+      "to": "dev/api",
+      "reason": "needs"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/api",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/api",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "prod/network",
+      "to": "prod/database",
+      "reason": "needs"
+    },
+    {
+      "from": "dev/api",
+      "to": "prod/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "prod/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "prod/api",
+      "reason": "after"
+    },
+    {
+      "from": "global/dns",
+      "to": "prod/api",
+      "reason": "needs"
+    },
+    {
+      "from": "prod/database",
+      "to": "prod/api",
+      "reason": "needs"
+    }
+  ]
+}
 -- want/graph.dot --
 digraph curdle {
   compound=true;

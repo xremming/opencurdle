@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -255,9 +254,17 @@ func loadGraph(opts *options) (*config.Config, *graph.Graph, []string) {
 }
 
 func graphCommand(opts *options) int {
-	_, g, selected := loadGraph(opts)
+	cfg, g, selected := loadGraph(opts)
 	if g == nil {
 		return 1
+	}
+
+	if opts.json {
+		if err := writeJSON(opts.stdout, graphToJSON(cfg, g, selected, matchedIDs(g, opts.filters))); err != nil {
+			fmt.Fprintf(opts.stderr, "Failed to write the graph: %s.\n", err)
+			return 1
+		}
+		return 0
 	}
 
 	// Without filters everything is selected, which highlighting would not
@@ -274,9 +281,17 @@ func graphCommand(opts *options) int {
 }
 
 func list(opts *options) int {
-	_, g, selected := loadGraph(opts)
+	cfg, g, selected := loadGraph(opts)
 	if g == nil {
 		return 1
+	}
+
+	if opts.json {
+		if err := writeJSON(opts.stdout, listJSON(cfg, g, selected, matchedIDs(g, opts.filters))); err != nil {
+			fmt.Fprintf(opts.stderr, "Failed to write the stack instances: %s.\n", err)
+			return 1
+		}
+		return 0
 	}
 
 	for _, id := range selected {
@@ -358,9 +373,7 @@ func inspect(opts *options) int {
 		return 1
 	}
 
-	encoder := json.NewEncoder(opts.stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(inspectConfig(cfg)); err != nil {
+	if err := writeJSON(opts.stdout, inspectConfig(cfg)); err != nil {
 		fmt.Fprintf(opts.stderr, "Failed to write the configuration: %s.\n", err)
 		return 1
 	}

@@ -10,6 +10,10 @@ exists ../../infra/generated/dev/app/config.tf.json
 curdle check
 stdout 'in ../../infra/generated are up to date'
 
+# Folders in JSON are relative to the working folder, ready for cd.
+curdle list --json
+stdout '"dir": "../../infra/generated/dev/app"'
+
 cd $WORK/repo/infra/generated/dev/app
 curdle list
 stdout '^dev/app$'

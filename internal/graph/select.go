@@ -34,7 +34,8 @@ func (f Filter) String() string {
 	return f.Env + "/" + f.Stack
 }
 
-func (f Filter) matches(env, stack string) bool {
+// Matches reports whether the filter matches an instance of stack in env.
+func (f Filter) Matches(env, stack string) bool {
 	return (f.Env == "" || f.Env == env) && (f.Stack == "" || f.Stack == stack)
 }
 
@@ -56,7 +57,7 @@ func (g *Graph) Select(filters []Filter, withDeps bool) ([]string, error) {
 		matched := false
 		for _, id := range g.ids {
 			inst := g.instances[id]
-			if filter.matches(inst.Env, inst.Name) {
+			if filter.Matches(inst.Env, inst.Name) {
 				selected[id] = true
 				matched = true
 			}

@@ -14,25 +14,28 @@ import (
 // inspectConfig converts a configuration into plain values for printing.
 // Values from secrets are shown as "${secret.<name>}" placeholders, because
 // they are unknown at generation time.
+//
+// The result is a documented contract (see the CLI reference), so empty
+// lists are always [] rather than null, and fields are only added.
 func inspectConfig(cfg *config.Config) map[string]any {
-	var envs []map[string]any
+	envs := []map[string]any{}
 	for _, env := range cfg.Envs {
 		envs = append(envs, map[string]any{
 			"id":          env.ID,
 			"name":        env.Name,
 			"description": env.Description,
-			"after":       env.After,
+			"after":       orEmpty(env.After),
 		})
 	}
 
-	var instances []map[string]any
+	instances := []map[string]any{}
 	for _, inst := range cfg.Instances {
 		out := map[string]any{
 			"id":                      inst.ID,
 			"env":                     inst.Env,
 			"name":                    inst.Name,
 			"dir":                     inst.Dir,
-			"needs":                   inst.Needs,
+			"needs":                   orEmpty(inst.Needs),
 			"reads":                   reads(inst),
 			"parallelism":             inst.Parallelism,
 			"include_with_dependents": inst.IncludeWithDependents,
@@ -41,7 +44,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 			"variables":               plainVariables(inst.Variables),
 		}
 
-		var providers []map[string]any
+		providers := []map[string]any{}
 		for _, p := range inst.Providers {
 			providers = append(providers, map[string]any{
 				"name":    p.Name,
@@ -52,7 +55,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 		}
 		out["providers"] = providers
 
-		var required []map[string]any
+		required := []map[string]any{}
 		for _, req := range inst.RequiredProviders {
 			required = append(required, map[string]any{
 				"id":      req.ID,
@@ -82,7 +85,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 			}
 		}
 
-		var secrets []map[string]any
+		secrets := []map[string]any{}
 		for _, s := range inst.Secrets {
 			secrets = append(secrets, map[string]any{"name": s.Name, "source": s.Source, "key": s.Key})
 		}
@@ -213,6 +216,14 @@ func plainString(s string) string {
 	}
 
 	return out.String()
+}
+
+func orEmpty[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+
+	return items
 }
 
 // reads lists the instances whose outputs an instance reads.

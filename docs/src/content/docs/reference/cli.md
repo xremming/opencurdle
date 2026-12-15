@@ -153,16 +153,44 @@ printed with a diff, and the exit status is 1 if there are any.
 ## list
 
 ```text
-curdle list [filters] [--with-deps]
+curdle list [filters] [--with-deps] [--json]
 ```
 
 Prints the selected stack instances one per line, in the order `init`, `plan`
 and `apply` would run them.
 
+With `--json`, it prints the same instances as an array, in the same order:
+
+```json
+[
+  {
+    "id": "prod/database",
+    "env": "prod",
+    "stack": "database",
+    "dir": "stacks/prod_database",
+    "selected": true,
+    "needs": ["prod/network"]
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `id`, `env`, `stack` | The instance ID, its env and its stack. |
+| `dir` | The instance's folder, relative to the working folder, so that it can be passed straight to `cd` or `tofu -chdir`. |
+| `selected` | `false` for an instance that only runs as a dependency of a selected one, through `include_with_dependents` or `--with-deps`. Without filters, every instance is selected. |
+| `needs` | The instances listed in the instance's `needs`. Env order is not included; `graph --json` has every dependency. |
+
+```bash
+for dir in $(curdle list --json prod/ | jq -r '.[].dir'); do
+  tofu -chdir="$dir" fmt -check
+done
+```
+
 ## graph
 
 ```text
-curdle graph [filters] [--with-deps]
+curdle graph [filters] [--with-deps] [--json]
 ```
 
 Prints the dependency graph in [Graphviz](https://graphviz.org)'s DOT
@@ -173,6 +201,39 @@ others are grey.
 
 ```bash
 curdle graph prod/api | dot -Tsvg > graph.svg
+```
+
+With `--json`, it prints the same graph as nodes and edges:
+
+```json
+{
+  "nodes": [
+    {
+      "id": "prod/database",
+      "env": "prod",
+      "stack": "database",
+      "dir": "stacks/prod_database",
+      "selected": true,
+      "included": true,
+      "include_with_dependents": false
+    }
+  ],
+  "edges": [{ "from": "prod/network", "to": "prod/database", "reason": "needs" }]
+}
+```
+
+- `nodes` holds every instance in run order, with the same `id`, `env`,
+  `stack`, `dir` and `selected` as `list --json`. `included` is `true` for the
+  instances that `list`, `plan` and `apply` would run with the same filters,
+  and `include_with_dependents` is the stack's setting.
+- `edges` holds every dependency: `from` runs before `to`. `reason` is `needs`
+  for an entry in `needs`, or `after` for env order. Unlike the DOT output,
+  which draws env order once between clusters, env order has an edge for
+  every pair of instances, so that a program can find every dependent of an
+  instance:
+
+```bash
+curdle graph --json | jq -r '.edges[] | select(.from == "prod/database") | .to'
 ```
 
 ## init, plan and apply
@@ -306,15 +367,50 @@ curdle explain prod/database --json | jq '.settings[] | select(.replaced) | .pat
 curdle inspect
 ```
 
-Prints the evaluated configuration as JSON: the stacks folder, the tool with
-its version and provider plugin cache folder, the envs, and every stack
-instance with its merged settings, params, labels, variables, providers,
-backend, app and secrets. Secret values appear as `${secret.<name>}`. Useful
-for finding out why a generated file looks the way it does, and for scripts:
+Prints the evaluated configuration as JSON. Useful for finding out why a
+generated file looks the way it does, and for scripts:
 
 ```bash
 curdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 ```
+
+| Field | Meaning |
+|---|---|
+| `stacks_dir` | The absolute path of the stacks folder. |
+| `tool` | `name` (`opentofu` or `terraform`), the `version` constraint, and the absolute `plugin_cache_dir`. |
+| `envs` | Every env with its `id`, `name`, `description` and `after` (env IDs). |
+| `instances` | Every stack instance, in the order the stacks are declared. |
+
+Each instance has:
+
+| Field | Meaning |
+|---|---|
+| `id`, `env`, `name` | The instance ID, its env and its stack. |
+| `dir` | The folder inside the stacks folder. |
+| `needs`, `reads` | The instances in `needs`, and those whose outputs it reads. |
+| `parallelism`, `include_with_dependents` | The settings of the same name. |
+| `params`, `labels`, `environment` | Maps of the merged blocks of the same name. |
+| `variables` | Every root module variable by name, with its `value`, and its `type`, `description` and `sensitive` when set. |
+| `providers` | The provider configurations, each with `name`, `alias`, `address` and its `config` as attributes, where nested blocks are lists keyed by their header. |
+| `required_providers` | Each with its `id` (the block label), local `name`, `source` and `version`. |
+| `backend` | `type` and `config`. Missing when no layer sets a backend. |
+| `app` | `source` (absolute for local sources), `local`, `version`, `arguments`, `providers` (`null` when the app inherits the default provider configurations) and `outputs`. Missing for a stack without an app. |
+| `secrets` | The secrets the instance uses, with their `name`, `source` and `key`. |
+
+Values from secrets appear as `${secret.<name>}`, and outputs of other stacks
+as `${needs["<id>"].<output>}`.
+
+## JSON output
+
+`list --json`, `graph --json`, `explain --json` and `inspect` print JSON for
+scripts, CI jobs and agents. Their shapes are a contract:
+
+- Fields are only added. Removing or renaming a field is called out in the
+  release notes.
+- Empty lists are `[]`, not `null`.
+- Secrets appear only as references, never resolved.
+- Errors still go to stderr as diagnostics, and the exit status is the same
+  as without `--json`, so nothing but the JSON reaches stdout.
 
 ## Environment variables
 

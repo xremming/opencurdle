@@ -184,6 +184,18 @@ shown as written.`,
 		return completeFilters(&dir)(cmd, args, toComplete)
 	}
 
+	graphCmd := selecting("graph",
+		"Print the dependencies between stack instances as DOT",
+		"Print the dependencies between stack instances in Graphviz's DOT language.\nWith filters, the selected instances are highlighted. With --json, the graph\nis printed as nodes and edges instead.\n"+filtersHelp,
+		graphCommand)
+	graphCmd.Flags().Bool("json", false, "print the graph as JSON nodes and edges")
+
+	listCmd := selecting("list",
+		"Print the selected stack instances in run order",
+		"Print the selected stack instances in the order they run, one per line. With\n--json, every instance is printed with its env, stack, folder and needs.\n"+filtersHelp,
+		list)
+	listCmd.Flags().Bool("json", false, "print the instances as JSON")
+
 	validateCmd := plain("validate",
 		"Check the configuration for errors",
 		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
@@ -201,14 +213,8 @@ shown as written.`,
 			"Check that the generated files are up to date",
 			"Compare the generated files with the stacks folder without writing anything,\nand exit with status 1 if any file differs or a folder matches no stack\ninstance.",
 			check),
-		selecting("graph",
-			"Print the dependencies between stack instances as DOT",
-			"Print the dependencies between stack instances in Graphviz's DOT language.\nWith filters, the selected instances are highlighted.\n"+filtersHelp,
-			graphCommand),
-		selecting("list",
-			"Print the selected stack instances in run order",
-			"Print the selected stack instances in the order they run, one per line.\n"+filtersHelp,
-			list),
+		graphCmd,
+		listCmd,
 		selecting("init",
 			`Run "init" for the selected stack instances`,
 			`Run "init" for the selected stack instances, in dependency order.`+"\n"+runHelp,
