@@ -169,6 +169,12 @@ approval in every stack. With `--auto-approve`, it runs `tofu apply
 
 Stacks with `parallelism = false` get `-parallelism=1` for `plan` and `apply`.
 
+When `plan` covers a stack instance that [reads
+outputs](/concepts/dependencies/#reading-outputs-of-other-stacks) of a needed
+instance in the same run, it first prints a note: the reading instance's plan
+is based on the other instance's current state, so it does not show the
+changes planned for it.
+
 OpenTofu is the `OPENCURDLE_TOFU` environment variable if it is set, and
 `tofu` from `PATH` otherwise. Terraform is `OPENCURDLE_TERRAFORM` or
 `terraform` from `PATH`.

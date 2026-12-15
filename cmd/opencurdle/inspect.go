@@ -33,6 +33,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 			"name":                    inst.Name,
 			"dir":                     inst.Dir,
 			"needs":                   inst.Needs,
+			"reads":                   reads(inst),
 			"parallelism":             inst.Parallelism,
 			"include_with_dependents": inst.IncludeWithDependents,
 			"params":                  plainMap(inst.Params),
@@ -162,10 +163,7 @@ func plainValue(val cty.Value) any {
 	ty := val.Type()
 	switch {
 	case ty == cty.String:
-		s, _, _ := config.ReplaceSecretPlaceholders(val.AsString(), func(name string) string {
-			return "${secret." + name + "}"
-		})
-		return s
+		return plainString(val.AsString())
 	case ty == cty.Bool:
 		return val.True()
 	case ty == cty.Number:
@@ -191,4 +189,36 @@ func plainValue(val cty.Value) any {
 	default:
 		return val.GoString()
 	}
+}
+
+// plainString shows placeholders as the references they stand for.
+func plainString(s string) string {
+	parts, malformed := config.SplitPlaceholders(s)
+	if malformed {
+		return s
+	}
+
+	var out strings.Builder
+	for _, part := range parts {
+		switch {
+		case part.Secret != "":
+			out.WriteString("${secret." + part.Secret + "}")
+		case part.Output != nil:
+			out.WriteString(`${needs["` + part.Output.Instance + `"]` + part.Output.Path + "}")
+		default:
+			out.WriteString(part.Text)
+		}
+	}
+
+	return out.String()
+}
+
+// reads lists the instances whose outputs an instance reads.
+func reads(inst *config.Instance) []string {
+	ids := []string{}
+	for _, r := range inst.Reads {
+		ids = append(ids, r.Instance)
+	}
+
+	return ids
 }

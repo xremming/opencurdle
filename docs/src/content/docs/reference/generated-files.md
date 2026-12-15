@@ -37,6 +37,7 @@ Every top-level key is present only when it has content:
 | `variable` | The instance's root variables, and one sensitive variable for each secret used in provider configuration. |
 | `module.app` | The [app](/concepts/apps/): its `source`, `version`, arguments, and `providers` when the stack uses aliases or the app sets the map. |
 | `output` | The app outputs listed in `outputs`, as `${module.app.<name>}`. |
+| `data.terraform_remote_state` | One data source for each instance whose [outputs the instance reads](/concepts/dependencies/#reading-outputs-of-other-stacks), named `<env>_<stack>`, with that instance's backend type and configuration. A reference to an output becomes `${data.terraform_remote_state.<env>_<stack>.outputs.<output>}`. |
 
 ### Local app sources
 

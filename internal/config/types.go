@@ -118,6 +118,10 @@ type Instance struct {
 	// it, or empty without one.
 	NeedsRange hcl.Range
 
+	// Reads lists the instances whose outputs this instance reads, sorted by
+	// ID. Each of them is also in Needs.
+	Reads []OutputRead
+
 	Providers []*InstanceProvider
 
 	// RequiredProviders lists the required providers of the instance, sorted
@@ -231,12 +235,38 @@ type SecretRef struct {
 	Name string
 }
 
-// secretPlaceholderPrefix and secretPlaceholderSuffix delimit the name of a
-// secret inside a placeholder. NUL bytes have no use in configuration values,
-// so a placeholder is not confused with text a user wrote.
+// OutputRef marks values that come from an output of another stack instance,
+// which OpenTofu reads from that instance's state when it runs. Expressions
+// see a placeholder string instead (see OutputPlaceholder).
+type OutputRef struct {
+	// Instance is the ID of the instance whose output is read.
+	Instance string
+
+	// Path selects the output, and possibly part of it, written as in
+	// OpenTofu after "outputs": ".zone" or `.subnets["europe-west1"].id`.
+	Path string
+}
+
+// OutputRead records that an instance reads outputs of another instance.
+type OutputRead struct {
+	Instance string
+
+	// Range is where the first of the outputs is referenced.
+	Range hcl.Range
+}
+
+// Placeholders are delimited by NUL bytes, which have no use in
+// configuration values, so a placeholder is not confused with text a user
+// wrote.
 const (
-	secretPlaceholderPrefix = "\x00opencurdle-secret:"
-	secretPlaceholderSuffix = "\x00"
+	placeholderPrefix = "\x00opencurdle-"
+	placeholderSuffix = "\x00"
+	secretKind        = "secret:"
+	outputKind        = "output:"
+
+	// outputSeparator separates an output placeholder's instance from its
+	// path.
+	outputSeparator = "\x01"
 )
 
 // SecretPlaceholder returns the string that stands in for the value of the
@@ -244,37 +274,65 @@ const (
 // so "Bearer ${secret.token}" keeps its structure and the renderer can turn it
 // into a reference that OpenTofu resolves when it runs.
 func SecretPlaceholder(name string) string {
-	return secretPlaceholderPrefix + name + secretPlaceholderSuffix
+	return placeholderPrefix + secretKind + name + placeholderSuffix
 }
 
-// StringPart is a piece of a string that may contain secret placeholders:
-// either literal text or a reference to a secret.
+// OutputPlaceholder returns the string that stands in for an output of
+// another stack instance during evaluation, like SecretPlaceholder does for
+// secrets.
+func OutputPlaceholder(ref OutputRef) string {
+	return placeholderPrefix + outputKind + ref.Instance + outputSeparator + ref.Path + placeholderSuffix
+}
+
+// StringPart is a piece of a string that may contain placeholders: literal
+// text, a reference to a secret, or a reference to an output of another stack
+// instance.
 type StringPart struct {
 	Text string
 
-	// Secret is the name of the referenced secret, or empty for literal text.
+	// Secret is the name of the referenced secret, or empty.
 	Secret string
+
+	// Output is the referenced output, or nil.
+	Output *OutputRef
 }
 
-// SplitSecretPlaceholders splits s into literal text and secret references.
-// It reports whether s contained a malformed placeholder, which happens when
-// a function such as upper changed a placeholder's text.
-func SplitSecretPlaceholders(s string) ([]StringPart, bool) {
+// IsText reports whether the part is literal text.
+func (p StringPart) IsText() bool {
+	return p.Secret == "" && p.Output == nil
+}
+
+// SplitPlaceholders splits s into literal text and the references its
+// placeholders stand for. It reports whether s contained a malformed
+// placeholder, which happens when a function such as upper changed a
+// placeholder's text.
+func SplitPlaceholders(s string) ([]StringPart, bool) {
 	var parts []StringPart
 	for {
-		start := strings.Index(s, secretPlaceholderPrefix)
+		start := strings.Index(s, placeholderPrefix)
 		if start < 0 {
 			break
 		}
-		rest := s[start+len(secretPlaceholderPrefix):]
-		before, after, ok := strings.Cut(rest, secretPlaceholderSuffix)
+		rest := s[start+len(placeholderPrefix):]
+		content, after, ok := strings.Cut(rest, placeholderSuffix)
 		if !ok {
 			return nil, true
 		}
 		if start > 0 {
 			parts = append(parts, StringPart{Text: s[:start]})
 		}
-		parts = append(parts, StringPart{Secret: before})
+
+		if name, ok := strings.CutPrefix(content, secretKind); ok {
+			parts = append(parts, StringPart{Secret: name})
+		} else if ref, ok := strings.CutPrefix(content, outputKind); ok {
+			instance, path, ok := strings.Cut(ref, outputSeparator)
+			if !ok || instance == "" || path == "" {
+				return nil, true
+			}
+			parts = append(parts, StringPart{Output: &OutputRef{Instance: instance, Path: path}})
+		} else {
+			return nil, true
+		}
 		s = after
 	}
 	if s != "" {
@@ -288,29 +346,6 @@ func SplitSecretPlaceholders(s string) ([]StringPart, bool) {
 	}
 
 	return parts, false
-}
-
-// ReplaceSecretPlaceholders replaces every secret placeholder in s with the
-// result of replace. It returns the number of placeholders replaced and
-// whether s contained a malformed placeholder.
-func ReplaceSecretPlaceholders(s string, replace func(name string) string) (string, int, bool) {
-	parts, malformed := SplitSecretPlaceholders(s)
-	if malformed {
-		return "", 0, true
-	}
-
-	var out strings.Builder
-	count := 0
-	for _, part := range parts {
-		if part.Secret == "" {
-			out.WriteString(part.Text)
-			continue
-		}
-		out.WriteString(replace(part.Secret))
-		count++
-	}
-
-	return out.String(), count, false
 }
 
 // Body is an evaluated block body whose structure is not known in advance,

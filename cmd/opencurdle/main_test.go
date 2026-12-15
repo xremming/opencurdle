@@ -277,6 +277,55 @@ func TestTerraformCommand(t *testing.T) {
 	}
 }
 
+func TestInspectShowsReferences(t *testing.T) {
+	dir := t.TempDir()
+	src := `env "dev" {}
+secret_source "vault" {
+  command = ["vault", "$KEY"]
+}
+secret "token" {
+  source = secret_source.vault
+  key    = "token"
+}
+required_provider "acme" {
+  source  = "acme/acme"
+  version = "1.0"
+}
+provider "acme" {
+  token = "Bearer ${secret.token}"
+}
+stack "database" {
+  envs = [envs.dev]
+}
+stack "api" {
+  envs      = [envs.dev]
+  needs     = [stacks.database]
+  providers = [provider.acme]
+  app {
+    source = "./apps/api"
+    host   = "${needs.database.hosts["primary"]}:5432"
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "opencurdle.hcl"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runCommand(t, "inspect", "--dir", dir)
+	if code != 0 {
+		t.Fatalf("inspect: code %d, stderr %q", code, stderr)
+	}
+	for _, want := range []string{
+		`"token": "Bearer ${secret.token}"`,
+		`"host": "${needs[\"dev/database\"].hosts[\"primary\"]}:5432"`,
+		`"reads": [`,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("output does not contain %s:\n%s", want, stdout)
+		}
+	}
+}
+
 func TestApplyFlags(t *testing.T) {
 	if code, _, stderr := runCommand(t, "plan", "--auto-approve"); code != 2 || !strings.Contains(stderr, "auto-approve") {
 		t.Errorf("plan -auto-approve: code %d, stderr %q", code, stderr)

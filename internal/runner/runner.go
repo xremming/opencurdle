@@ -102,6 +102,9 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	if display == nil {
 		display = func(path string) string { return path }
 	}
+	if action == Plan {
+		noteReadsWithinRun(instances, tool, opts.Stdout)
+	}
 
 	for _, inst := range instances {
 		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
@@ -164,6 +167,40 @@ func usePluginCache(cfg *config.Config, instances []*config.Instance, environs m
 	for _, id := range ids {
 		environs[id] = append(environs[id], pluginCacheVar+"="+dir)
 	}
+}
+
+// noteReadsWithinRun explains that a plan of a stack that reads outputs of
+// another stack in the same run is based on that stack's current state. The
+// plans are not adjusted for it, because every stack folder must keep working
+// with plain OpenTofu; apply is not affected, since it applies each stack
+// before planning the next.
+func noteReadsWithinRun(instances []*config.Instance, tool config.Tool, w io.Writer) {
+	planned := map[string]bool{}
+	for _, inst := range instances {
+		planned[inst.ID] = true
+	}
+
+	var lines []string
+	for _, inst := range instances {
+		var read []string
+		for _, r := range inst.Reads {
+			if planned[r.Instance] {
+				read = append(read, r.Instance)
+			}
+		}
+		if len(read) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s reads outputs of %s.", inst.ID, strings.Join(read, ", ")))
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+
+	fmt.Fprintf(w, "Note: some stack instances read outputs of other instances in this plan:\n%s\n"+
+		"%s reads those outputs from the current state, so these plans do not show the changes planned "+
+		"for the other instances, and they fail for an instance that has never been applied. "+
+		"Apply the other instances first to see complete plans.\n",
+		strings.Join(lines, "\n"), tool.DisplayName())
 }
 
 // parallelism limits OpenTofu to one operation at a time for stacks whose
@@ -402,7 +439,7 @@ func environmentValue(v cty.Value, secret func(name string) (string, error)) (st
 		}
 	}
 
-	parts, malformed := config.SplitSecretPlaceholders(v.AsString())
+	parts, malformed := config.SplitPlaceholders(v.AsString())
 	hasSecret := slices.ContainsFunc(parts, func(p config.StringPart) bool { return p.Secret != "" })
 	if malformed || (fromSecret && !hasSecret) {
 		return "", errors.New("a secret was changed by a function; secrets can only be inserted into strings as they are")
@@ -410,6 +447,9 @@ func environmentValue(v cty.Value, secret func(name string) (string, error)) (st
 
 	var out strings.Builder
 	for _, part := range parts {
+		if part.Output != nil {
+			return "", errors.New("an output of another stack cannot be used in an environment variable")
+		}
 		if part.Secret == "" {
 			out.WriteString(part.Text)
 			continue
@@ -453,7 +493,7 @@ func secretsInValue(v cty.Value) []string {
 	switch {
 	case ty == cty.String:
 		var names []string
-		parts, _ := config.SplitSecretPlaceholders(v.AsString())
+		parts, _ := config.SplitPlaceholders(v.AsString())
 		for _, part := range parts {
 			if part.Secret != "" {
 				names = append(names, part.Secret)

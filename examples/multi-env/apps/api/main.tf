@@ -12,6 +12,11 @@ terraform {
   }
 }
 
+variable "dns_zone_id" {
+  type        = string
+  description = "The ID of the DNS zone the hostname is published in."
+}
+
 variable "hostname" {
   type        = string
   description = "The public hostname of the API."

@@ -16,6 +16,7 @@ templates, conditionals, `for` expressions, splats and function calls.
 | `env` | The stack instance's env, with `id`, `name`, `description` and `stacks`. |
 | `stack` | The stack instance, with `id`, `name`, `env` and `labels`. |
 | `stacks.<name>` | Another stack instance in the same env, with `id`, `name` and `env`. |
+| `needs.<stack>.<output>` | An output of a stack instance in `needs`, read from its state when OpenTofu runs. `needs["<env>/<stack>"].<output>` names the instance by its ID. See [Reading outputs of other stacks](/concepts/dependencies/#reading-outputs-of-other-stacks). |
 | `params.<name>` | The instance's merged [params](/concepts/params-labels-variables/#params). |
 | `provider.<name>` | A provider's default configuration, with `name`, `alias` and its aliases. For the `providers` list. |
 | `provider.<name>.<alias>` | An [alias](/concepts/providers-and-secrets/#aliases) of a provider. |
@@ -37,7 +38,9 @@ known by then:
 | `params` | `local`, `data`, `envs`, `env`, `stack` (without `labels`), `stacks`, `provider` |
 | `labels` | everything `params` can use, plus `params` |
 | every other layer setting: `dir`, `needs`, `providers`, `required_providers`, `parallelism`, `include_with_dependents`, `variables`, `variable`, `backend`, `app` | everything `labels` can use, plus `stack.labels` |
-| provider configurations and `environment` blocks | everything a layer setting can use, plus `secret` |
+| app arguments | everything a layer setting can use, plus `needs` |
+| provider configurations | everything a layer setting can use, plus `secret` and `needs` |
+| `environment` blocks | everything a layer setting can use, plus `secret` |
 | secret `source` and `key` | everything a layer setting can use, plus `secret_source` |
 
 Using a name in the wrong place is an error that explains why it is not
@@ -72,6 +75,6 @@ functions, are not available. Neither are functions that read files, such as
 `file` or `templatefile`; use a [JSON data
 source](/reference/configuration/#data) to read data from files.
 
-A secret can be inserted into a string as it is, but changing it with a
-function or converting it to another type is an error, because its value is
-not known until OpenTofu runs.
+A secret or an output of another stack can be inserted into a string as it
+is, but changing it with a function or converting it to another type is an
+error, because its value is not known until OpenTofu runs.

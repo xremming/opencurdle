@@ -199,6 +199,10 @@ stack "api" {
   app {
     source = "./apps/api"
 
+    # OpenTofu reads this from the state of global/dns when it runs. The
+    # stack has to be in needs before its outputs can be used.
+    dns_zone_id = needs.dns.zone_id
+
     hostname      = "api.${params.domain}"
     min_instances = 0
     tenant_ids    = sort(keys(local.tenants))
@@ -209,7 +213,7 @@ stack "api" {
   }
 
   override "local" {
-    needs = [stacks.identity-config]
+    needs = [stacks.identity-config, envs.global.stacks.dns]
   }
 
   override "prod" {

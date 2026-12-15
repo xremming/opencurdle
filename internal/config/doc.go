@@ -40,6 +40,13 @@
 //     labels.
 //   - stacks.<name>: another stack instance in the same env. Instances in other
 //     envs are reached through envs.<id>.stacks.<name>.
+//   - needs.<stack>.<output>: an output of an instance in the needs list,
+//     only in app arguments and provider configurations. The needs name is
+//     built from the list, keyed by each instance's stack name and by its ID,
+//     as in needs["global/dns"].<output>; a stack name that two needed
+//     instances share is only available through their IDs. Outputs are read
+//     from the other instance's state when OpenTofu runs; expressions see a
+//     placeholder string marked with OutputRef.
 //   - params: the instance's merged params, outside of params themselves.
 //   - provider.<name> and provider.<name>.<alias>: provider configurations,
 //     for the providers list.

@@ -65,7 +65,7 @@ func Render(cfg *config.Config) ([]File, error) {
 }
 
 func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, error) {
-	r := &renderer{secrets: map[string]bool{}}
+	r := &renderer{secrets: map[string]bool{}, outputs: map[string]bool{}}
 	root := map[string]any{"//": generatedComment}
 
 	terraform := map[string]any{}
@@ -139,6 +139,14 @@ func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, 
 		}
 	}
 
+	if len(r.outputs) > 0 {
+		states, err := r.remoteStates(cfg, inst)
+		if err != nil {
+			return nil, nil, err
+		}
+		root["data"] = map[string]any{"terraform_remote_state": states}
+	}
+
 	configJSON, err := encode(root)
 	if err != nil {
 		return nil, nil, err
@@ -151,10 +159,13 @@ func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, 
 	return configJSON, variablesJSON, nil
 }
 
-// renderer converts the values of one instance and records the secrets they
-// use.
+// renderer converts the values of one instance and records the secrets and
+// the outputs of other instances they use.
 type renderer struct {
 	secrets map[string]bool
+
+	// outputs holds the IDs of the instances whose outputs are read.
+	outputs map[string]bool
 }
 
 // variables returns the variable declarations and the values for the
@@ -308,16 +319,26 @@ func (r *renderer) body(b *config.Body) (map[string]any, error) {
 
 // value converts a cty value to a value for encoding/json. When template is
 // true, the value is read by OpenTofu as an expression, so literal template
-// sequences are escaped and secret placeholders become variable references.
+// sequences are escaped, secret placeholders become variable references and
+// output placeholders become terraform_remote_state references.
 func (r *renderer) value(v cty.Value, template bool) (any, error) {
-	return r.convert(v, template, false)
+	return r.convert(v, template, origin{})
 }
 
-func (r *renderer) convert(v cty.Value, template, fromSecret bool) (any, error) {
+// origin records whether a value was computed from a secret or from an
+// output of another instance, whose placeholders must survive unchanged.
+type origin struct {
+	secret, output bool
+}
+
+func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error) {
 	v, marks := v.Unmark()
 	for mark := range marks {
-		if _, ok := mark.(config.SecretRef); ok {
-			fromSecret = true
+		switch mark.(type) {
+		case config.SecretRef:
+			from.secret = true
+		case config.OutputRef:
+			from.output = true
 		}
 	}
 
@@ -331,11 +352,14 @@ func (r *renderer) convert(v cty.Value, template, fromSecret bool) (any, error) 
 	ty := v.Type()
 	switch {
 	case ty == cty.String:
-		return r.convertString(v.AsString(), template, fromSecret)
+		return r.convertString(v.AsString(), template, from)
 
 	case ty == cty.Bool || ty == cty.Number:
-		if fromSecret {
+		if from.secret {
 			return nil, errors.New("a secret was converted to a non-string value; secrets can only be used as strings")
+		}
+		if from.output {
+			return nil, errors.New("an output of another stack was converted by a function; outputs can only be used as they are or inserted into strings")
 		}
 		if ty == cty.Bool {
 			return v.True(), nil
@@ -349,7 +373,7 @@ func (r *renderer) convert(v cty.Value, template, fromSecret bool) (any, error) 
 	case ty.IsListType() || ty.IsSetType() || ty.IsTupleType():
 		out := []any{}
 		for _, elem := range v.AsValueSlice() {
-			val, err := r.convert(elem, template, fromSecret)
+			val, err := r.convert(elem, template, from)
 			if err != nil {
 				return nil, err
 			}
@@ -360,7 +384,7 @@ func (r *renderer) convert(v cty.Value, template, fromSecret bool) (any, error) 
 	case ty.IsMapType() || ty.IsObjectType():
 		out := map[string]any{}
 		for key, elem := range v.AsValueMap() {
-			val, err := r.convert(elem, template, fromSecret)
+			val, err := r.convert(elem, template, from)
 			if err != nil {
 				return nil, err
 			}
@@ -377,29 +401,43 @@ func (r *renderer) convert(v cty.Value, template, fromSecret bool) (any, error) 
 	}
 }
 
-func (r *renderer) convertString(s string, template, fromSecret bool) (any, error) {
-	parts, malformed := config.SplitSecretPlaceholders(s)
-	secrets := 0
+func (r *renderer) convertString(s string, template bool, from origin) (any, error) {
+	parts, malformed := config.SplitPlaceholders(s)
+	secrets, outputs := 0, 0
 	for _, part := range parts {
-		if part.Secret != "" {
+		switch {
+		case part.Secret != "":
 			secrets++
+		case part.Output != nil:
+			outputs++
 		}
 	}
 
 	switch {
-	case malformed || (fromSecret && secrets == 0):
+	case malformed && from.output:
+		return nil, errors.New("an output of another stack was changed by a function; outputs can only be used as they are or inserted into strings")
+	case malformed || (from.secret && secrets == 0):
 		return nil, errors.New("a secret was changed by a function; secrets can only be inserted into strings as they are")
+	case from.output && outputs == 0:
+		return nil, errors.New("an output of another stack was changed by a function; outputs can only be used as they are or inserted into strings")
 	case secrets > 0 && !template:
 		return nil, errors.New("a secret cannot be used here, because its value would be written to a file")
+	case outputs > 0 && !template:
+		return nil, errors.New("an output of another stack cannot be used here, because OpenTofu reads the value as it is")
 	case !template:
 		return s, nil
 	}
 
 	var out strings.Builder
 	for i, part := range parts {
-		if part.Secret != "" {
+		switch {
+		case part.Secret != "":
 			r.secrets[part.Secret] = true
 			fmt.Fprintf(&out, "${var.%s}", part.Secret)
+			continue
+		case part.Output != nil:
+			r.outputs[part.Output.Instance] = true
+			fmt.Fprintf(&out, "${data.terraform_remote_state.%s.outputs%s}", remoteStateName(part.Output.Instance), part.Output.Path)
 			continue
 		}
 
@@ -407,13 +445,138 @@ func (r *renderer) convertString(s string, template, fromSecret bool) (any, erro
 		// A literal "$" right before a reference would turn the reference
 		// into the escape sequence "$${", so it is written as an
 		// interpolation of its own.
-		if i+1 < len(parts) && parts[i+1].Secret != "" && strings.HasSuffix(text, "$") {
+		if i+1 < len(parts) && !parts[i+1].IsText() && strings.HasSuffix(text, "$") {
 			text = strings.TrimSuffix(text, "$") + `${"$"}`
 		}
 		out.WriteString(text)
 	}
 
 	return out.String(), nil
+}
+
+// remoteStateName names the terraform_remote_state data source that reads
+// the state of an instance, such as "global_dns" for global/dns.
+func remoteStateName(id string) string {
+	return strings.ReplaceAll(id, "/", "_")
+}
+
+// remoteStates returns the terraform_remote_state data sources for the
+// instances whose outputs inst reads. Each reads the other instance's state
+// with that instance's backend configuration, so the stack folder keeps
+// working with plain OpenTofu.
+func (r *renderer) remoteStates(cfg *config.Config, inst *config.Instance) (map[string]any, error) {
+	instances := map[string]*config.Instance{}
+	for _, other := range cfg.Instances {
+		instances[other.ID] = other
+	}
+
+	states := map[string]any{}
+	readers := map[string]string{}
+	for _, id := range sortedKeys(r.outputs) {
+		other := instances[id]
+		if other == nil {
+			return nil, fmt.Errorf("the outputs of %s are read, but it is not being generated", id)
+		}
+
+		name := remoteStateName(id)
+		if previous, ok := readers[name]; ok {
+			return nil, fmt.Errorf("the outputs of %s and %s would both be read through data.terraform_remote_state.%s; rename an env or a stack", previous, id, name)
+		}
+		readers[name] = id
+
+		backend, config, err := r.remoteStateConfig(cfg, inst, other)
+		if err != nil {
+			return nil, fmt.Errorf("reading the outputs of %s: %w", id, err)
+		}
+		state := map[string]any{"backend": backend}
+		if len(config) > 0 {
+			state["config"] = config
+		}
+		states[name] = state
+	}
+
+	return states, nil
+}
+
+// remoteStateConfig returns the backend type and configuration that read the
+// state of other from the folder of inst. A stack without a backend keeps
+// its state in its own folder.
+func (r *renderer) remoteStateConfig(cfg *config.Config, inst, other *config.Instance) (string, map[string]any, error) {
+	dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
+	otherDir := filepath.Join(cfg.StacksDir, filepath.FromSlash(other.Dir))
+
+	// Relative paths of the local backend are resolved against the folder
+	// OpenTofu runs in, which differs between the two stacks.
+	rebase := func(p string) (string, error) {
+		if filepath.IsAbs(p) {
+			return p, nil
+		}
+		rel, err := filepath.Rel(dir, filepath.Join(otherDir, filepath.FromSlash(p)))
+		return filepath.ToSlash(rel), err
+	}
+
+	if other.Backend == nil {
+		path, err := rebase("terraform.tfstate")
+		return "local", map[string]any{"path": path}, err
+	}
+
+	config, err := r.object(other.Backend.Config)
+	if err != nil {
+		return "", nil, err
+	}
+	if other.Backend.Type == "local" {
+		for _, key := range []string{"path", "workspace_dir"} {
+			if p, ok := config[key].(string); ok {
+				if config[key], err = rebase(p); err != nil {
+					return "", nil, err
+				}
+			}
+		}
+	}
+
+	return other.Backend.Type, config, nil
+}
+
+// object converts an evaluated body to the object that terraform_remote_state
+// takes as its config argument, where nested blocks are written as objects,
+// or as lists of objects when a block repeats.
+func (r *renderer) object(b *config.Body) (map[string]any, error) {
+	out := map[string]any{}
+	if b == nil {
+		return out, nil
+	}
+
+	for name, v := range b.Attributes {
+		val, err := r.value(v, true)
+		if err != nil {
+			return nil, fmt.Errorf("argument %q: %w", name, err)
+		}
+		out[name] = val
+	}
+
+	blocks := map[string][]any{}
+	for _, block := range b.Blocks {
+		if len(block.Labels) > 0 {
+			return nil, fmt.Errorf("the backend block %q has labels, which terraform_remote_state cannot take", block.Type)
+		}
+		if _, isArgument := b.Attributes[block.Type]; isArgument {
+			return nil, fmt.Errorf("%q is used both as an argument and as a block", block.Type)
+		}
+		inner, err := r.object(block.Body)
+		if err != nil {
+			return nil, fmt.Errorf("block %q: %w", block.Type, err)
+		}
+		blocks[block.Type] = append(blocks[block.Type], inner)
+	}
+	for typ, list := range blocks {
+		if len(list) == 1 {
+			out[typ] = list[0]
+		} else {
+			out[typ] = list
+		}
+	}
+
+	return out, nil
 }
 
 // escapeTemplate escapes the sequences OpenTofu would read as the start of an

@@ -391,6 +391,60 @@ func TestTerraform(t *testing.T) {
 	}
 }
 
+func TestPlanNotesReadsWithinRun(t *testing.T) {
+	h := newHarness(t, `env "dev" {}
+defaults {
+  dir = stack.name
+}
+stack "database" {
+  envs = [envs.dev]
+}
+stack "api" {
+  envs  = [envs.dev]
+  needs = [stacks.database]
+  app {
+    source = "./apps/api"
+    name   = needs.database.name
+  }
+}
+`)
+	plan := func(action Action, ids ...string) string {
+		var instances []*config.Instance
+		for _, id := range ids {
+			for _, inst := range h.cfg.Instances {
+				if inst.ID == id {
+					instances = append(instances, inst)
+				}
+			}
+		}
+		var out strings.Builder
+		err := Run(context.Background(), h.cfg, instances, action, Options{
+			Executable: filepath.Join(h.dir, "tofu"),
+			Environ:    h.environ,
+			Stdout:     &out,
+			Stderr:     &out,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	out := plan(Plan, "dev/database", "dev/api")
+	if !strings.Contains(out, "Note: some stack instances read outputs of other instances in this plan:\n  dev/api reads outputs of dev/database.\n") ||
+		!strings.Contains(out, "OpenTofu reads those outputs from the current state") {
+		t.Errorf("output = %q", out)
+	}
+	for name, out := range map[string]string{
+		"only the reader": plan(Plan, "dev/api"),
+		"apply":           plan(Apply, "dev/database", "dev/api"),
+	} {
+		if strings.Contains(out, "Note:") {
+			t.Errorf("%s: output = %q", name, out)
+		}
+	}
+}
+
 // slowTofu logs when it starts, finishes or receives SIGTERM, and runs long
 // enough for a test to signal it.
 const slowTofu = `#!/bin/sh

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 
 	"github.com/hashicorp/hcl/v2"
@@ -20,6 +21,7 @@ var namespaces = map[string]string{
 	"stack":             "",
 	"stacks":            "",
 	"params":            " Params cannot refer to other params; use a local value or an env attribute instead.",
+	"needs":             " Outputs of needed stacks can only be used in app arguments and provider configuration, where OpenTofu reads them from the other stack's state when it runs.",
 	"provider":          "",
 	"required_provider": "",
 	"secret":            " Secrets can only be used in provider configuration and environment, so that their values are never written to generated files.",
@@ -36,6 +38,10 @@ type scope struct {
 	// noStackLabels forbids stack.labels, for the places that the labels are
 	// computed from.
 	noStackLabels bool
+
+	// outputs resolves references to outputs of needed stack instances
+	// through the needs name, which is only available where it is set.
+	outputs *outputReader
 }
 
 func (s scope) with(what string, names ...string) scope {
@@ -43,7 +49,15 @@ func (s scope) with(what string, names ...string) scope {
 		what:          what,
 		allowed:       append(slices.Clone(s.allowed), names...),
 		noStackLabels: s.noStackLabels,
+		outputs:       s.outputs,
 	}
+}
+
+// readingOutputs returns the scope with the outputs of needed stack
+// instances available through the needs name.
+func (s scope) readingOutputs(r *outputReader) scope {
+	s.outputs = r
+	return s
 }
 
 var (
@@ -66,7 +80,8 @@ func (s scope) check(expr hcl.Expression) hcl.Diagnostics {
 		root := traversal.RootName()
 		rng := traversal.SourceRange()
 
-		if hint, known := namespaces[root]; known && !slices.Contains(s.allowed, root) {
+		allowed := slices.Contains(s.allowed, root) || (root == "needs" && s.outputs != nil)
+		if hint, known := namespaces[root]; known && !allowed {
 			diags = append(diags, &hcl.Diagnostic{
 				Severity: hcl.DiagError,
 				Summary:  "Reference not allowed here",
@@ -98,8 +113,19 @@ func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type)
 	if diags.HasErrors() {
 		return cty.DynamicVal, diags
 	}
+	if s.outputs != nil {
+		var outputDiags hcl.Diagnostics
+		ctx, outputDiags = s.outputs.inject(ctx, expr)
+		diags = append(diags, outputDiags...)
+		if outputDiags.HasErrors() {
+			return cty.DynamicVal, diags
+		}
+	}
 
 	val, valDiags := expr.Value(ctx)
+	for _, diag := range valDiags {
+		diag.Detail = readablePlaceholders(diag.Detail)
+	}
 	diags = append(diags, valDiags...)
 	if valDiags.HasErrors() {
 		return cty.DynamicVal, diags
@@ -123,6 +149,26 @@ func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type)
 	}
 
 	return converted, diags
+}
+
+// Placeholders appear in HCL's messages as quoted strings, with their NUL
+// bytes escaped.
+var (
+	quotedSecretPlaceholder = regexp.MustCompile(`\\x00opencurdle-secret:(.*?)\\x00`)
+	quotedOutputPlaceholder = regexp.MustCompile(`\\x00opencurdle-output:([^/]*)/(.*?)\\x01(.*?)\\x00`)
+)
+
+// readablePlaceholders replaces the placeholders in a diagnostic's detail
+// with the references they stand for, and explains why they cannot be used
+// like other values.
+func readablePlaceholders(detail string) string {
+	replaced := quotedSecretPlaceholder.ReplaceAllString(detail, "${secret.$1}")
+	replaced = quotedOutputPlaceholder.ReplaceAllString(replaced, `${needs[\"$1/$2\"]$3}`)
+	if replaced == detail {
+		return detail
+	}
+
+	return replaced + " Secrets and outputs of other stacks are only known when OpenTofu runs, so they can only be used as they are or inserted into strings."
 }
 
 // evalString evaluates an expression that must produce a known, non-null

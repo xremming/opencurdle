@@ -103,8 +103,10 @@ override or an env can change one argument and keep the others. An argument
 whose value is a map or a list is replaced as a whole.
 
 Arguments can use everything stack configuration can use: params, labels
-through `stack.labels`, locals, data, `env` and `stack`. They cannot use
-secrets, because their values are written to the generated files.
+through `stack.labels`, locals, data, `env` and `stack`. They can also use
+[outputs of the stacks in `needs`](/concepts/dependencies/#reading-outputs-of-other-stacks),
+such as `needs.database.connection_name`. They cannot use secrets,
+because their values are written to the generated files.
 
 Arguments named like module meta-arguments (`count`, `depends_on`,
 `for_each`, `lifecycle`, `locals`) are errors, and `source`, `version` and
@@ -159,9 +161,9 @@ This generates:
 }
 ```
 
-Re-exported outputs are what other stacks read through
-`terraform_remote_state`; see
-[Dependencies](/concepts/dependencies/#reading-outputs-of-other-stacks).
+Re-exported outputs are what stacks that need this one read, as
+`needs.<stack>.<output>`; see [Reading outputs of other
+stacks](/concepts/dependencies/#reading-outputs-of-other-stacks).
 
 ## One app per env
 

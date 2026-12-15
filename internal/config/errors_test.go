@@ -39,6 +39,21 @@ provider "aws" {
   alias = "us_east_1"
 }`
 
+	// appArgument declares a database stack and an api stack that needs
+	// it, whose app argument on line 8 is expr.
+	appArgument := func(expr string) string {
+		return `env "dev" {}
+stack "database" { envs = [envs.dev] }
+stack "api" {
+  envs = [envs.dev]
+  needs = [stacks.database]
+  app {
+    source = "./apps/api"
+    value  = ` + expr + `
+  }
+}`
+	}
+
 	tests := []struct {
 		name string
 		src  string
@@ -135,6 +150,111 @@ opentofu {
 			summary: "Conflicting tool blocks",
 			detail:  "the terraform block at",
 			line:    2,
+		},
+		{
+			name: "needs in params",
+			src: `env "dev" {}
+stack "database" { envs = [envs.dev] }
+stack "api" {
+  envs  = [envs.dev]
+  needs = [stacks.database]
+  params {
+    x = needs.database.x
+  }
+}`,
+			summary: "Reference not allowed here",
+			detail:  "Outputs of needed stacks can only be used in app arguments and provider configuration",
+			line:    7,
+		},
+		{
+			name: "needs in needs",
+			src: `env "dev" {}
+stack "database" { envs = [envs.dev] }
+stack "api" {
+  envs  = [envs.dev]
+  needs = [needs.database]
+}`,
+			summary: "Reference not allowed here",
+			detail:  "app arguments and provider configuration",
+			line:    5,
+		},
+		{
+			name: "output of a stack that is not in needs",
+			src: `env "dev" {}
+stack "database" { envs = [envs.dev] }
+stack "api" {
+  envs = [envs.dev]
+  app {
+    source = "./apps/api"
+    value  = needs.database.name
+  }
+}`,
+			summary: "Stack not in needs",
+			detail:  "does not need database, so it cannot read its outputs. Add the stack to needs first.",
+			line:    7,
+		},
+		{
+			name: "needs removed by an override",
+			src: `env "dev" {}
+env "local" {}
+stack "database" { envs = [envs.dev, envs.local] }
+stack "api" {
+  envs  = [envs.dev, envs.local]
+  needs = [stacks.database]
+  app {
+    source = "./apps/api"
+    value  = needs.database.name
+  }
+  override "local" {
+    needs = []
+  }
+}`,
+			summary: "Stack not in needs",
+			detail:  "This happened while evaluating the stack instance local/api.",
+			line:    9,
+		},
+		{
+			name: "stack name shared by two needed instances",
+			src: `env "global" {}
+env "dev" {}
+stack "dns" { envs = [envs.global, envs.dev] }
+stack "api" {
+  envs  = [envs.dev]
+  needs = [stacks.dns, envs.global.stacks.dns]
+  app {
+    source = "./apps/api"
+    value  = needs.dns.zone
+  }
+}`,
+			summary: "Ambiguous stack name",
+			detail:  `needs several instances of the stack dns: dev/dns and global/dns. Refer to one by its ID, such as needs["dev/dns"].`,
+			line:    9,
+		},
+		{
+			name:    "needs without a stack",
+			src:     appArgument("needs"),
+			summary: "Invalid reference to needs",
+			line:    8,
+		},
+		{
+			name:    "all outputs at once",
+			src:     appArgument("needs.database"),
+			summary: "Missing output name",
+			line:    8,
+		},
+		{
+			name:    "output used whole and in parts",
+			src:     appArgument("[needs.database.a, needs.database.a.b]"),
+			summary: "Conflicting uses of an output",
+			detail:  "the output a is used both as a whole and in parts",
+			line:    8,
+		},
+		{
+			name:    "output converted by a function",
+			src:     appArgument("tonumber(needs.database.port)"),
+			summary: "Invalid function argument",
+			detail:  `"${needs[\"dev/database\"].port}"`,
+			line:    8,
 		},
 		{
 			name:    "two terraform blocks",

@@ -73,6 +73,7 @@ func (st *state) evaluate() *Config {
 			st:          st,
 			decl:        decl,
 			instanceIDs: instanceIDs,
+			outputs:     newOutputReader(),
 			namespaces: map[string]cty.Value{
 				"env":    base["envs"].GetAttr(decl.env),
 				"stacks": cty.ObjectVal(stacksByEnv[decl.env]),
@@ -86,6 +87,7 @@ func (st *state) evaluate() *Config {
 		if inst == nil {
 			continue
 		}
+		inst.Reads = ev.outputs.list()
 
 		f, ok := dirs[inst.Dir]
 		if !ok {
@@ -130,6 +132,15 @@ type instanceEval struct {
 
 	// dirRange is the range of the dir argument, when one is set.
 	dirRange *hcl.Range
+
+	// outputs makes the outputs of the instances in needs available, and
+	// records which of them the instance reads.
+	outputs *outputReader
+
+	// needsFailed reports that the needs list could not be evaluated, so
+	// that references to needed stacks are not reported as errors of their
+	// own.
+	needsFailed bool
 
 	// providersFailed reports that the providers list could not be
 	// evaluated, so that checks of what the stack uses are skipped instead of
@@ -235,6 +246,7 @@ func (ev *instanceEval) run() *Instance {
 	})
 
 	ev.evalSettings(inst, content.Attributes)
+	ev.outputs.setNeeds(inst.Needs, ev.needsFailed)
 
 	inst.Variables = ev.evalVariables(blocks["variables"], variableBlocks)
 
@@ -280,6 +292,7 @@ func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
 
 	if attr := attrs["needs"]; attr != nil {
 		needs, diags := evalRefs(attr, ctx, layerScope, refStack)
+		ev.needsFailed = diags.HasErrors()
 		if ev.append(diags) {
 			for _, id := range needs {
 				switch {
@@ -447,7 +460,7 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 					"An app cannot take an argument named %q, because it is a meta-argument of module blocks.", attr.Name)
 				continue
 			}
-			val, diags := evalExpr(attr.Expr, ctx, layerScope, cty.DynamicPseudoType)
+			val, diags := evalExpr(attr.Expr, ctx, layerScope.readingOutputs(ev.outputs), cty.DynamicPseudoType)
 			if ev.append(diags) {
 				app.Arguments[attr.Name] = val
 			}
@@ -624,7 +637,7 @@ func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
 		if ip.Alias != "" {
 			body = decl.aliases[ip.Alias]
 		}
-		config, diags := evalBody(body, ctx, providerScope)
+		config, diags := evalBody(body, ctx, providerScope.readingOutputs(ev.outputs))
 		if !ev.append(diags) {
 			continue
 		}

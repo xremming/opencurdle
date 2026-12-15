@@ -783,3 +783,155 @@ stack "dns" {
 		t.Errorf("no provider configuration expected: %#v", cfg["provider"])
 	}
 }
+
+func TestRenderStackOutputs(t *testing.T) {
+	src := `env "dev" {}
+env "global" {}
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+required_provider "kubernetes" {
+  source  = "hashicorp/kubernetes"
+  version = "~> 2.0"
+}
+provider "kubernetes" {
+  host = needs.database.endpoint
+}
+stack "database" {
+  envs = [envs.dev]
+  backend "gcs" {
+    bucket = "acme-state"
+    prefix = "dev/database"
+  }
+}
+stack "dns" {
+  envs = [envs.global]
+}
+stack "api" {
+  envs      = [envs.dev]
+  needs     = [stacks.database, envs.global.stacks.dns]
+  providers = [provider.kubernetes]
+  app {
+    source     = "./apps/api"
+    connection = needs.database.connection_name
+    url        = "https://${needs.dns.zone}/$"
+    subnet     = needs.database.subnets["europe-west1"].id
+    first      = needs["dev/database"].hosts[0]
+    both       = [needs.database.endpoint, "$${literal}"]
+  }
+}
+`
+	out := renderStack(t, src, "dev_api")
+
+	module := get(t, out, "module", "app").(map[string]any)
+	want := map[string]any{
+		"connection": "${data.terraform_remote_state.dev_database.outputs.connection_name}",
+		"url":        "https://${data.terraform_remote_state.global_dns.outputs.zone}/$",
+		"subnet":     `${data.terraform_remote_state.dev_database.outputs.subnets["europe-west1"].id}`,
+		"first":      "${data.terraform_remote_state.dev_database.outputs.hosts[0]}",
+		"both":       []any{"${data.terraform_remote_state.dev_database.outputs.endpoint}", "$${literal}"},
+	}
+	for name, value := range want {
+		if diff := cmp.Diff(value, module[name]); diff != "" {
+			t.Errorf("argument %s (-want +got):\n%s", name, diff)
+		}
+	}
+
+	host := get(t, out, "provider", "kubernetes", 0, "host")
+	if host != "${data.terraform_remote_state.dev_database.outputs.endpoint}" {
+		t.Errorf("provider host = %v", host)
+	}
+
+	wantStates := map[string]any{
+		"dev_database": map[string]any{
+			"backend": "gcs",
+			"config":  map[string]any{"bucket": "acme-state", "prefix": "dev/database"},
+		},
+		"global_dns": map[string]any{
+			"backend": "local",
+			"config":  map[string]any{"path": "../global_dns/terraform.tfstate"},
+		},
+	}
+	if diff := cmp.Diff(wantStates, get(t, out, "data", "terraform_remote_state")); diff != "" {
+		t.Errorf("remote states (-want +got):\n%s", diff)
+	}
+
+	// The stack that is read gets no data source of its own.
+	if _, ok := renderStack(t, src, "dev_database")["data"]; ok {
+		t.Error("dev_database reads remote state")
+	}
+}
+
+func TestRenderStackOutputsBackends(t *testing.T) {
+	src := `env "dev" {}
+stack "network" {
+  envs = [envs.dev]
+  dir  = "net/dev"
+  backend "local" {
+    path = "state/network.tfstate"
+  }
+}
+stack "remote" {
+  envs = [envs.dev]
+  dir  = "remote"
+  backend "remote" {
+    organization = "acme"
+    workspaces {
+      name = "remote"
+    }
+  }
+}
+stack "api" {
+  envs  = [envs.dev]
+  needs = [stacks.network, stacks.remote]
+  dir   = "api"
+  app {
+    source  = "./apps/api"
+    network = needs.network.id
+    remote  = needs.remote.id
+  }
+}
+`
+	want := map[string]any{
+		"dev_network": map[string]any{
+			"backend": "local",
+			"config":  map[string]any{"path": "../net/dev/state/network.tfstate"},
+		},
+		"dev_remote": map[string]any{
+			"backend": "remote",
+			"config": map[string]any{
+				"organization": "acme",
+				"workspaces":   map[string]any{"name": "remote"},
+			},
+		},
+	}
+	got := get(t, renderStack(t, src, "api"), "data", "terraform_remote_state")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("remote states (-want +got):\n%s", diff)
+	}
+}
+
+func TestRenderStackOutputMisuse(t *testing.T) {
+	base := `env "dev" {}
+stack "database" {
+  envs = [envs.dev]
+}
+stack "api" {
+  envs  = [envs.dev]
+  needs = [stacks.database]
+  app {
+    source = "./apps/api"
+    value  = EXPR
+  }
+}
+`
+	for _, expr := range []string{
+		`upper(needs.database.name)`,
+		`{ port = tostring(needs.database.port) == "" }`,
+	} {
+		err := renderError(t, strings.Replace(base, "EXPR", expr, 1))
+		if !strings.Contains(err.Error(), "output of another stack") {
+			t.Errorf("%s: error = %v", expr, err)
+		}
+	}
+}

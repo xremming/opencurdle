@@ -73,8 +73,9 @@ env's own `after`, so the chain is not broken by an empty env.
 
 Dependency cycles are errors. Cycles in env `after`, and a stack that lists
 itself in `needs`, are reported by every command. Cycles between stack
-instances that involve `needs`, including ones that combine `needs` and
-`after`, are reported by the commands that build the dependency graph:
+instances that involve `needs`, including
+ones that combine them with `after`, are reported by the commands that build
+the dependency graph:
 `graph`, `list`, `init`, `plan` and `apply`.
 
 ## Run order
@@ -114,19 +115,70 @@ them.
 
 ## Reading outputs of other stacks
 
-opencurdle does not pass values between stacks. A stack that needs another
-stack's outputs reads them from its state with a `terraform_remote_state`
-data source: inside its app, or in an [OpenTofu file in its
-folder](/concepts/stack-files/) when it has no app. The other stack
-re-exports the outputs through its app's [`outputs`](/concepts/apps/#outputs)
-block.
+App arguments and provider configuration can use the outputs of the stack
+instances in `needs`, through the name `needs`:
 
-This keeps every stack folder usable with plain OpenTofu.
+```hcl
+provider "kubernetes" {
+  host = needs.cluster.endpoint
+}
+
+stack "api" {
+  envs      = [envs.dev, envs.prod]
+  needs     = [stacks.cluster, stacks.database, envs.global.stacks.dns]
+  providers = [provider.kubernetes]
+
+  app {
+    source = "./apps/api"
+
+    database = needs.database.connection_name
+    zone_id  = needs.dns.zone_id
+  }
+}
+```
+
+`needs` stays a plain list of stack instances, and the `needs` name is built
+from it for each instance. `needs.<stack>.<output>` is an output of the
+needed instance of that stack, whichever env it is in, so `needs.dns` above
+is `global/dns`. `needs["<env>/<stack>"].<output>` names the instance by its
+ID, which is required when two needed instances share a stack name, such as
+`dev/dns` and `global/dns`.
+
+A stack has to list another stack in `needs` before it can use its outputs.
+Using an output does not add a dependency by itself, so the dependencies are
+always the ones `needs` lists. When an [override](/concepts/layers/) removes
+a stack from `needs`, the outputs of that stack cannot be used in that env
+either.
+
+The values are only known once the other stack is applied, so opencurdle
+does not read them itself. It writes a `terraform_remote_state` data source
+into the generated files, which reads the other instance's state with that
+instance's backend configuration, and refers to the output through it:
+
+```json
+"database": "${data.terraform_remote_state.dev_database.outputs.connection_name}"
+```
+
+The stack folder keeps working with plain OpenTofu. A stack without a backend
+keeps its state in its own folder, and the data source reads it from there.
+
+- The other stack must have the output in its root module: listed in its
+  app's [`outputs`](/concepts/apps/#outputs) block, or declared in an
+  [OpenTofu file in its folder](/concepts/stack-files/). opencurdle does not
+  check the name; OpenTofu reports a missing output when it plans.
+- An output can be used as it is, inserted into a string, or narrowed with
+  attribute and index steps whose keys are written out, such as
+  `needs.network.subnets["europe-west1"].id`. Changing it with a function is
+  an error, because its value is not known yet.
+- Outputs cannot be used in other settings. Params, labels, `needs`, `dir`
+  and the backend must be known when generating, and variables files and
+  environment variables reach OpenTofu as they are, without being evaluated.
 
 :::caution
-A plan reads the current state of the stacks it depends on. When a run
-changes a stack and a dependent stack in one go, the dependent stack's plan
-does not see the change until the first stack is applied, so plans of
-dependent stacks can be incomplete. `apply` runs instances in order and is not
-affected.
+A plan reads the current state of the stacks whose outputs it uses. When a
+plan covers a stack and a stack whose outputs it reads, the reading stack's
+plan does not see the changes planned for the other one, and it fails if the
+other one has never been applied. `opencurdle plan` prints a note when this
+happens. `apply` is not affected, because it applies each instance before it
+plans the next.
 :::
