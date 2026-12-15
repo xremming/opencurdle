@@ -40,9 +40,10 @@ const runHelp = filtersHelp + `
 The generated files of the selected instances are updated first. OpenTofu
 comes from the CURDLE_TOFU environment variable, or "tofu" from PATH.
 With a terraform block, Terraform comes from CURDLE_TERRAFORM, or
-"terraform" from PATH. The run stops at the first stack that fails. Secrets
-are read before OpenTofu or Terraform starts; a secret already set in the environment as TF_VAR_<name>, or as the
-environment variable that uses it, is not read again.`
+"terraform" from PATH. Init and apply stop at the first stack that fails.
+Secrets are read before OpenTofu or Terraform starts; a secret already set in
+the environment as TF_VAR_<name>, or as the environment variable that uses it,
+is not read again.`
 
 // exitError carries the exit status of a command that has already printed
 // why it failed.
@@ -111,6 +112,8 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		autoApprove, _ := cmd.Flags().GetBool("auto-approve")
 		check, _ := cmd.Flags().GetBool("check")
 		jsonOutput, _ := cmd.Flags().GetBool("json")
+		summary, _ := cmd.Flags().GetString("summary")
+		failOnDestroy, _ := cmd.Flags().GetBool("fail-on-destroy")
 		diagnostics, _ := cmd.Flags().GetString("diagnostics")
 		return &options{
 			dir:         dir,
@@ -119,10 +122,13 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 			autoApprove: autoApprove,
 			check:       check,
 			json:        jsonOutput,
-			filters:     args,
-			stdin:       stdin,
-			stdout:      cmd.OutOrStdout(),
-			stderr:      cmd.ErrOrStderr(),
+
+			summary:       summary,
+			failOnDestroy: failOnDestroy,
+			filters:       args,
+			stdin:         stdin,
+			stdout:        cmd.OutOrStdout(),
+			stderr:        cmd.ErrOrStderr(),
 		}
 	}
 
@@ -164,6 +170,30 @@ printed with a diff, and the exit status is 1 if there are any.`,
 		formatCommand)
 	format.Flags().Bool("check", false, "report unformatted files instead of rewriting them")
 	withDiagnostics(format)
+
+	planCmd := selecting("plan",
+		`Run "init" and "plan" for the selected stack instances`,
+		`Run "init" and "plan" for the selected stack instances, in dependency
+order, and summarize the plans: what each stack changes, which resources are
+destroyed or replaced, and which plans may still change. Plans of stacks that
+depend on other selected stacks are based on the current state of those
+stacks, so they can change once those stacks are applied. Planning goes on
+after a stack fails, so that the summary covers every stack.
+
+With --summary json or markdown, the summary is the only output on stdout,
+and the output of the run goes to stderr.
+`+runHelp,
+		runAction(runner.Plan))
+	planCmd.Flags().String("summary", "text", "print the summary as `FORMAT`: text, json or markdown (for a pull request comment)")
+	_ = planCmd.RegisterFlagCompletionFunc("summary", cobra.FixedCompletions(summaryFormats, cobra.ShellCompDirectiveNoFileComp))
+	planCmd.Flags().Bool("fail-on-destroy", false, "exit with status 1 when a plan destroys or replaces a resource")
+	planCmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+		format, _ := cmd.Flags().GetString("summary")
+		if !slices.Contains(summaryFormats, format) {
+			return fmt.Errorf("--summary must be one of %s, but got %q", strings.Join(summaryFormats, ", "), format)
+		}
+		return nil
+	}
 
 	explainCmd := plain("explain <instance> [path]",
 		"Show where each setting of a stack instance comes from",
@@ -241,14 +271,7 @@ The exit status is 1 if any expression failed.
 			`Run "init" for the selected stack instances`,
 			`Run "init" for the selected stack instances, in dependency order.`+"\n"+runHelp,
 			runAction(runner.Init)),
-		selecting("plan",
-			`Run "init" and "plan" for the selected stack instances`,
-			`Run "init" and "plan" for the selected stack instances, in dependency
-order. Plans of stacks that depend on other selected stacks are based on the
-current state of those stacks, so they can change once those stacks are
-applied.
-`+runHelp,
-			runAction(runner.Plan)),
+		planCmd,
 		apply,
 		explainCmd,
 		consoleCmd,

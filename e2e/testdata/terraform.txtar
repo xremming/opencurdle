@@ -11,6 +11,12 @@ stdout '"name": "terraform"'
 [terraform] stdout 'Running "terraform init -input=false" for dev/app'
 [terraform] stdout 'terraform_data.app will be created'
 
+# The summary reads Terraform's saved plans too. The state is hand-written,
+# so that the plan destroys a resource without anything being applied.
+[terraform] stdout '^  dev/app  1 to add, 1 to destroy \(terraform_data\.old\)$'
+[terraform] curdle plan --summary json
+[terraform] stdout '"destroyed": \[\n\s+"terraform_data.old"'
+
 # curdle never runs OpenTofu in place of Terraform. In an OpenTofu variant,
 # Terraform is a stub that fails.
 [tofu] ! curdle plan
@@ -41,6 +47,34 @@ stack "app" {
 -- stacks/dev_app/main.tf --
 resource "terraform_data" "app" {
   input = "app"
+}
+-- stacks/dev_app/terraform.tfstate --
+{
+  "version": 4,
+  "terraform_version": "1.6.0",
+  "serial": 1,
+  "lineage": "8f4b3c2a-0000-4000-8000-000000000003",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "old",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "old-id",
+            "input": null,
+            "output": null,
+            "triggers_replace": null
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    }
+  ]
 }
 -- want/config.tf.json --
 {

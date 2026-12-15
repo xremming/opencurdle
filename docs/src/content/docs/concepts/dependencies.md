@@ -179,6 +179,7 @@ A plan reads the current state of the stacks whose outputs it uses. When a
 plan covers a stack and a stack whose outputs it reads, the reading stack's
 plan does not see the changes planned for the other one, and it fails if the
 other one has never been applied. `curdle plan` prints a note when this
-happens. `apply` is not affected, because it applies each instance before it
-plans the next.
+happens, and its [summary](/reference/cli/#plans-that-may-still-change)
+marks the plans that may still change. `apply` is not affected, because it
+applies each instance before it plans the next.
 :::

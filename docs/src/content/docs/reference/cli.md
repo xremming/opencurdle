@@ -240,7 +240,7 @@ curdle graph --json | jq -r '.edges[] | select(.from == "prod/database") | .to'
 
 ```text
 curdle init  [filters] [--with-deps]
-curdle plan  [filters] [--with-deps]
+curdle plan  [filters] [--with-deps] [--summary FORMAT] [--fail-on-destroy]
 curdle apply [filters] [--with-deps] [--auto-approve]
 ```
 
@@ -260,14 +260,15 @@ stack instances:
    | Command | Runs in each stack folder |
    |---|---|
    | `init` | `tofu init -input=false` |
-   | `plan` | `tofu init -input=false`, then `tofu plan -input=false` |
+   | `plan` | `tofu init -input=false`, then `tofu plan -input=false -out=<file>` and `tofu show -json <file>` |
    | `apply` | `tofu init -input=false`, then `tofu apply` |
 
    With a `terraform` block, every command runs `terraform` instead of
    `tofu`.
 
-4. The run stops at the first command that fails, and OpenCurdle exits with
-   status 1.
+4. `init` and `apply` stop at the first command that fails. `plan` changes
+   nothing, so it goes on with the next instance, to summarize every plan.
+   Either way, OpenCurdle exits with status 1 when a command failed.
 
 Without `--auto-approve`, `apply` runs interactively and OpenTofu asks for
 approval in every stack. With `--auto-approve`, it runs `tofu apply
@@ -279,7 +280,7 @@ When `plan` covers a stack instance that [reads
 outputs](/concepts/dependencies/#reading-outputs-of-other-stacks) of a needed
 instance in the same run, it first prints a note: the reading instance's plan
 is based on the other instance's current state, so it does not show the
-changes planned for it.
+changes planned for it. The [summary](#plan-summary) marks such plans.
 
 OpenTofu is the `CURDLE_TOFU` environment variable if it is set, and
 `tofu` from `PATH` otherwise. Terraform is `CURDLE_TERRAFORM` or
@@ -289,6 +290,106 @@ Pressing Ctrl-C lets the current OpenTofu command handle the interruption as
 usual and then stops the run before the next OpenTofu command, including the
 next command of the same instance. A `SIGTERM` is passed
 on to the running OpenTofu process.
+
+### Plan summary
+
+`plan` ends with a summary of every plan, in run order:
+
+```text
+Plan summary for 5 stack instances:
+
+  dev/broken    failed: see the output above
+  dev/legacy    1 to destroy (terraform_data.old)
+  dev/network   1 to replace (terraform_data.network), 1 output to change
+  dev/quiet     no changes
+  dev/database  1 to add
+                may change once dev/network is applied
+
+Found 1 destroy and 1 replacement in 2 stack instances.
+1 plan may change once the stack instances it needs are applied: OpenTofu plans each stack against the current state of the stacks it needs, which does not include their planned changes yet. Apply them first and plan again to see the final changes.
+```
+
+- Destroyed, replaced and forgotten resources are named, since they are what
+  a reviewer has to look at. Imports and changed root module outputs are
+  counted too.
+- A stack that failed is listed as failed, and one the run did not reach,
+  because it was interrupted, as not planned.
+
+#### Plans that may still change
+
+A plan is only final once everything it depends on is applied. OpenTofu plans
+each stack against the current state of the stacks it needs, so when a needed
+stack in the same run has changes of its own, the dependent's plan does not
+show their effect yet. Its plan may change, or fail, once the other stack is
+applied. Typical causes are an output it [reads](/concepts/dependencies/#reading-outputs-of-other-stacks)
+that changes, and a data source that looks up a resource the other stack is
+still to create.
+
+The summary marks a plan as one that "may change once X is applied" when an
+instance in its `needs`, planned in the same run, changes resources or
+outputs, failed, or was not planned. The mark carries over: a stack whose
+needed stack is marked is marked too, even when that stack's own plan has no
+changes. Env order from `after` does not mark a plan, since it orders
+rollouts rather than passing data. Instances outside the run are not
+considered, because their pending changes are unknown.
+
+A marked plan is not wrong, only incomplete. To see the final changes, apply
+the needed stacks first, with `curdle apply` in run order, and plan again.
+`apply` is not affected, because it applies each stack before it plans the
+next.
+
+#### Summary formats
+
+`--summary` picks the format:
+
+| Format | Output |
+|---|---|
+| `text` | The summary above, after the output of the run. |
+| `json` | The summary as JSON, for scripts and agents. |
+| `markdown` | A table to post as a pull request comment, with the full plan of every stack with changes in a collapsed section. Plans that would make the comment longer than GitHub allows are left out. |
+
+With `json` and `markdown`, the summary is the only output on stdout, and
+the output of the run goes to stderr, so `curdle plan --summary markdown >
+plan.md` writes just the comment.
+
+The JSON has the `tool` and one entry per instance, in run order:
+
+| Field | Meaning |
+|---|---|
+| `id`, `env`, `stack`, `dir` | As in [`list --json`](#list). |
+| `status` | `planned`, `failed` or `not_planned`. |
+| `changes` | Counts of `add`, `change`, `replace`, `destroy`, `forget`, `import` and changed `outputs`. |
+| `replaced`, `destroyed`, `forgotten` | The addresses of those resources. |
+| `waits_for` | The needed instances whose changes the plan does not include yet. Empty when the plan is final. |
+| `error` | Why the instance failed. |
+
+`totals` sums up the `changes`, and counts the `instances`, those that
+`changed`, `failed`, were `not_planned` and are `waiting`.
+
+`--fail-on-destroy` makes `plan` exit with status 1 when any plan destroys
+or replaces a resource, for CI that should not let such changes through
+unnoticed.
+
+The plans are saved in a temporary folder that only the user can read, since
+plan files can hold secrets, and removed when the run ends. OpenTofu's
+message about applying the saved plan refers to that file; `curdle apply`
+plans again instead. The Markdown summary includes the plans as OpenTofu
+shows them, which hides values marked as sensitive but not others, so check
+what a plan may contain before posting it where others can read it.
+
+A GitHub Actions job that comments the summary on a pull request:
+
+```yaml
+- name: Plan
+  run: curdle plan --summary markdown > plan.md
+
+- name: Comment the plan
+  if: always()
+  env:
+    GH_TOKEN: ${{ github.token }}
+    PR: ${{ github.event.pull_request.number }}
+  run: gh pr comment "$PR" --body-file plan.md
+```
 
 ### Provider plugin cache
 
@@ -449,8 +550,8 @@ as `${needs["<id>"].<output>}`.
 
 ## JSON output
 
-`list --json`, `graph --json`, `explain --json` and `inspect` print JSON for
-scripts, CI jobs and agents. Their shapes are a contract:
+`list --json`, `graph --json`, `explain --json`, `plan --summary json` and
+`inspect` print JSON for scripts, CI jobs and agents. Their shapes are a contract:
 
 - Fields are only added. Removing or renaming a field is called out in the
   release notes.

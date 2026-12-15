@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -48,6 +50,10 @@ type Options struct {
 	// Display shortens paths for messages. It may be nil.
 	Display func(path string) string
 
+	// PlanText makes a plan run also read each plan as OpenTofu shows it to
+	// people, into PlanResult.Text.
+	PlanText bool
+
 	// Signals delivers the signals OpenCurdle received. After any of them
 	// the run stops before its next step. Every signal except os.Interrupt
 	// is also forwarded to the running OpenTofu process. An interrupt from
@@ -56,10 +62,14 @@ type Options struct {
 	Signals <-chan os.Signal
 }
 
-// Run runs action in the folder of each instance, in the given order, and
-// stops at the first failure. Every secret the instances need is read before
-// OpenTofu starts, so that a missing secret fails the run early.
-func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, action Action, opts Options) error {
+// Run runs action in the folder of each instance, in the given order. Every
+// secret the instances need is read before OpenTofu starts, so that a missing
+// secret fails the run early.
+//
+// Init and apply stop at the first failure. A plan changes nothing, so a plan
+// run goes on after a failed instance, to report on every instance, and
+// returns the result of each, in the given order, even when it fails.
+func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, action Action, opts Options) ([]*PlanResult, error) {
 	tool := cfg.Tool
 	if opts.Executable == "" {
 		opts.Executable = tool.Command()
@@ -71,7 +81,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		executable, err = filepath.Abs(executable)
 	}
 	if err != nil {
-		return fmt.Errorf("cannot find %s: %w", tool.DisplayName(), err)
+		return nil, fmt.Errorf("cannot find %s: %w", tool.DisplayName(), err)
 	}
 	opts.Executable = executable
 
@@ -94,7 +104,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		environs[inst.ID] = environ
 	}
 	if len(errs) > 0 {
-		return fmt.Errorf("cannot start %s: %w", tool.DisplayName(), errors.Join(errs...))
+		return nil, fmt.Errorf("cannot start %s: %w", tool.DisplayName(), errors.Join(errs...))
 	}
 	usePluginCache(cfg, instances, environs, resolver.base, opts)
 
@@ -102,16 +112,36 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	if display == nil {
 		display = func(path string) string { return path }
 	}
+	var results []*PlanResult
+	var planDir string
 	if action == Plan {
 		noteReadsWithinRun(instances, tool, opts.Stdout)
+		for _, inst := range instances {
+			results = append(results, &PlanResult{Instance: inst, Status: NotPlanned})
+		}
+		// Plan files can hold secrets in plain text, so they are kept out of
+		// the stack folders, in a folder only the user can read, and removed
+		// after the run.
+		planDir, err = os.MkdirTemp("", "curdle-plans")
+		if err != nil {
+			return results, fmt.Errorf("cannot create a folder for the plans: %w", err)
+		}
+		defer os.RemoveAll(planDir)
+	}
+	// finish completes the results of a plan run that ends with err.
+	finish := func(err error) ([]*PlanResult, error) {
+		markWaits(results)
+		return results, err
 	}
 
-	for _, inst := range instances {
+	var failed []string
+	for i, inst := range instances {
 		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
+		planFile := filepath.Join(planDir, strconv.Itoa(i)+".tfplan")
 		steps := [][]string{{"init", "-input=false"}}
 		switch action {
 		case Plan:
-			steps = append(steps, append([]string{"plan", "-input=false"}, parallelism(inst)...))
+			steps = append(steps, append([]string{"plan", "-input=false", "-out=" + planFile}, parallelism(inst)...))
 		case Apply:
 			args := []string{"apply"}
 			if opts.AutoApprove {
@@ -120,19 +150,73 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 			steps = append(steps, append(args, parallelism(inst)...))
 		}
 
+		var stepErr error
 		for _, args := range steps {
 			if err := ctx.Err(); err != nil {
-				return err
+				return finish(err)
 			}
 			if received := sig.received(); received != nil {
-				return fmt.Errorf("stopped before running %s, because OpenCurdle received %s", inst.ID, received)
+				return finish(fmt.Errorf("stopped before running %s, because OpenCurdle received %s", inst.ID, received))
 			}
 			fmt.Fprintf(opts.Stdout, "\nRunning \"%s %s\" for %s in %s.\n", tool.Command(), strings.Join(args, " "), inst.ID, display(dir))
 			if err := runTool(dir, args, environs[inst.ID], opts, sig); err != nil {
-				return fmt.Errorf("stack instance %s: %s %s: %w", inst.ID, tool.Command(), args[0], err)
+				stepErr = fmt.Errorf("stack instance %s: %s %s: %w", inst.ID, tool.Command(), args[0], err)
+				break
+			}
+		}
+		if stepErr == nil && action == Plan {
+			stepErr = readPlan(results[i], dir, planFile, environs[inst.ID], opts, sig)
+		}
+		switch {
+		case stepErr == nil:
+		case action != Plan:
+			return nil, stepErr
+		default:
+			results[i].Status = PlanFailed
+			results[i].Err = stepErr
+			failed = append(failed, inst.ID)
+			// A step that failed because of a signal or a cancelled run ends
+			// the whole run.
+			if sig.received() != nil || ctx.Err() != nil {
+				return finish(stepErr)
 			}
 		}
 	}
+
+	if action != Plan {
+		return nil, nil
+	}
+	if len(failed) > 0 {
+		return finish(fmt.Errorf("planning failed for %s", strings.Join(failed, ", ")))
+	}
+
+	return finish(nil)
+}
+
+// readPlan reads a saved plan with "show -json", and with "show" for people
+// when the options ask for it, into a result.
+func readPlan(result *PlanResult, dir, planFile string, environ []string, opts Options, sig *signals) error {
+	command := filepath.Base(opts.Executable)
+
+	var data bytes.Buffer
+	if err := runToolTo(dir, []string{"show", "-json", planFile}, environ, &data, opts, sig); err != nil {
+		return fmt.Errorf("stack instance %s: %s show: %w", result.Instance.ID, command, err)
+	}
+	changes, err := parsePlan(data.Bytes())
+	if err != nil {
+		return fmt.Errorf("stack instance %s: %w", result.Instance.ID, err)
+	}
+
+	if opts.PlanText {
+		var text bytes.Buffer
+		if err := runToolTo(dir, []string{"show", "-no-color", planFile}, environ, &text, opts, sig); err != nil {
+			return fmt.Errorf("stack instance %s: %s show: %w", result.Instance.ID, command, err)
+		}
+		result.Text = text.String()
+	}
+
+	result.Status = Planned
+	result.Changes = changes
 
 	return nil
 }
@@ -217,11 +301,16 @@ func parallelism(inst *config.Instance) []string {
 // tied to the run's context, because killing it can leave state locked;
 // signals reach it through the signals watcher instead.
 func runTool(dir string, args, environ []string, opts Options, sig *signals) error {
+	return runToolTo(dir, args, environ, opts.Stdout, opts, sig)
+}
+
+// runToolTo is runTool with the standard output going to stdout.
+func runToolTo(dir string, args, environ []string, stdout io.Writer, opts Options, sig *signals) error {
 	cmd := exec.Command(opts.Executable, args...)
 	cmd.Dir = dir
 	cmd.Env = environ
 	cmd.Stdin = opts.Stdin
-	cmd.Stdout = opts.Stdout
+	cmd.Stdout = stdout
 	cmd.Stderr = opts.Stderr
 
 	if err := cmd.Start(); err != nil {

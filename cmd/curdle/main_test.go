@@ -193,7 +193,8 @@ func TestPlanCommand(t *testing.T) {
 	dir := fixture(t)
 	log := filepath.Join(t.TempDir(), "tofu.log")
 	tofu := filepath.Join(t.TempDir(), "tofu")
-	script := "#!/bin/sh\necho \"$(basename \"$PWD\") $1\" >> \"" + log + "\"\n"
+	script := "#!/bin/sh\necho \"$(basename \"$PWD\") $1\" >> \"" + log + "\"\n" +
+		"if [ \"$1\" = show ]; then echo '{}'; fi\n"
 	if err := os.WriteFile(tofu, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func TestPlanCommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("plan: code %d, stderr %q", code, stderr)
 	}
-	if !strings.Contains(stdout, `Ran "plan" for 2 stack instances.`) {
+	if !strings.Contains(stdout, "Plan summary for 2 stack instances:\n\n  global/projects  no changes\n  dev/database     no changes\n") {
 		t.Errorf("stdout = %q", stdout)
 	}
 
@@ -219,7 +220,7 @@ func TestPlanCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "global_projects init\nglobal_projects plan\ndev_database init\ndev_database plan\n"
+	want := "global_projects init\nglobal_projects plan\nglobal_projects show\ndev_database init\ndev_database plan\ndev_database show\n"
 	if string(content) != want {
 		t.Errorf("tofu calls = %q, want %q", content, want)
 	}

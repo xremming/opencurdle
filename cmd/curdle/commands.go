@@ -31,6 +31,11 @@ type options struct {
 	json        bool
 	filters     []string
 
+	// summary is the format of plan's summary, and failOnDestroy makes plan
+	// fail when a stack would destroy or replace a resource.
+	summary       string
+	failOnDestroy bool
+
 	stdin          io.Reader
 	stdout, stderr io.Writer
 }
@@ -314,6 +319,14 @@ func runAction(action runner.Action) func(opts *options) int {
 			return 1
 		}
 
+		// A JSON or Markdown summary is the product of the command, so it has
+		// stdout to itself and the log of the run goes to stderr.
+		log := opts.stdout
+		machineSummary := action == runner.Plan && opts.summary != "" && opts.summary != "text"
+		if machineSummary {
+			log = opts.stderr
+		}
+
 		// Only the selected stacks are updated, so that a run never touches
 		// the files of stacks it does not run.
 		dirs := map[string]bool{}
@@ -327,7 +340,7 @@ func runAction(action runner.Action) func(opts *options) int {
 
 		changed, err := render.Write(cfg.StacksDir, files)
 		for _, p := range changed {
-			fmt.Fprintf(opts.stdout, "Wrote %s.\n", stackPath(cfg, p))
+			fmt.Fprintf(log, "Wrote %s.\n", stackPath(cfg, p))
 		}
 		if err != nil {
 			fmt.Fprintf(opts.stderr, "Failed to write the stacks: %s.\n", err)
@@ -346,22 +359,35 @@ func runAction(action runner.Action) func(opts *options) int {
 		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 		defer signal.Stop(sigs)
 
-		err = runner.Run(context.Background(), cfg, instances, action, runner.Options{
+		results, err := runner.Run(context.Background(), cfg, instances, action, runner.Options{
 			Signals:     sigs,
 			Executable:  executable,
 			AutoApprove: opts.autoApprove,
 			Environ:     os.Environ(),
 			Stdin:       opts.stdin,
-			Stdout:      opts.stdout,
+			Stdout:      log,
 			Stderr:      opts.stderr,
 			Display:     displayPath,
+			PlanText:    opts.summary == "markdown",
 		})
+		if results != nil {
+			if err := writePlanSummary(opts, cfg, results); err != nil {
+				fmt.Fprintf(opts.stderr, "Failed to write the plan summary: %s.\n", err)
+				return 1
+			}
+		}
 		if err != nil {
 			fmt.Fprintf(opts.stderr, "\nThe run failed: %s.\n", err)
 			return 1
 		}
+		if opts.failOnDestroy && failsOnDestroy(results) {
+			fmt.Fprintf(opts.stderr, "\nFailing because a plan destroys or replaces resources and --fail-on-destroy is set.\n")
+			return 1
+		}
 
-		fmt.Fprintf(opts.stdout, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
+		if results == nil {
+			fmt.Fprintf(log, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
+		}
 
 		return 0
 	}
@@ -379,6 +405,21 @@ func inspect(opts *options) int {
 	}
 
 	return 0
+}
+
+// writePlanSummary writes the summary of a plan run in the format chosen
+// with --summary.
+func writePlanSummary(opts *options, cfg *config.Config, results []*runner.PlanResult) error {
+	switch opts.summary {
+	case "json":
+		return writeJSON(opts.stdout, planSummary(cfg, results))
+	case "markdown":
+		writePlanMarkdown(opts.stdout, results, cfg.Tool)
+	default:
+		writePlanText(opts.stdout, results, cfg.Tool)
+	}
+
+	return nil
 }
 
 // stackPath turns a path relative to the stacks folder into one for display.

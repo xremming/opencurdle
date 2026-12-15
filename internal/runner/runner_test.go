@@ -17,11 +17,20 @@ import (
 )
 
 // fakeTofu logs the folder, arguments and secret-carrying environment of
-// every call, and fails when its folder and command match FAIL_ON.
+// every call, with saved plans as PLAN<n>, and fails when its folder and
+// command match FAIL_ON. "show -json" prints the plan in $PLANS/<folder>.json,
+// or an empty plan.
 const fakeTofu = `#!/bin/sh
-echo "$(basename "$PWD") $* TF_VAR_token=${TF_VAR_token-} API_KEY=${API_KEY-}" >> "$TOFU_LOG"
+args=$(echo "$*" | sed -E 's#[^ =]*/([0-9]+)\.tfplan#PLAN\1#g')
+echo "$(basename "$PWD") $args TF_VAR_token=${TF_VAR_token-} API_KEY=${API_KEY-}" >> "$TOFU_LOG"
 if [ "$(basename "$PWD") $1" = "${FAIL_ON-}" ]; then
   exit 3
+fi
+if [ "$1 $2" = "show -json" ]; then
+  plan="${PLANS-}/$(basename "$PWD").json"
+  if [ -f "$plan" ]; then cat "$plan"; else echo '{"format_version":"1.2"}'; fi
+elif [ "$1" = show ]; then
+  echo "Plan of $(basename "$PWD")."
 fi
 `
 
@@ -98,7 +107,8 @@ func (h *harness) writeScript(name, content string) string {
 	return p
 }
 
-func (h *harness) run(action Action, autoApprove bool, ids ...string) error {
+// instances returns the instances with the given IDs, in that order.
+func (h *harness) instances(ids ...string) []*config.Instance {
 	h.t.Helper()
 
 	var instances []*config.Instance
@@ -113,14 +123,23 @@ func (h *harness) run(action Action, autoApprove bool, ids ...string) error {
 		h.t.Fatalf("not every instance of %v exists", ids)
 	}
 
+	return instances
+}
+
+func (h *harness) run(action Action, autoApprove bool, ids ...string) error {
+	h.t.Helper()
+
+	instances := h.instances(ids...)
 	var out strings.Builder
-	return Run(context.Background(), h.cfg, instances, action, Options{
+	_, err := Run(context.Background(), h.cfg, instances, action, Options{
 		Executable:  filepath.Join(h.dir, "tofu"),
 		AutoApprove: autoApprove,
 		Environ:     h.environ,
 		Stdout:      &out,
 		Stderr:      &out,
 	})
+
+	return err
 }
 
 func (h *harness) lines(path string) []string {
@@ -185,11 +204,14 @@ func TestPlanRunsInOrderWithSecrets(t *testing.T) {
 
 	want := []string{
 		"dev_slow init -input=false TF_VAR_token= API_KEY=",
-		"dev_slow plan -input=false -parallelism=1 TF_VAR_token= API_KEY=",
+		"dev_slow plan -input=false -out=PLAN0 -parallelism=1 TF_VAR_token= API_KEY=",
+		"dev_slow show -json PLAN0 TF_VAR_token= API_KEY=",
 		"dev_app init -input=false TF_VAR_token=value-of-token-dev API_KEY=key:value-of-shared",
-		"dev_app plan -input=false TF_VAR_token=value-of-token-dev API_KEY=key:value-of-shared",
+		"dev_app plan -input=false -out=PLAN1 TF_VAR_token=value-of-token-dev API_KEY=key:value-of-shared",
+		"dev_app show -json PLAN1 TF_VAR_token=value-of-token-dev API_KEY=key:value-of-shared",
 		"prod_app init -input=false TF_VAR_token=value-of-token-prod API_KEY=key:value-of-shared",
-		"prod_app plan -input=false TF_VAR_token=value-of-token-prod API_KEY=key:value-of-shared",
+		"prod_app plan -input=false -out=PLAN2 TF_VAR_token=value-of-token-prod API_KEY=key:value-of-shared",
+		"prod_app show -json PLAN2 TF_VAR_token=value-of-token-prod API_KEY=key:value-of-shared",
 	}
 	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
 		t.Errorf("tofu calls (-want +got):\n%s", diff)
@@ -209,7 +231,8 @@ func TestEnvironmentWins(t *testing.T) {
 
 	want := []string{
 		"dev_app init -input=false TF_VAR_token=from-ci API_KEY=ci-key",
-		"dev_app plan -input=false TF_VAR_token=from-ci API_KEY=ci-key",
+		"dev_app plan -input=false -out=PLAN0 TF_VAR_token=from-ci API_KEY=ci-key",
+		"dev_app show -json PLAN0 TF_VAR_token=from-ci API_KEY=ci-key",
 	}
 	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
 		t.Errorf("tofu calls (-want +got):\n%s", diff)
@@ -250,15 +273,35 @@ func TestSecretFailuresStopBeforeOpenTofu(t *testing.T) {
 	}
 }
 
-func TestStopsAtFirstFailure(t *testing.T) {
-	h := newHarness(t, twoEnvs, "FAIL_ON=dev_app plan")
+func TestApplyStopsAtFirstFailure(t *testing.T) {
+	h := newHarness(t, twoEnvs, "FAIL_ON=dev_app apply")
 
-	err := h.run(Plan, false, "dev/app", "prod/app")
-	if err == nil || !strings.Contains(err.Error(), "dev/app: tofu plan: exit status 3") {
+	err := h.run(Apply, true, "dev/app", "prod/app")
+	if err == nil || !strings.Contains(err.Error(), "dev/app: tofu apply: exit status 3") {
 		t.Errorf("error = %v", err)
 	}
 	if got := h.lines(h.tofuLog); len(got) != 2 {
 		t.Errorf("tofu calls after the failure: %v", got)
+	}
+}
+
+func TestPlanGoesOnAfterFailure(t *testing.T) {
+	h := newHarness(t, twoEnvs, "FAIL_ON=dev_app plan")
+
+	results, err := Run(context.Background(), h.cfg, h.instances("dev/app", "prod/app"), Plan, Options{
+		Executable: filepath.Join(h.dir, "tofu"),
+		Environ:    h.environ,
+		Stdout:     &strings.Builder{},
+		Stderr:     &strings.Builder{},
+	})
+	if err == nil || err.Error() != "planning failed for dev/app" {
+		t.Errorf("error = %v", err)
+	}
+	if len(results) != 2 || results[0].Status != PlanFailed || results[1].Status != Planned {
+		t.Fatalf("results = %+v", results)
+	}
+	if got := results[0].Err; got == nil || !strings.Contains(got.Error(), "dev/app: tofu plan: exit status 3") {
+		t.Errorf("error of dev/app = %v", got)
 	}
 }
 
@@ -288,7 +331,7 @@ func TestCancelledRunStartsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := Run(ctx, h.cfg, h.cfg.Instances[:1], Plan, Options{
+	_, err := Run(ctx, h.cfg, h.cfg.Instances[:1], Plan, Options{
 		Executable: filepath.Join(h.dir, "tofu"),
 		Environ:    h.environ,
 		Stdout:     &strings.Builder{},
@@ -333,7 +376,7 @@ func TestRelativeTofuPath(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 	t.Chdir(h.dir)
 
-	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+	_, err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
 		Executable: "./tofu",
 		Environ:    h.environ,
 		Stdout:     &strings.Builder{},
@@ -350,7 +393,7 @@ func TestRelativeTofuPath(t *testing.T) {
 func TestMissingTofu(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 
-	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+	_, err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
 		Executable: filepath.Join(h.dir, "does-not-exist"),
 		Environ:    h.environ,
 	})
@@ -367,7 +410,7 @@ func TestTerraform(t *testing.T) {
 	t.Setenv("PATH", h.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	var out strings.Builder
-	err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+	_, err := Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
 		Environ: h.environ,
 		Stdout:  &out,
 		Stderr:  &out,
@@ -382,7 +425,7 @@ func TestTerraform(t *testing.T) {
 		t.Errorf("output = %q", out.String())
 	}
 
-	err = Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
+	_, err = Run(context.Background(), h.cfg, h.cfg.Instances[:1], Init, Options{
 		Executable: filepath.Join(h.dir, "does-not-exist"),
 		Environ:    h.environ,
 	})
@@ -418,7 +461,7 @@ stack "api" {
 			}
 		}
 		var out strings.Builder
-		err := Run(context.Background(), h.cfg, instances, action, Options{
+		_, err := Run(context.Background(), h.cfg, instances, action, Options{
 			Executable: filepath.Join(h.dir, "tofu"),
 			Environ:    h.environ,
 			Stdout:     &out,
@@ -493,13 +536,14 @@ func TestSignals(t *testing.T) {
 			sigs := make(chan os.Signal, 1)
 			result := make(chan error, 1)
 			go func() {
-				result <- Run(context.Background(), h.cfg, slow, Plan, Options{
+				_, err := Run(context.Background(), h.cfg, slow, Plan, Options{
 					Executable: filepath.Join(h.dir, "tofu"),
 					Environ:    h.environ,
 					Stdout:     &strings.Builder{},
 					Stderr:     &strings.Builder{},
 					Signals:    sigs,
 				})
+				result <- err
 			}()
 
 			deadline := time.Now().Add(5 * time.Second)

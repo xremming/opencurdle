@@ -1,0 +1,83 @@
+package runner
+
+import (
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/xremming/opencurdle/internal/config"
+)
+
+func TestParsePlan(t *testing.T) {
+	// The shape of "show -json" for a saved plan, from OpenTofu 1.13.
+	const plan = `{
+  "format_version": "1.2",
+  "resource_changes": [
+    {"address": "a.create", "mode": "managed", "change": {"actions": ["create"], "importing": null}},
+    {"address": "a.update", "mode": "managed", "change": {"actions": ["update"]}},
+    {"address": "a.noop", "mode": "managed", "change": {"actions": ["no-op"]}},
+    {"address": "a.delete", "mode": "managed", "change": {"actions": ["delete"]}},
+    {"address": "a.replace", "mode": "managed", "change": {"actions": ["delete", "create"]}},
+    {"address": "a.replace_first", "mode": "managed", "change": {"actions": ["create", "delete"]}},
+    {"address": "a.forget", "mode": "managed", "change": {"actions": ["forget"]}},
+    {"address": "a.import", "mode": "managed", "change": {"actions": ["no-op"], "importing": {"id": "x"}}},
+    {"address": "a.import_update", "mode": "managed", "change": {"actions": ["update"], "importing": {"id": "y"}}},
+    {"address": "data.a.read", "mode": "data", "change": {"actions": ["read"]}}
+  ],
+  "output_changes": {
+    "new": {"actions": ["create"], "before": null, "after": "x"},
+    "same": {"actions": ["no-op"], "before": "y", "after": "y"}
+  }
+}`
+
+	got, err := parsePlan([]byte(plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := PlanChanges{
+		Add: 1, Change: 2, Replace: 2, Destroy: 1, Forget: 1, Import: 2, Outputs: 1,
+		Replaced:  []string{"a.replace", "a.replace_first"},
+		Destroyed: []string{"a.delete"},
+		Forgotten: []string{"a.forget"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("changes (-want +got):\n%s", diff)
+	}
+
+	if _, err := parsePlan([]byte("not json")); err == nil {
+		t.Error("expected an error for invalid JSON")
+	}
+}
+
+func TestMarkWaits(t *testing.T) {
+	inst := func(id string, needs ...string) *config.Instance {
+		return &config.Instance{ID: id, Needs: needs}
+	}
+	results := []*PlanResult{
+		{Instance: inst("dev/network"), Status: Planned, Changes: PlanChanges{Change: 1}},
+		{Instance: inst("dev/quiet"), Status: Planned},
+		// A plan without changes still waits for a changed dependency, and
+		// passes the wait on to what needs it.
+		{Instance: inst("dev/database", "dev/network"), Status: Planned},
+		{Instance: inst("dev/api", "dev/database", "dev/quiet", "dev/elsewhere"), Status: Planned},
+		{Instance: inst("dev/broken"), Status: PlanFailed},
+		{Instance: inst("dev/web", "dev/broken"), Status: NotPlanned},
+		{Instance: inst("dev/calm", "dev/quiet"), Status: Planned},
+	}
+	markWaits(results)
+
+	got := map[string][]string{}
+	for _, r := range results {
+		if len(r.WaitsFor) > 0 {
+			got[r.Instance.ID] = r.WaitsFor
+		}
+	}
+	want := map[string][]string{
+		"dev/database": {"dev/network"},
+		"dev/api":      {"dev/database"},
+		"dev/web":      {"dev/broken"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("waits (-want +got):\n%s", diff)
+	}
+}
