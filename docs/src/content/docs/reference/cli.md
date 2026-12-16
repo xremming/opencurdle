@@ -82,7 +82,8 @@ CI for GitHub to match annotations to files.
 ## Filters
 
 The commands `graph`, `list`, `init`, `plan`, `apply` and `providers lock`
-take filters that select stack instances. Without filters, every instance is selected.
+take filters that select stack instances. Without filters, every instance is
+selected. `curdle help filters` prints a summary of this section.
 
 | Filter | Selects |
 |---|---|

@@ -134,6 +134,22 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+func TestFiltersHelpTopic(t *testing.T) {
+	code, stdout, _ := runCommand(t, "help", "filters")
+	if code != 0 || !strings.Contains(stdout, "--exclude prod/api is\nthe same as '!prod/api'") {
+		t.Errorf("help filters: code %d, stdout %q", code, stdout)
+	}
+
+	// The root help lists the topic apart from the commands, and commands
+	// that take filters point to it.
+	if _, stdout, _ := runCommand(t, "--help"); !strings.Contains(stdout, "Additional help topics:\n  curdle filters") {
+		t.Errorf("--help does not list the filters topic: %q", stdout)
+	}
+	if _, stdout, _ := runCommand(t, "plan", "--help"); !strings.Contains(stdout, `Run "curdle help filters" for details.`) {
+		t.Errorf("plan --help does not point to the filters topic: %q", stdout)
+	}
+}
+
 func TestList(t *testing.T) {
 	dir := filepath.Join("..", "..", "internal", "config", "testdata", "acme")
 

@@ -30,13 +30,41 @@ repository root, for a folder with curdle.hcl, or for a .curdle or
 .config/curdle.hcl file whose dir argument names the configuration folder.`
 
 const filtersHelp = `
-Filters select stack instances: "prod/" selects every stack in the prod env,
-"/api" the api stack in every env, and "prod/api" one instance. Without
-filters every instance is selected. Dependencies of the selection are added
-when their stack sets include_with_dependents, or all of them with
---with-deps. A filter starting with "!", such as '!prod/api', excludes what
-it matches, dependencies included; quote it so the shell leaves it alone, or
-write --exclude prod/api instead.`
+Filters such as "prod/", "/api" or "prod/api" select stack instances, and
+'!prod/api' or --exclude prod/api leaves them out. Without filters every
+instance is selected. Run "curdle help filters" for details.`
+
+const filtersTopic = `Filters select the stack instances that graph, list, init, plan, apply and
+providers lock work on. Without filters, every instance is selected.
+
+  prod/        every stack instance in the prod env
+  /api         the api stack in every env it is deployed to
+  prod/api     the single instance prod/api
+  '!prod/api'  everything except prod/api; "!" works before any of the above
+
+Several filters select the union of what each selects. A filter starting
+with "!" excludes what it matches instead, whatever the order of the
+filters; with only such filters, every other instance is selected.
+
+Interactive bash and zsh read "!" as history expansion, so quote such a
+filter, or give it to --exclude (-x) without the "!": --exclude prod/api is
+the same as '!prod/api'. Repeat --exclude, or separate filters with commas.
+
+Dependencies of the selected instances are added when their stack sets
+include_with_dependents = true, or all of them, direct or indirect, with
+--with-deps. An excluded instance is never selected, not even as a
+dependency.
+
+A filter that matches no instance is an error, so that a typo cannot run
+more or less than meant, and so is a set of filters that excludes
+everything it selects. Everything after "--" is a filter.
+
+Examples:
+
+  curdle plan prod/                  every instance in prod
+  curdle plan /api --exclude dev/    the api stack in every env but dev
+  curdle apply prod/api --with-deps  prod/api and everything it depends on
+  curdle list -x dev/,local/         every instance outside dev and local`
 
 const runHelp = filtersHelp + `
 
@@ -378,6 +406,14 @@ The generated files of the selected instances are updated first.
 		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
 		validate)
 	withDiagnostics(validateCmd)
+
+	// A command without Run is a help topic: "curdle help filters" shows
+	// it, and the root help lists it apart from the commands.
+	root.AddCommand(&cobra.Command{
+		Use:   "filters",
+		Short: "How filters select stack instances",
+		Long:  filtersTopic,
+	})
 
 	root.AddCommand(
 		plain("generate",
