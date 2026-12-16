@@ -244,8 +244,8 @@ curdle graph --json | jq -r '.edges[] | select(.from == "prod/database") | .to'
 curdle init  [filters] [--with-deps] [--backend=false] [--upgrade]
              [--reconfigure | --migrate-state [--force-copy]] [--lockfile=readonly]
 curdle plan  [filters] [--with-deps] [--summary FORMAT] [--fail-on-destroy]
-             [--detailed-exitcode]
-curdle apply [filters] [--with-deps] [--auto-approve]
+             [--detailed-exitcode] [--lock-timeout DURATION]
+curdle apply [filters] [--with-deps] [--auto-approve] [--lock-timeout DURATION]
 ```
 
 These commands run OpenTofu, or Terraform with a [`terraform`
@@ -300,6 +300,12 @@ approval in every stack. With `--auto-approve`, it runs `tofu apply
 -input=false -auto-approve`.
 
 Stacks with `parallelism = false` get `-parallelism=1` for `plan` and `apply`.
+
+`--lock-timeout` passes `-lock-timeout` to `plan` and `apply`, so that they
+wait up to the given duration, such as `30s` or `5m`, for a state lock held
+by another run instead of failing at once. Use it in CI, where pipelines
+can overlap. A lock that a killed run left behind is not released by
+waiting; see [force-unlock](#force-unlock).
 
 When `plan` covers a stack instance that [reads
 outputs](/concepts/dependencies/#reading-outputs-of-other-stacks) of a needed
@@ -442,6 +448,42 @@ the stack's `.terraform.lock.hcl`. Without a lock file, the first `init` of
 each stack still downloads the provider to record its checksums, so commit
 the lock files. The cache never changes what a stack does: running the
 folder with plain `tofu` and no cache gives the same result.
+
+## force-unlock
+
+```text
+curdle force-unlock <instance> <lock-id> [--force]
+```
+
+Releases a state lock of one stack instance, such as one left behind by a
+run that was killed or lost its connection. Only release a lock when you are
+sure that no run still holds it.
+
+The lock ID is in the error of the run that met the lock, along with who
+holds the lock and since when:
+
+```text
+Error: Error acquiring the state lock
+...
+Lock Info:
+  ID:        6e1a0b55-3f0c-2d4e-9a8b-71c2d3e4f5a6
+  Path:      acme-state/prod/api/terraform.tfstate
+  Operation: OperationTypeApply
+  Who:       runner@ci-42
+  Created:   2026-12-16 09:12:03 +0000 UTC
+```
+
+In the stack folder, it runs `tofu init -input=false` and then `tofu
+force-unlock <lock-id>`, with the environment variables and secrets that
+[`init`](#init-plan-and-apply) passes, since backend credentials can come
+from secrets. OpenTofu asks before releasing the lock unless `--force` is
+given, which passes `-force`.
+
+The stack's files are not generated first, unlike with `init`, `plan` and
+`apply`: the lock lives in the backend of the stack's last run, and
+generating a changed backend would make `init` refuse to go on. Local
+state cannot be unlocked this way; neither OpenTofu nor Terraform releases
+a lock that another process holds on a local state file.
 
 ## providers lock
 

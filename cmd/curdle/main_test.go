@@ -445,6 +445,65 @@ func TestProvidersLockPlatforms(t *testing.T) {
 	}
 }
 
+func TestForceUnlockCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte("env \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := fakeTool(t, "{}")
+
+	for _, tt := range []struct {
+		args    []string
+		code    int
+		message string
+	}{
+		{[]string{"dev/app"}, 2, `Force-unlock takes a stack instance and a lock ID, but got ["dev/app"]`},
+		{[]string{"dev/nope", "1d2e3f"}, 1, `No stack instance "dev/nope" exists`},
+		{[]string{"dev/app", "1d2e3f"}, 1, `does not exist, so no run can have locked its state. Run "curdle generate" to create it.`},
+	} {
+		code, _, stderr := runCommand(t, append([]string{"force-unlock", "--dir", dir}, tt.args...)...)
+		if code != tt.code || !strings.Contains(stderr, tt.message) {
+			t.Errorf("force-unlock %q: code %d, stderr %q", tt.args, code, stderr)
+		}
+	}
+
+	// The stack's files are left as they are, even when they differ from
+	// the configuration.
+	if code, _, stderr := runCommand(t, "generate", "--dir", dir); code != 0 {
+		t.Fatalf("generate: code %d, stderr %q", code, stderr)
+	}
+	edited := filepath.Join(dir, "stacks", "dev", "app", "config.tf.json")
+	if err := os.WriteFile(edited, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCommand(t, "force-unlock", "--dir", dir, "dev/app", "1d2e3f", "--force")
+	if code != 0 || !strings.Contains(stdout, `Ran "force-unlock" for 1 stack instance.`) {
+		t.Fatalf("force-unlock: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if content, err := os.ReadFile(edited); err != nil || string(content) != "{}\n" {
+		t.Errorf("edited file = %q, %v", content, err)
+	}
+	content, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "app init -input=false\napp force-unlock -force 1d2e3f\n"; string(content) != want {
+		t.Errorf("tofu calls = %q, want %q", content, want)
+	}
+}
+
+func TestLockTimeoutFlag(t *testing.T) {
+	for _, args := range [][]string{{"plan", "--lock-timeout=5x"}, {"apply", "--lock-timeout=-1s"}} {
+		if code, _, stderr := runCommand(t, args...); code != 2 || !strings.Contains(stderr, "--lock-timeout must be a duration such as 30s or 5m") {
+			t.Errorf("%q: code %d, stderr %q", args, code, stderr)
+		}
+	}
+	// The summary format is still checked alongside it.
+	if code, _, stderr := runCommand(t, "plan", "--lock-timeout=5m", "--summary", "xml"); code != 2 || !strings.Contains(stderr, "--summary must be one of") {
+		t.Errorf("plan --summary xml: code %d, stderr %q", code, stderr)
+	}
+}
+
 func TestApplyFlags(t *testing.T) {
 	if code, _, stderr := runCommand(t, "plan", "--auto-approve"); code != 2 || !strings.Contains(stderr, "auto-approve") {
 		t.Errorf("plan -auto-approve: code %d, stderr %q", code, stderr)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -127,6 +128,8 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		forceCopy, _ := cmd.Flags().GetBool("force-copy")
 		lockfile, _ := cmd.Flags().GetString("lockfile")
 		platforms, _ := cmd.Flags().GetStringSlice("platform")
+		lockTimeout, _ := cmd.Flags().GetString("lock-timeout")
+		force, _ := cmd.Flags().GetBool("force")
 		diagnostics, _ := cmd.Flags().GetString("diagnostics")
 		return &options{
 			dir:         dir,
@@ -146,6 +149,8 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 			forceCopy:        forceCopy,
 			lockfile:         lockfile,
 			platforms:        platforms,
+			lockTimeout:      lockTimeout,
+			force:            force,
 			filters:          args,
 			stdin:            stdin,
 			stdout:           cmd.OutOrStdout(),
@@ -181,6 +186,7 @@ order. OpenTofu or Terraform asks for approval in every stack unless
 `+runHelp,
 		runAction(runner.Apply))
 	apply.Flags().Bool("auto-approve", false, "apply without asking for approval in every stack")
+	withLockTimeout(apply)
 
 	format := plain("fmt",
 		"Format the configuration files",
@@ -234,12 +240,14 @@ and the output of the run goes to stderr.
 	_ = planCmd.RegisterFlagCompletionFunc("summary", cobra.FixedCompletions(summaryFormats, cobra.ShellCompDirectiveNoFileComp))
 	planCmd.Flags().Bool("fail-on-destroy", false, "exit with status 1 when a plan destroys or replaces a resource")
 	planCmd.Flags().Bool("detailed-exitcode", false, "exit with status 2 when every plan succeeded and any of them has changes")
-	planCmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+	withLockTimeout(planCmd)
+	checkLockTimeout := planCmd.PreRunE
+	planCmd.PreRunE = func(cmd *cobra.Command, args []string) error {
 		format, _ := cmd.Flags().GetString("summary")
 		if !slices.Contains(summaryFormats, format) {
 			return fmt.Errorf("--summary must be one of %s, but got %q", strings.Join(summaryFormats, ", "), format)
 		}
-		return nil
+		return checkLockTimeout(cmd, args)
 	}
 
 	explainCmd := plain("explain <instance> [path]",
@@ -289,6 +297,27 @@ The exit status is 1 if any expression failed.
 		console)
 	consoleCmd.Args = consoleArgs
 	consoleCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return completeFilters(&dir)(cmd, args, toComplete)
+	}
+
+	forceUnlockCmd := plain("force-unlock <instance> <lock-id>",
+		"Release a state lock of a stack instance",
+		`Release the state lock with the given ID of one stack instance, such as one
+left behind by a run that was killed or lost its connection. The lock ID is
+in the error of the run that met the lock. OpenTofu or Terraform asks before
+releasing it unless --force is given.
+
+"init" runs first, with the environment variables and secrets that
+"curdle init" passes, since backend credentials can come from secrets. The
+stack's files are left as they are, so that the lock is released in the
+backend of the stack's last run.`,
+		forceUnlock)
+	forceUnlockCmd.Args = forceUnlockArgs
+	forceUnlockCmd.Flags().Bool("force", false, "release the lock without asking")
+	forceUnlockCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		if len(args) > 0 {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
@@ -346,6 +375,7 @@ The generated files of the selected instances are updated first.
 		initCmd,
 		planCmd,
 		apply,
+		forceUnlockCmd,
 		providersCmd,
 		explainCmd,
 		consoleCmd,
@@ -356,6 +386,32 @@ The generated files of the selected instances are updated first.
 	)
 
 	return root
+}
+
+// withLockTimeout adds the --lock-timeout flag to cmd, and checks that it is
+// a duration as the tools read it.
+func withLockTimeout(cmd *cobra.Command) {
+	cmd.Flags().String("lock-timeout", "", "wait up to `DURATION`, such as 5m, for a state lock held by another run, instead of failing at once")
+	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+		value, _ := cmd.Flags().GetString("lock-timeout")
+		if value == "" {
+			return nil
+		}
+		// Both tools read the flag with Go's duration syntax.
+		if d, err := time.ParseDuration(value); err != nil || d < 0 {
+			return fmt.Errorf("--lock-timeout must be a duration such as 30s or 5m, but got %q", value)
+		}
+		return nil
+	}
+}
+
+// forceUnlockArgs requires a stack instance and a lock ID.
+func forceUnlockArgs(cmd *cobra.Command, args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("%s takes a stack instance and a lock ID, but got %q", cmd.Name(), args)
+	}
+
+	return nil
 }
 
 // checkInitFlags rejects combinations of init's flags that OpenTofu and

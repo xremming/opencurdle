@@ -33,6 +33,11 @@ const (
 	// platforms in Options.Platforms. It runs init without a backend first,
 	// since the tools lock providers only once modules are installed.
 	ProvidersLock Action = "providers lock"
+
+	// ForceUnlock releases the state lock Options.LockID. Like init, it
+	// reads only the secrets of environment variables, which can carry
+	// backend credentials.
+	ForceUnlock Action = "force-unlock"
 )
 
 // Options configure a run.
@@ -62,6 +67,16 @@ type Options struct {
 	// Platforms are the platforms a providers lock run passes as -platform.
 	Platforms []string
 
+	// LockTimeout is the duration plan and apply pass as -lock-timeout, so
+	// that they wait for a state lock instead of failing at once. Empty
+	// passes none.
+	LockTimeout string
+
+	// LockID is the lock a force-unlock run releases. The tool asks before
+	// releasing it unless Force is set, which passes -force.
+	LockID string
+	Force  bool
+
 	// Environ is the environment OpenTofu and secret commands start from,
 	// usually os.Environ().
 	Environ []string
@@ -87,11 +102,11 @@ type Options struct {
 // Run runs action in the folder of each instance, in the given order. The
 // secrets the action needs are read before OpenTofu starts, so that a missing
 // secret fails the run early: every secret for plan and apply, and for init
-// only those in environment variables, since init never configures
-// providers. With NoBackend, init reads none, and neither does providers
+// and force-unlock only those in environment variables, since neither
+// configures providers. With NoBackend, init reads none, and neither does providers
 // lock.
 //
-// Init, apply and providers lock stop at the first failure. A plan changes
+// Init, apply, providers lock and force-unlock stop at the first failure. A plan changes
 // nothing, so a plan run goes on after a failed instance, to report on every
 // instance, and returns the result of each, in the given order, even when it
 // fails.
@@ -122,7 +137,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	switch {
 	case action == ProvidersLock, action == Init && opts.NoBackend:
 		scope = noSecrets
-	case action == Init:
+	case action == Init, action == ForceUnlock:
 		scope = environmentSecrets
 	}
 	resolver := newSecretResolver(cfg, opts)
@@ -187,13 +202,22 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 				args = append(args, "-platform="+p)
 			}
 			steps = append(steps, args)
+		case ForceUnlock:
+			args := []string{"force-unlock"}
+			if opts.Force {
+				args = append(args, "-force")
+			}
+			steps = append(steps, append(args, opts.LockID))
 		case Plan:
-			steps = append(steps, append([]string{"plan", "-input=false", "-out=" + planFile}, parallelism(inst)...))
+			args := append([]string{"plan", "-input=false"}, lockTimeout(opts)...)
+			args = append(args, "-out="+planFile)
+			steps = append(steps, append(args, parallelism(inst)...))
 		case Apply:
 			args := []string{"apply"}
 			if opts.AutoApprove {
 				args = append(args, "-input=false", "-auto-approve")
 			}
+			args = append(args, lockTimeout(opts)...)
 			steps = append(steps, append(args, parallelism(inst)...))
 		}
 
@@ -273,6 +297,15 @@ func initArgs(action Action, opts Options) []string {
 	}
 
 	return args
+}
+
+// lockTimeout returns the -lock-timeout argument of plan and apply, if any.
+func lockTimeout(opts Options) []string {
+	if opts.LockTimeout == "" {
+		return nil
+	}
+
+	return []string{"-lock-timeout=" + opts.LockTimeout}
 }
 
 // subcommand names the tool command that args run, for messages.

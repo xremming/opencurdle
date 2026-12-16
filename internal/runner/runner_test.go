@@ -475,6 +475,68 @@ func TestProvidersLock(t *testing.T) {
 	}
 }
 
+func TestLockTimeout(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	for _, action := range []Action{Plan, Apply} {
+		_, err := Run(context.Background(), h.cfg, h.instances("dev/slow"), action, Options{
+			Executable:  filepath.Join(h.dir, "tofu"),
+			Environ:     h.environ,
+			Stdout:      &strings.Builder{},
+			Stderr:      &strings.Builder{},
+			AutoApprove: true,
+			LockTimeout: "5m",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []string{
+		"dev_slow init -input=false TF_VAR_token= API_KEY=",
+		"dev_slow plan -input=false -lock-timeout=5m -out=PLAN0 -parallelism=1 TF_VAR_token= API_KEY=",
+		"dev_slow show -json PLAN0 TF_VAR_token= API_KEY=",
+		"dev_slow init -input=false TF_VAR_token= API_KEY=",
+		"dev_slow apply -input=false -auto-approve -lock-timeout=5m -parallelism=1 TF_VAR_token= API_KEY=",
+	}
+	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestForceUnlock(t *testing.T) {
+	unlock := func(h *harness, force bool) {
+		_, err := Run(context.Background(), h.cfg, h.instances("dev/app"), ForceUnlock, Options{
+			Executable: filepath.Join(h.dir, "tofu"),
+			Environ:    h.environ,
+			Stdout:     &strings.Builder{},
+			Stderr:     &strings.Builder{},
+			LockID:     "1d2e3f",
+			Force:      force,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Like init, it reads the secret of the environment variable, which can
+	// carry backend credentials, but not the provider's.
+	h := newHarness(t, twoEnvs)
+	unlock(h, false)
+	unlock(h, true)
+	want := []string{
+		"dev_app init -input=false TF_VAR_token= API_KEY=key:value-of-shared",
+		"dev_app force-unlock 1d2e3f TF_VAR_token= API_KEY=key:value-of-shared",
+		"dev_app init -input=false TF_VAR_token= API_KEY=key:value-of-shared",
+		"dev_app force-unlock -force 1d2e3f TF_VAR_token= API_KEY=key:value-of-shared",
+	}
+	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"shared", "shared"}, h.lines(h.secretLog)); diff != "" {
+		t.Errorf("secret reads (-want +got):\n%s", diff)
+	}
+}
+
 func TestCancelledRunStartsNothing(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -45,6 +45,11 @@ type options struct {
 	// platforms are providers lock's --platform flags.
 	platforms []string
 
+	// lockTimeout is plan's and apply's --lock-timeout, and force is
+	// force-unlock's --force.
+	lockTimeout string
+	force       bool
+
 	stdin          io.Reader
 	stdout, stderr io.Writer
 }
@@ -356,68 +361,112 @@ func runAction(action runner.Action) func(opts *options) int {
 			return 1
 		}
 
-		executable := os.Getenv("CURDLE_TOFU")
-		if cfg.Tool.Name == config.ToolTerraform {
-			executable = os.Getenv("CURDLE_TERRAFORM")
-		}
-
-		// Signals are handled by the runner, which stops between steps and
-		// forwards them to OpenTofu where needed, instead of OpenCurdle exiting
-		// while OpenTofu holds state locks.
-		sigs := make(chan os.Signal, 1)
-		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(sigs)
-
-		// Platforms given on the command line replace the configured ones.
-		platforms := cfg.Tool.LockPlatforms
-		if len(opts.platforms) > 0 {
-			platforms = opts.platforms
-		}
-
-		results, err := runner.Run(context.Background(), cfg, instances, action, runner.Options{
-			Signals:      sigs,
-			Executable:   executable,
-			AutoApprove:  opts.autoApprove,
-			NoBackend:    opts.noBackend,
-			Upgrade:      opts.upgrade,
-			Reconfigure:  opts.reconfigure,
-			MigrateState: opts.migrateState,
-			ForceCopy:    opts.forceCopy,
-			Lockfile:     opts.lockfile,
-			Platforms:    platforms,
-			Environ:      os.Environ(),
-			Stdin:        opts.stdin,
-			Stdout:       log,
-			Stderr:       opts.stderr,
-			Display:      displayPath,
-			PlanText:     opts.summary == "markdown",
-		})
-		if results != nil {
-			if err := writePlanSummary(opts, cfg, results); err != nil {
-				fmt.Fprintf(opts.stderr, "Failed to write the plan summary: %s.\n", err)
-				return 1
-			}
-		}
-		if err != nil {
-			fmt.Fprintf(opts.stderr, "\nThe run failed: %s.\n", err)
-			return 1
-		}
-		if opts.failOnDestroy && failsOnDestroy(results) {
-			fmt.Fprintf(opts.stderr, "\nFailing because a plan destroys or replaces resources and --fail-on-destroy is set.\n")
-			return 1
-		}
-
-		if results == nil {
-			fmt.Fprintf(log, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
-		}
-		// As with "tofu plan -detailed-exitcode", 2 means that the run
-		// succeeded and something would change.
-		if opts.detailedExitcode && slices.ContainsFunc(results, func(r *runner.PlanResult) bool { return r.Changes.Any() }) {
-			return 2
-		}
-
-		return 0
+		return runInstances(opts, cfg, action, instances, log, runner.Options{})
 	}
+}
+
+// forceUnlock releases a state lock of one stack instance. The stack's files
+// are left as they are: the lock belongs to the backend of the stack's last
+// run, and generating a changed backend would make init refuse to go on.
+func forceUnlock(opts *options) int {
+	cfg, _ := load(opts)
+	if cfg == nil {
+		return 1
+	}
+
+	inst := findInstance(cfg, opts.filters[0], opts.stderr)
+	if inst == nil {
+		return 1
+	}
+	if _, err := os.Stat(filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))); err != nil {
+		fmt.Fprintf(opts.stderr, "The folder of %s, %s, does not exist, so no run can have locked its state. Run \"curdle generate\" to create it.\n",
+			inst.ID, stackPath(cfg, inst.Dir))
+		return 1
+	}
+
+	return runInstances(opts, cfg, runner.ForceUnlock, []*config.Instance{inst}, opts.stdout, runner.Options{
+		LockID: opts.filters[1],
+		Force:  opts.force,
+	})
+}
+
+// findInstance returns the instance with the given ID, or prints that there
+// is none and returns nil.
+func findInstance(cfg *config.Config, id string, stderr io.Writer) *config.Instance {
+	idx := slices.IndexFunc(cfg.Instances, func(inst *config.Instance) bool { return inst.ID == id })
+	if idx < 0 {
+		fmt.Fprintf(stderr, "No stack instance %q exists. Run \"curdle list\" to see the stack instances.\n", id)
+		return nil
+	}
+
+	return cfg.Instances[idx]
+}
+
+// runInstances runs OpenTofu for the instances, writing the log of the run to
+// log, and returns the exit status. ropts holds the runner options that the
+// command's flags do not set.
+func runInstances(opts *options, cfg *config.Config, action runner.Action, instances []*config.Instance, log io.Writer, ropts runner.Options) int {
+	executable := os.Getenv("CURDLE_TOFU")
+	if cfg.Tool.Name == config.ToolTerraform {
+		executable = os.Getenv("CURDLE_TERRAFORM")
+	}
+
+	// Signals are handled by the runner, which stops between steps and
+	// forwards them to OpenTofu where needed, instead of OpenCurdle exiting
+	// while OpenTofu holds state locks.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+
+	// Platforms given on the command line replace the configured ones.
+	platforms := cfg.Tool.LockPlatforms
+	if len(opts.platforms) > 0 {
+		platforms = opts.platforms
+	}
+
+	ropts.Signals = sigs
+	ropts.Executable = executable
+	ropts.AutoApprove = opts.autoApprove
+	ropts.NoBackend = opts.noBackend
+	ropts.Upgrade = opts.upgrade
+	ropts.Reconfigure = opts.reconfigure
+	ropts.MigrateState = opts.migrateState
+	ropts.ForceCopy = opts.forceCopy
+	ropts.Lockfile = opts.lockfile
+	ropts.Platforms = platforms
+	ropts.LockTimeout = opts.lockTimeout
+	ropts.Environ = os.Environ()
+	ropts.Stdin = opts.stdin
+	ropts.Stdout = log
+	ropts.Stderr = opts.stderr
+	ropts.Display = displayPath
+	ropts.PlanText = opts.summary == "markdown"
+	results, err := runner.Run(context.Background(), cfg, instances, action, ropts)
+	if results != nil {
+		if err := writePlanSummary(opts, cfg, results); err != nil {
+			fmt.Fprintf(opts.stderr, "Failed to write the plan summary: %s.\n", err)
+			return 1
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(opts.stderr, "\nThe run failed: %s.\n", err)
+		return 1
+	}
+	if opts.failOnDestroy && failsOnDestroy(results) {
+		fmt.Fprintf(opts.stderr, "\nFailing because a plan destroys or replaces resources and --fail-on-destroy is set.\n")
+		return 1
+	}
+
+	if results == nil {
+		fmt.Fprintf(log, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
+	}
+	// As with "tofu plan -detailed-exitcode", 2 means that the run
+	// succeeded and something would change.
+	if opts.detailedExitcode && slices.ContainsFunc(results, func(r *runner.PlanResult) bool { return r.Changes.Any() }) {
+		return 2
+	}
+
+	return 0
 }
 
 func inspect(opts *options) int {

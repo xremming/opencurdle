@@ -35,13 +35,10 @@ func explain(opts *options) int {
 		return 1
 	}
 
-	id := opts.filters[0]
-	idx := slices.IndexFunc(cfg.Instances, func(inst *config.Instance) bool { return inst.ID == id })
-	if idx < 0 {
-		fmt.Fprintf(opts.stderr, "No stack instance %q exists. Run \"curdle list\" to see the stack instances.\n", id)
+	inst := findInstance(cfg, opts.filters[0], opts.stderr)
+	if inst == nil {
 		return 1
 	}
-	inst := cfg.Instances[idx]
 
 	settings := inst.Settings
 	if len(opts.filters) == 2 {
