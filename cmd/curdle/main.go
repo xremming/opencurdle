@@ -34,7 +34,9 @@ Filters select stack instances: "prod/" selects every stack in the prod env,
 "/api" the api stack in every env, and "prod/api" one instance. Without
 filters every instance is selected. Dependencies of the selection are added
 when their stack sets include_with_dependents, or all of them with
---with-deps.`
+--with-deps. A filter starting with "!", such as '!prod/api', excludes what
+it matches, dependencies included; quote it so the shell leaves it alone, or
+write --exclude prod/api instead.`
 
 const runHelp = filtersHelp + `
 
@@ -131,6 +133,13 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		lockTimeout, _ := cmd.Flags().GetString("lock-timeout")
 		force, _ := cmd.Flags().GetBool("force")
 		diagnostics, _ := cmd.Flags().GetString("diagnostics")
+		// An --exclude value is the same filter as one starting with "!",
+		// for shells where "!" needs quoting.
+		excludes, _ := cmd.Flags().GetStringSlice("exclude")
+		filters := slices.Clone(args)
+		for _, e := range excludes {
+			filters = append(filters, "!"+e)
+		}
 		return &options{
 			dir:         dir,
 			diagnostics: diagnostics,
@@ -151,7 +160,7 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 			platforms:        platforms,
 			lockTimeout:      lockTimeout,
 			force:            force,
-			filters:          args,
+			filters:          filters,
 			stdin:            stdin,
 			stdout:           cmd.OutOrStdout(),
 			stderr:           cmd.ErrOrStderr(),
@@ -175,6 +184,17 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		cmd.Args = cobra.ArbitraryArgs
 		cmd.ValidArgsFunction = completeFilters(&dir)
 		cmd.Flags().Bool("with-deps", false, "also select every dependency of the selected instances")
+		cmd.Flags().StringSliceP("exclude", "x", nil, "exclude the instances that `FILTER` matches, as \"!FILTER\" does; repeat it or separate filters with commas")
+		_ = cmd.RegisterFlagCompletionFunc("exclude", completeFilters(&dir))
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			excludes, _ := cmd.Flags().GetStringSlice("exclude")
+			for _, e := range excludes {
+				if strings.HasPrefix(e, "!") {
+					return fmt.Errorf("--exclude takes a filter without \"!\", such as %q, but got %q", strings.TrimLeft(e, "!"), e)
+				}
+			}
+			return exitCode(run(newOptions(cmd, args)))
+		}
 		return cmd
 	}
 
@@ -466,7 +486,7 @@ func noArgs(cmd *cobra.Command, args []string) error {
 
 // completeFilters completes filters from the configuration that the other
 // commands would load: "env/" for every env, "/stack" for every stack and the
-// ID of every instance.
+// ID of every instance, each after "!" too when the user has typed it.
 func completeFilters(dir *string) cobra.CompletionFunc {
 	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		// Completion must stay quiet, so diagnostics are dropped and a broken
@@ -481,9 +501,13 @@ func completeFilters(dir *string) cobra.CompletionFunc {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
+		pattern, exclude := strings.CutPrefix(toComplete, "!")
 		var candidates []string
 		seen := map[string]bool{}
 		add := func(c string) {
+			if exclude {
+				c = "!" + c
+			}
 			if !seen[c] && !slices.Contains(args, c) && strings.HasPrefix(c, toComplete) {
 				seen[c] = true
 				candidates = append(candidates, c)
@@ -496,7 +520,7 @@ func completeFilters(dir *string) cobra.CompletionFunc {
 
 		// Instance IDs are offered once an env is typed, so that the first
 		// completion stays short.
-		if strings.Contains(toComplete, "/") && !strings.HasPrefix(toComplete, "/") {
+		if strings.Contains(pattern, "/") && !strings.HasPrefix(pattern, "/") {
 			for _, inst := range cfg.Instances {
 				add(inst.ID)
 			}

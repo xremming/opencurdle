@@ -18,6 +18,22 @@ cmp stdout want/list-api.txt
 curdle graph prod/
 cmp stdout want/graph.dot
 
+# A filter starting with ! excludes what it matches, dependencies
+# included. Exclusions alone start from every instance.
+curdle list --with-deps prod/api '!dev/' '!global/projects'
+cmp stdout want/list-prod-api-excluding.txt
+
+curdle list '!/api' '!global/'
+cmp stdout want/list-excluding.txt
+
+# --exclude is the same as "!", without the quoting.
+curdle list --exclude /api -x global/
+cmp stdout want/list-excluding.txt
+
+! curdle list prod/ '!prod/'
+status 1
+stderr 'exclude every stack instance they select'
+
 # JSON for programs: list marks the instances that only run as
 # dependencies, and graph lists every edge with its reason.
 curdle list --json prod/api
@@ -98,6 +114,16 @@ dev/api
 prod/network
 prod/database
 prod/api
+-- want/list-prod-api-excluding.txt --
+global/dns
+prod/network
+prod/database
+prod/api
+-- want/list-excluding.txt --
+dev/network
+dev/database
+prod/network
+prod/database
 -- want/list-api.txt --
 global/projects
 dev/api

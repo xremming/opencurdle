@@ -113,6 +113,11 @@ With `prod` after `global`, `curdle plan prod/api` plans
 `global/projects` first, then `prod/api`, but not the other instances between
 them.
 
+A filter starting with `!`, or given to `--exclude`, keeps an instance out,
+even one that would come along as a dependency:
+`curdle plan prod/api --exclude global/` plans only `prod/api`. Changes to
+the excluded instances wait for a run that selects them.
+
 ## Reading outputs of other stacks
 
 App arguments and provider configuration can use the outputs of the stack

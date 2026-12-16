@@ -49,8 +49,9 @@ type graphEdgeJSON struct {
 	Reason string `json:"reason"`
 }
 
-// matchedIDs returns the instances that match a filter. Without filters,
-// every instance counts as matched, as in Select.
+// matchedIDs returns the instances that the filters select by themselves,
+// without dependencies. Without filters, every instance counts as matched,
+// as in Select.
 func matchedIDs(g *graph.Graph, args []string) map[string]bool {
 	matched := map[string]bool{}
 	var filters []graph.Filter
@@ -62,12 +63,7 @@ func matchedIDs(g *graph.Graph, args []string) map[string]bool {
 	}
 	for _, id := range g.IDs() {
 		inst := g.Instance(id)
-		matched[id] = len(filters) == 0
-		for _, filter := range filters {
-			if filter.Matches(inst.Env, inst.Name) {
-				matched[id] = true
-			}
-		}
+		matched[id] = graph.Matched(filters, inst.Env, inst.Name)
 	}
 
 	return matched

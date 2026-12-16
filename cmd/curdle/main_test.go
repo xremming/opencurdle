@@ -521,6 +521,9 @@ func TestCompleteFilters(t *testing.T) {
 		{"prod/", "prod/\nprod/auth-config\nprod/database\nprod/network\n:4\n"},
 		{"/d", "/database\n/dns\n:4\n"},
 		{"nope", ":4\n"},
+		{"!pr", "!prod/\n:6\n"},
+		{"!prod/n", "!prod/network\n:4\n"},
+		{"!/d", "!/database\n!/dns\n:4\n"},
 	}
 	for _, tt := range tests {
 		code, stdout, _ := runCommand(t, "__complete", "list", "--dir", dir, tt.toComplete)
@@ -532,6 +535,35 @@ func TestCompleteFilters(t *testing.T) {
 	// Filters already given are not offered again.
 	if _, stdout, _ := runCommand(t, "__complete", "list", "--dir", dir, "prod/", "prod/"); strings.HasPrefix(stdout, "prod/\n") {
 		t.Errorf("an existing filter was offered again: %q", stdout)
+	}
+}
+
+func TestExcludeFlag(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "config", "testdata", "acme")
+
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"/network", "--exclude", "dev/", "-x", "global/"}, "staging/network\nprod/network\n"},
+		{[]string{"/network", "-x", "dev/,global/,staging/"}, "prod/network\n"},
+		{[]string{"/network", "!dev/", "-x", "global/,staging/"}, "prod/network\n"},
+	}
+	for _, tt := range tests {
+		code, stdout, stderr := runCommand(t, append([]string{"list", "--dir", dir}, tt.args...)...)
+		if code != 0 || stdout != tt.want {
+			t.Errorf("list %q: code %d, stdout %q, stderr %q, want %q", tt.args, code, stdout, stderr, tt.want)
+		}
+	}
+
+	code, _, stderr := runCommand(t, "list", "--dir", dir, "-x", "!dev/")
+	if code != 2 || !strings.Contains(stderr, `--exclude takes a filter without "!", such as "dev/", but got "!dev/".`) {
+		t.Errorf("list -x !dev/: code %d, stderr %q", code, stderr)
+	}
+
+	code, stdout, _ := runCommand(t, "__complete", "plan", "--dir", dir, "--exclude", "prod/d")
+	if code != 0 || stdout != "prod/database\n:4\n" {
+		t.Errorf("completing --exclude: code %d, stdout %q", code, stdout)
 	}
 }
 

@@ -81,21 +81,38 @@ CI for GitHub to match annotations to files.
 
 ## Filters
 
-The commands `graph`, `list`, `init`, `plan` and `apply` take filters that
-select stack instances. Without filters, every instance is selected.
+The commands `graph`, `list`, `init`, `plan`, `apply` and `providers lock`
+take filters that select stack instances. Without filters, every instance is selected.
 
 | Filter | Selects |
 |---|---|
 | `prod/` | every stack instance in the `prod` env |
 | `/api` | the `api` stack in every env it is deployed to |
 | `prod/api` | the single instance `prod/api` |
+| `'!prod/api'` | everything except `prod/api`; `!` works before any of the above |
 
-Several filters select the union of what each selects. A filter that matches
-no instance is an error. Everything after `--` is treated as a filter.
+Several filters select the union of what each selects. A filter starting
+with `!` excludes what it matches instead, whatever the order of the
+filters; with only such filters, every other instance is selected. A filter
+that matches no instance is an error, and so is a set of filters that
+excludes everything it selects. Everything after `--` is treated as a
+filter.
+
+Quote a filter starting with `!`, as in `'!prod/api'`: bash and zsh
+otherwise read it as history expansion. Or use `--exclude FILTER` (`-x`),
+which every command that takes filters accepts: `--exclude prod/api` is the
+same as `'!prod/api'`. Repeat it, or separate filters with commas.
+
+```bash
+curdle plan prod/ '!prod/legacy'
+curdle plan prod/ --exclude prod/legacy
+curdle apply -x dev/,local/
+```
 
 By default, the dependencies of the selected instances are not selected,
 except those whose stack sets `include_with_dependents = true`. The
-`--with-deps` flag selects every dependency, direct or indirect. See
+`--with-deps` flag selects every dependency, direct or indirect. An
+excluded instance is never selected, not even as a dependency. See
 [Selecting instances](/concepts/dependencies/#selecting-instances).
 
 Shell completion, set up with `curdle completion <shell>`, completes

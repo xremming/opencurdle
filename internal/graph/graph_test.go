@@ -210,6 +210,12 @@ func TestParseFilter(t *testing.T) {
 		{in: "/", wantErr: "name an env, a stack or both"},
 		{in: "prod/a/b", wantErr: "contain only letters"},
 		{in: "pr od/", wantErr: "contain only letters"},
+		{in: "!prod/api", want: Filter{Env: "prod", Stack: "api", Exclude: true}},
+		{in: "!/api", want: Filter{Stack: "api", Exclude: true}},
+		{in: "!prod", wantErr: `write "!prod/" for an env, "!/prod" for a stack in every env, or "!env/stack"`},
+		{in: "!/", wantErr: "name an env, a stack or both"},
+		{in: "!!prod/", wantErr: "contain only letters"},
+		{in: "prod/!api", wantErr: "contain only letters"},
 	}
 
 	for _, tt := range tests {
@@ -276,6 +282,37 @@ func TestSelect(t *testing.T) {
 			filters: []string{"tools/", "dev/network"},
 			want:    []string{"global/projects", "tools/inboxes", "dev/network"},
 		},
+		{
+			name:    "an exclusion removes part of a selection",
+			filters: []string{"staging/", "!staging/database"},
+			want:    []string{"global/projects", "staging/network"},
+		},
+		{
+			name:    "exclusions alone start from every instance",
+			filters: []string{"!global/", "!dev/", "!local/", "!staging/"},
+			want:    []string{"tools/inboxes", "prod/auth-config", "prod/network", "prod/database"},
+		},
+		{
+			name:    "an exclusion removes marked dependencies",
+			filters: []string{"/network", "!global/projects"},
+			want:    []string{"dev/network", "staging/network", "prod/network"},
+		},
+		{
+			name:     "an exclusion removes dependencies of --with-deps",
+			filters:  []string{"dev/database", "!global/"},
+			withDeps: true,
+			want:     []string{"dev/network", "dev/database"},
+		},
+		{
+			name:    "an exclusion wins regardless of order",
+			filters: []string{"!tools/", "tools/inboxes", "dev/network"},
+			want:    []string{"global/projects", "dev/network"},
+		},
+		{
+			name:    "an exclusion outside the selection changes nothing",
+			filters: []string{"tools/", "!prod/"},
+			want:    []string{"tools/inboxes"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -330,6 +367,45 @@ func TestSelectUnmatchedFilter(t *testing.T) {
 	_, err := g.Select([]Filter{{Env: "prod", Stack: "nope"}}, false)
 	if err == nil || !strings.Contains(err.Error(), `"prod/nope" matches no stack instance`) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestSelectUnmatchedExclusion(t *testing.T) {
+	g := fixture(t)
+
+	_, err := g.Select([]Filter{{Env: "tools"}, {Env: "prod", Stack: "nope", Exclude: true}}, false)
+	if err == nil || !strings.Contains(err.Error(), `"!prod/nope" matches no stack instance`) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestSelectEverythingExcluded(t *testing.T) {
+	g := fixture(t)
+
+	_, err := g.Select([]Filter{{Env: "tools"}, {Stack: "inboxes", Exclude: true}}, false)
+	if err == nil || !strings.Contains(err.Error(), `["tools/" "!/inboxes"] exclude every stack instance they select`) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestMatched(t *testing.T) {
+	tests := []struct {
+		filters    []Filter
+		env, stack string
+		want       bool
+	}{
+		{nil, "prod", "api", true},
+		{[]Filter{{Env: "prod"}}, "prod", "api", true},
+		{[]Filter{{Env: "prod"}}, "dev", "api", false},
+		{[]Filter{{Stack: "api", Exclude: true}}, "prod", "api", false},
+		{[]Filter{{Stack: "api", Exclude: true}}, "prod", "db", true},
+		{[]Filter{{Env: "prod"}, {Stack: "api", Exclude: true}}, "prod", "api", false},
+		{[]Filter{{Env: "prod"}, {Stack: "api", Exclude: true}}, "dev", "db", false},
+	}
+	for _, tt := range tests {
+		if got := Matched(tt.filters, tt.env, tt.stack); got != tt.want {
+			t.Errorf("Matched(%v, %q, %q) = %t, want %t", tt.filters, tt.env, tt.stack, got, tt.want)
+		}
 	}
 }
 
