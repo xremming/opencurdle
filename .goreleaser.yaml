@@ -33,4 +33,7 @@ checksum:
   name_template: checksums.txt
 
 changelog:
-  sort: asc
+  # The commits since the previous tag, newest first, as git lists them.
+  # Sorting would order them alphabetically by message instead.
+  sort: ""
+  abbrev: 7
