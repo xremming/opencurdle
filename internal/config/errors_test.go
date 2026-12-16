@@ -269,6 +269,19 @@ stack "api" {
 			line:   5,
 		},
 		{
+			name:    "null value for a non-nullable variable",
+			src:     "env \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n  variable \"ips\" {\n    type     = list(string)\n    nullable = false\n    value    = null\n  }\n}",
+			summary: "Null value for a non-nullable variable",
+			detail:  `The variable "ips" sets nullable = false`,
+			line:    7,
+		},
+		{
+			name:    "nullable not a bool",
+			src:     "env \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n  variable \"ips\" {\n    nullable = \"no\"\n    value    = []\n  }\n}",
+			summary: "Incorrect value type",
+			line:    5,
+		},
+		{
 			name:    "invalid lock platform",
 			src:     "opentofu {\n  lock_platforms = [\"linux_amd64\", \"linux-arm64\"]\n}",
 			summary: "Invalid platform",
@@ -1120,6 +1133,7 @@ defaults {
   variable "x" {
     type        = list(string)
     description = "X."
+    nullable    = false
     value       = []
   }
 }
@@ -1135,7 +1149,7 @@ stack "app" {
 
 	x := cfg.Instances[0].Variables["x"]
 	want := cty.ListVal([]cty.Value{cty.StringVal("a")})
-	if !x.Type.Equals(cty.List(cty.String)) || x.Description != "X." || !x.Value.RawEquals(want) {
+	if !x.Type.Equals(cty.List(cty.String)) || x.Description != "X." || !x.NotNullable || !x.Value.RawEquals(want) {
 		t.Errorf("x = %#v", x)
 	}
 }

@@ -192,6 +192,11 @@ func (r *renderer) variables(inst *config.Instance) (map[string]any, map[string]
 		if v.Sensitive {
 			decl["sensitive"] = true
 		}
+		// Variables are nullable unless declared otherwise, so only false
+		// needs writing.
+		if v.NotNullable {
+			decl["nullable"] = false
+		}
 		decls[name] = decl
 
 		// Variable values are literal: OpenTofu reads variables files without

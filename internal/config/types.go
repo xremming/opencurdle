@@ -185,6 +185,10 @@ type Variable struct {
 
 	Description string
 	Sensitive   bool
+
+	// NotNullable is set by nullable = false. It is the negation of
+	// OpenTofu's nullable, so that the zero value keeps OpenTofu's default.
+	NotNullable bool
 }
 
 // InstanceProvider is a provider's configuration for one instance. Strings

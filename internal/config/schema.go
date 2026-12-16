@@ -89,6 +89,7 @@ var variableSchema = &hcl.BodySchema{
 		{Name: "value", Required: true},
 		{Name: "description"},
 		{Name: "sensitive"},
+		{Name: "nullable"},
 	},
 }
 

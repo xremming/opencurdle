@@ -141,6 +141,9 @@ func plainVariables(vars map[string]*config.Variable) map[string]any {
 		if v.Sensitive {
 			entry["sensitive"] = true
 		}
+		if v.NotNullable {
+			entry["nullable"] = false
+		}
 		out[name] = entry
 	}
 

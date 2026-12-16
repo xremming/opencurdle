@@ -317,6 +317,7 @@ variable "tenants" {
   type        = map(object({ name = string }))
   description = "Every tenant, keyed by ID."
   sensitive   = false
+  nullable    = false
   value       = local.tenants
 }
 ```
@@ -327,6 +328,7 @@ variable "tenants" {
 | `type` | Optional. An OpenTofu type constraint, including optional object attributes with `optional(T)` or `optional(T, default)`. Inferred from the value when omitted. |
 | `description` | Optional. |
 | `sensitive` | Optional. Marks the variable as sensitive. |
+| `nullable` | Optional. With `false`, the variable cannot be null, as in OpenTofu, so a hand-written `.tf` file can use it without checking for null. Defaults to `true`, which is not written into the declaration. Since the declaration has no default, a `null` value with `nullable = false` is an error. |
 
 A name cannot be set in both a `variables` block and a `variable` block, and
 cannot be an OpenTofu module meta-argument.

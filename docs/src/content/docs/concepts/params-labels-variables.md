@@ -98,10 +98,12 @@ defaults {
     project = params.cloud_project
   }
 
-  # An explicit type, description or sensitivity needs a variable block.
+  # An explicit type, description, sensitivity or nullability needs a
+  # variable block.
   variable "tenants" {
     type        = map(object({ name = string, plan = string }))
     description = "Every tenant, keyed by ID."
+    nullable    = false
     value       = local.tenants
   }
 }

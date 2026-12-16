@@ -415,6 +415,8 @@ func variableLookup(v *Variable) valueLookup {
 			return cty.StringVal(v.Description)
 		case "sensitive":
 			return cty.BoolVal(v.Sensitive)
+		case "nullable":
+			return cty.BoolVal(!v.NotNullable)
 		}
 		// The type is shown as written.
 		return cty.NilVal

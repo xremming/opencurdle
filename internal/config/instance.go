@@ -436,6 +436,21 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 				variable.Sensitive = sensitive
 			}
 		}
+		if attr := content.Attributes["nullable"]; attr != nil {
+			nullable, diags := evalBool(attr, ctx, layerScope)
+			if !ev.append(diags) {
+				continue
+			}
+			variable.NotNullable = !nullable
+			// The generated declaration has no default, so OpenTofu and
+			// Terraform reject a null value as not set. Saying so here
+			// points at the value instead of the generated files.
+			if v, _ := val.Unmark(); !nullable && v.IsKnown() && v.IsNull() {
+				ev.errorf(valueExpr.Range().Ptr(), "Null value for a non-nullable variable",
+					"The variable %q sets nullable = false, so its value cannot be null. OpenTofu would reject it as not set, since the generated declaration has no default.", name)
+				continue
+			}
+		}
 
 		out[name] = variable
 	}
