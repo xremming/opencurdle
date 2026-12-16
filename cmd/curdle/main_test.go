@@ -189,6 +189,19 @@ stack "b" {
 	}
 }
 
+func TestVersion(t *testing.T) {
+	code, stdout, stderr := runCommand(t, "--version")
+	if code != 0 || !strings.HasPrefix(stdout, "curdle ") || stderr != "" {
+		t.Errorf("code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	defer func(v string) { version = v }(version)
+	version = "v1.2.3"
+	if got := buildVersion(); got != "1.2.3" {
+		t.Errorf("buildVersion() = %q, want %q", got, "1.2.3")
+	}
+}
+
 func TestPlanCommand(t *testing.T) {
 	dir := fixture(t)
 	log := filepath.Join(t.TempDir(), "tofu.log")

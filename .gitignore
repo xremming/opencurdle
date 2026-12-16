@@ -1,2 +1,4 @@
 /curdle
 /.rumdl_cache/
+# GoReleaser output.
+/dist/

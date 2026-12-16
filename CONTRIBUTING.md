@@ -91,6 +91,28 @@ scripts and review the diff:
 go test ./e2e -update
 ```
 
+## Releases
+
+Pushing a tag such as `v0.1.0` runs the
+[release workflow](.github/workflows/release.yml), which publishes a GitHub
+release with binaries for Linux, macOS and Windows, built by GoReleaser from
+[`.goreleaser.yaml`](.goreleaser.yaml). Tag a commit on `main` whose CI
+passed:
+
+```bash
+git tag v0.1.0
+```
+
+```bash
+git push origin v0.1.0
+```
+
+To see what a release would contain without publishing it,
+`mise run release:snapshot` builds the same archives into `dist/`.
+
+Versions follow [semantic versioning](https://semver.org). Until 1.0, a minor
+version may change the configuration language or the JSON outputs.
+
 ## Style
 
 - The project is OpenCurdle and the command is `curdle`, as with OpenTofu and

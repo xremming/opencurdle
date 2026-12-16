@@ -8,11 +8,26 @@ the OpenTofu files and runs a plan.
 
 ## Install
 
-OpenCurdle is a single Go binary. With Go installed:
+OpenCurdle is a single binary, `curdle`. Each
+[release](https://github.com/xremming/opencurdle/releases) has builds for
+Linux, macOS and Windows on amd64 and arm64.
+
+With [mise](https://mise.jdx.dev/), which downloads the release for your
+platform and can pin the version per project in `mise.toml`:
+
+```bash
+mise use github:xremming/opencurdle
+```
+
+Or download the archive for your platform from the releases page, check it
+against `checksums.txt`, and put `curdle` on your `PATH`. With Go installed,
+you can also build it:
 
 ```bash
 go install github.com/xremming/opencurdle/cmd/curdle@latest
 ```
+
+`curdle --version` prints the version you have.
 
 Generating files needs nothing else. To run `plan` and `apply` through
 OpenCurdle you also need [OpenTofu](https://opentofu.org/docs/intro/install/)

@@ -97,11 +97,14 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		Short: "Generate and run OpenTofu stacks from an HCL configuration",
 		Long:  rootLong,
 
+		Version: buildVersion(),
+
 		// Commands print their own errors in full sentences, and usage is
 		// only shown when asked for.
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
+	root.SetVersionTemplate("curdle {{.Version}}\n")
 	root.PersistentFlags().StringVarP(&dir, "dir", "d", "", "load the configuration in `DIR` instead of searching for it")
 	_ = root.MarkPersistentFlagDirname("dir")
 

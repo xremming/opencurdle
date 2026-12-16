@@ -15,6 +15,7 @@ of commands. `curdle <command> --help` describes one command.
 | Flag | Default | Description |
 |---|---|---|
 | `-d`, `--dir <path>` | found by searching | The folder with the configuration. Every `.hcl` file directly in it is read; subfolders are not. |
+| `-v`, `--version` | | Print the version of OpenCurdle and exit. |
 
 ## Finding the configuration
 

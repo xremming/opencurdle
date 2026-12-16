@@ -1,0 +1,36 @@
+# Builds the binaries of a release. The release workflow
+# (.github/workflows/release.yml) runs this for every pushed v* tag, and
+# `mise run release:snapshot` builds the same archives locally without
+# publishing anything.
+version: 2
+
+project_name: curdle
+
+builds:
+  - main: ./cmd/curdle
+    binary: curdle
+    # A static binary runs on any Linux distribution, which is what CI
+    # images and containers need.
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    # The same commit always gives the same binaries.
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  # Archive names such as curdle_0.1.0_linux_amd64.tar.gz name the OS and
+  # architecture the way mise's github backend and aqua look for them.
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc

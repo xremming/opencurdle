@@ -15,6 +15,8 @@ opentofu = "1.13.11"
 # OpenCurdle generates.
 terraform = "1.17.3"
 rumdl = "0.4.2"
+# Builds the binaries of a release; see .goreleaser.yaml.
+goreleaser = "2.20.6"
 
 [tasks.fmt]
 description = "Format Go code and the example's OpenTofu and curdle files."
@@ -53,7 +55,7 @@ run = "go run ./cmd/curdle fmt --check --dir examples/multi-env"
 
 [tasks.lint]
 description = "Run every linter."
-depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu", "lint:hcl"]
+depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu", "lint:hcl", "release:check"]
 
 [tasks.test]
 description = "Run the Go tests with the race detector."
@@ -68,6 +70,14 @@ run = "go test -count=1 ./e2e"
 [tasks."check:example"]
 description = "Check that the example's committed generated files are up to date."
 run = "go run ./cmd/curdle check --dir examples/multi-env"
+
+[tasks."release:check"]
+description = "Check the GoReleaser configuration."
+run = "goreleaser check"
+
+[tasks."release:snapshot"]
+description = "Build the release archives into dist/ without publishing them."
+run = "goreleaser release --snapshot --clean"
 
 [tasks."docs:build"]
 description = "Build the documentation site, which also checks its links."
