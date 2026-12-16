@@ -35,9 +35,10 @@ on your `PATH`, or its path in the `CURDLE_TOFU` environment variable.
 
 ## Write a configuration
 
-A configuration is a folder of `.hcl` files with an `curdle.hcl` among
+A configuration is a folder of `.hcl` files with a `curdle.hcl` among
 them. OpenCurdle reads every `.hcl` file directly in the folder, in any split
-you like. Create `infra/curdle.hcl`:
+you like, except dotfiles such as `.tflint.hcl`, which belong to other tools.
+Create `infra/curdle.hcl`:
 
 ```hcl
 opentofu {

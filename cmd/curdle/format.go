@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -39,9 +38,9 @@ func formatCommand(opts *options) int {
 	var unformatted []string
 	failed := false
 	for _, entry := range entries {
-		// The loader reads the .hcl files directly in the folder, so those
-		// are the files that are formatted.
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".hcl") {
+		// Only the files the loader reads are formatted, so other tools'
+		// files, such as .tflint.hcl, are left alone.
+		if entry.IsDir() || !config.IsConfigFile(entry.Name()) {
 			continue
 		}
 		name := filepath.Join(dir, entry.Name())

@@ -34,7 +34,16 @@ func (l *Loader) Files() map[string]*hcl.File {
 	return l.parser.Files()
 }
 
-// LoadDir loads every .hcl file in dir. Subdirectories are not read.
+// IsConfigFile reports whether a file directly in a configuration folder is
+// part of the configuration: a .hcl file whose name does not start with a
+// dot. Dotfiles such as .tflint.hcl are other tools' configuration, which
+// commonly sits in the same folder.
+func IsConfigFile(name string) bool {
+	return strings.HasSuffix(name, ".hcl") && !strings.HasPrefix(name, ".")
+}
+
+// LoadDir loads the configuration files in dir, as IsConfigFile selects them.
+// Subdirectories are not read.
 func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -47,7 +56,7 @@ func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 
 	var filenames []string
 	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".hcl") {
+		if !entry.IsDir() && IsConfigFile(entry.Name()) {
 			filenames = append(filenames, filepath.Join(dir, entry.Name()))
 		}
 	}
@@ -56,7 +65,7 @@ func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 		return nil, hcl.Diagnostics{{
 			Severity: hcl.DiagError,
 			Summary:  "No configuration files",
-			Detail:   fmt.Sprintf("The directory %s contains no .hcl files.", dir),
+			Detail:   fmt.Sprintf("The directory %s contains no .hcl files, apart from any whose name starts with a dot, which belong to other tools.", dir),
 		}}
 	}
 

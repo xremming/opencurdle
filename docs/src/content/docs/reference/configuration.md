@@ -7,6 +7,10 @@ A configuration is a folder of `.hcl` files. OpenCurdle reads every `.hcl`
 file directly in the folder, not in subfolders, and treats them as one
 configuration. How you split blocks between files is up to you.
 
+Files whose name starts with a dot are skipped, so other tools' configuration
+in the same folder, such as TFLint's `.tflint.hcl`, is neither read nor
+formatted.
+
 Names of envs, stacks, providers, secret sources, secrets and data sources
 must start with a letter or an underscore and contain only letters, digits,
 underscores and dashes.

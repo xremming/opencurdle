@@ -14,7 +14,7 @@ of commands. `curdle <command> --help` describes one command.
 
 | Flag | Default | Description |
 |---|---|---|
-| `-d`, `--dir <path>` | found by searching | The folder with the configuration. Every `.hcl` file directly in it is read; subfolders are not. |
+| `-d`, `--dir <path>` | found by searching | The folder with the configuration. Every `.hcl` file directly in it is read, except those whose name starts with a dot; subfolders are not. |
 | `-v`, `--version` | | Print the version of OpenCurdle and exit. |
 
 ## Finding the configuration
@@ -144,9 +144,10 @@ instances, so it suits editors, git hooks and CI.
 curdle fmt [--check] [--diagnostics <format>]
 ```
 
-Rewrites the configuration's `.hcl` files in the canonical HCL style, the
-style `tofu fmt` uses for `.tf` files: two-space indentation and aligned `=`
-signs. Files with syntax errors are reported and left alone.
+Rewrites the configuration's `.hcl` files, the ones OpenCurdle reads, in the
+canonical HCL style, the style `tofu fmt` uses for `.tf` files: two-space
+indentation and aligned `=` signs. Files with syntax errors are reported and
+left alone, and so are dotfiles such as `.tflint.hcl`.
 
 With `--check`, nothing is written. Every file that is not formatted is
 printed with a diff, and the exit status is 1 if there are any.

@@ -392,3 +392,44 @@ stack "app" {
 		t.Errorf("providers = %v, want %v", got, want)
 	}
 }
+
+func TestLoadSkipsDotfiles(t *testing.T) {
+	// A .tflint.hcl next to the configuration is TFLint's, and its blocks
+	// would be errors in an OpenCurdle configuration.
+	cfg, diags, loader := loadSource(t, map[string]string{
+		"curdle.hcl":  "env \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n",
+		".tflint.hcl": "tflint {\n  required_version = \">= 0.50\"\n}\n",
+	})
+	if diags.HasErrors() {
+		t.Fatal(diags)
+	}
+	if len(cfg.Instances) != 1 {
+		t.Errorf("instances = %d, want 1", len(cfg.Instances))
+	}
+	for name := range loader.Files() {
+		if filepath.Base(name) == ".tflint.hcl" {
+			t.Errorf("the loader parsed %s", name)
+		}
+	}
+
+	// A folder whose only .hcl file is a dotfile has no configuration.
+	_, diags, _ = loadSource(t, map[string]string{".tflint.hcl": "tflint {}\n"})
+	if !diags.HasErrors() || diags[0].Summary != "No configuration files" {
+		t.Errorf("diagnostics = %v", diags)
+	}
+}
+
+func TestIsConfigFile(t *testing.T) {
+	for name, want := range map[string]bool{
+		"curdle.hcl":          true,
+		"stacks.hcl":          true,
+		".tflint.hcl":         false,
+		".curdle.hcl":         false,
+		"main.tf":             false,
+		".terraform.lock.hcl": false,
+	} {
+		if got := IsConfigFile(name); got != want {
+			t.Errorf("IsConfigFile(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

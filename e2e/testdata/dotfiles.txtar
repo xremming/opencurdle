@@ -1,0 +1,44 @@
+# Dotfiles such as .tflint.hcl are other tools' configuration. They often
+# sit next to curdle.hcl, and OpenCurdle neither loads nor formats them.
+
+curdle validate
+stdout '^The configuration is valid: 1 stack instance\.$'
+
+curdle generate
+exists stacks/dev_app/config.tf.json
+
+# fmt leaves the unformatted .tflint.hcl alone, while it still checks
+# curdle.hcl.
+curdle fmt --check
+! stdout .
+curdle fmt
+cmp .tflint.hcl want/tflint.hcl
+
+-- curdle.hcl --
+env "dev" {}
+
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+
+stack "app" {
+  envs = [envs.dev]
+}
+-- .tflint.hcl --
+tflint {
+    required_version = ">= 0.50"
+}
+
+plugin "terraform" {
+  enabled = true
+  preset  = "recommended"
+}
+-- want/tflint.hcl --
+tflint {
+    required_version = ">= 0.50"
+}
+
+plugin "terraform" {
+  enabled = true
+  preset  = "recommended"
+}
