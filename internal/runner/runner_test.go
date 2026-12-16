@@ -244,15 +244,72 @@ func TestEnvironmentWins(t *testing.T) {
 
 func TestTFVarFeedsEnvironmentUses(t *testing.T) {
 	h := newHarness(t, twoEnvs, "TF_VAR_shared=from-ci")
-	if err := h.run(Init, false, "dev/app"); err != nil {
+	if err := h.run(Plan, false, "dev/app"); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := h.lines(h.tofuLog); len(got) != 1 || !strings.HasSuffix(got[0], "API_KEY=key:from-ci") {
+	if got := h.lines(h.tofuLog); len(got) != 3 || !strings.HasSuffix(got[0], "API_KEY=key:from-ci") {
 		t.Errorf("tofu calls = %v", got)
 	}
 	if diff := cmp.Diff([]string{"token-dev"}, h.lines(h.secretLog)); diff != "" {
 		t.Errorf("secret reads (-want +got):\n%s", diff)
+	}
+}
+
+func TestInitSecrets(t *testing.T) {
+	initRun := func(h *harness, opts Options) string {
+		var out strings.Builder
+		opts.Executable = filepath.Join(h.dir, "tofu")
+		opts.Environ = h.environ
+		opts.Stdout, opts.Stderr = &out, &out
+		if _, err := Run(context.Background(), h.cfg, h.instances("dev/app", "dev/slow"), Init, opts); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+
+	// Init never configures providers, so the provider's token is not read,
+	// but the environment variable's secret is, since it can carry backend
+	// credentials.
+	h := newHarness(t, twoEnvs)
+	initRun(h, Options{Upgrade: true})
+	want := []string{
+		"dev_app init -input=false -upgrade TF_VAR_token= API_KEY=key:value-of-shared",
+		"dev_slow init -input=false -upgrade TF_VAR_token= API_KEY=",
+	}
+	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"shared"}, h.lines(h.secretLog)); diff != "" {
+		t.Errorf("secret reads (-want +got):\n%s", diff)
+	}
+
+	// Without a backend, init reads no secrets at all and says which
+	// environment variables it leaves out.
+	h = newHarness(t, twoEnvs)
+	out := initRun(h, Options{NoBackend: true})
+	want = []string{
+		"dev_app init -input=false -backend=false TF_VAR_token= API_KEY=",
+		"dev_slow init -input=false -backend=false TF_VAR_token= API_KEY=",
+	}
+	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+	if reads := h.lines(h.secretLog); len(reads) != 0 {
+		t.Errorf("secrets were read without a backend: %v", reads)
+	}
+	if !strings.Contains(out, "these environment variables, which use secrets, are not set:\n  dev/app: API_KEY\n") {
+		t.Errorf("output = %q", out)
+	}
+
+	// A value the environment already has is still passed on.
+	h = newHarness(t, twoEnvs, "API_KEY=from-ci")
+	out = initRun(h, Options{NoBackend: true})
+	if got := h.lines(h.tofuLog); len(got) != 2 || !strings.HasSuffix(got[0], "API_KEY=from-ci") {
+		t.Errorf("tofu calls = %v", got)
+	}
+	if strings.Contains(out, "Note:") {
+		t.Errorf("output = %q", out)
 	}
 }
 

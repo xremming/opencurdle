@@ -40,6 +40,11 @@ type Options struct {
 	// AutoApprove skips OpenTofu's interactive approval of apply.
 	AutoApprove bool
 
+	// NoBackend makes an init run pass -backend=false, and read no secrets
+	// at all, for jobs that only install providers and modules. Upgrade makes
+	// it pass -upgrade. Both apply only to the init action.
+	NoBackend, Upgrade bool
+
 	// Environ is the environment OpenTofu and secret commands start from,
 	// usually os.Environ().
 	Environ []string
@@ -62,9 +67,11 @@ type Options struct {
 	Signals <-chan os.Signal
 }
 
-// Run runs action in the folder of each instance, in the given order. Every
-// secret the instances need is read before OpenTofu starts, so that a missing
-// secret fails the run early.
+// Run runs action in the folder of each instance, in the given order. The
+// secrets the action needs are read before OpenTofu starts, so that a missing
+// secret fails the run early: every secret for plan and apply, and for init
+// only those in environment variables, since init never configures
+// providers. With NoBackend, init reads none.
 //
 // Init and apply stop at the first failure. A plan changes nothing, so a plan
 // run goes on after a failed instance, to report on every instance, and
@@ -92,19 +99,34 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		go sig.watch(opts.Signals, done)
 	}
 
+	scope := allSecrets
+	if action == Init {
+		scope = environmentSecrets
+		if opts.NoBackend {
+			scope = noSecrets
+		}
+	}
 	resolver := newSecretResolver(cfg, opts)
 	environs := map[string][]string{}
 	var errs []error
+	var omitted []string
 	for _, inst := range instances {
-		environ, err := resolver.environ(ctx, inst)
+		environ, left, err := resolver.environ(ctx, inst, scope)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("stack instance %s: %w", inst.ID, err))
 			continue
 		}
 		environs[inst.ID] = environ
+		if len(left) > 0 {
+			omitted = append(omitted, fmt.Sprintf("  %s: %s", inst.ID, strings.Join(left, ", ")))
+		}
 	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("cannot start %s: %w", tool.DisplayName(), errors.Join(errs...))
+	}
+	if len(omitted) > 0 {
+		fmt.Fprintf(opts.Stdout, "Note: init without a backend reads no secrets, so these environment variables, which use secrets, are not set:\n%s\nSet them in the environment if %s needs them to install providers or modules.\n",
+			strings.Join(omitted, "\n"), tool.DisplayName())
 	}
 	usePluginCache(cfg, instances, environs, resolver.base, opts)
 
@@ -138,7 +160,16 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	for i, inst := range instances {
 		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
 		planFile := filepath.Join(planDir, strconv.Itoa(i)+".tfplan")
-		steps := [][]string{{"init", "-input=false"}}
+		initArgs := []string{"init", "-input=false"}
+		if action == Init {
+			if opts.NoBackend {
+				initArgs = append(initArgs, "-backend=false")
+			}
+			if opts.Upgrade {
+				initArgs = append(initArgs, "-upgrade")
+			}
+		}
+		steps := [][]string{initArgs}
 		switch action {
 		case Plan:
 			steps = append(steps, append([]string{"plan", "-input=false", "-out=" + planFile}, parallelism(inst)...))
@@ -372,6 +403,22 @@ func forward(p *os.Process, sig os.Signal) {
 	}
 }
 
+// secretScope says which secrets a run reads.
+type secretScope int
+
+const (
+	// allSecrets reads the secrets of provider configuration and of
+	// environment variables.
+	allSecrets secretScope = iota
+	// environmentSecrets reads only the secrets of environment variables,
+	// which can carry backend credentials and registry tokens that init
+	// needs.
+	environmentSecrets
+	// noSecrets reads none, and leaves out environment variables that use
+	// secrets.
+	noSecrets
+)
+
 // secretResolver works out the environment of each instance's OpenTofu
 // process. It reads each secret at most once per run.
 type secretResolver struct {
@@ -405,9 +452,10 @@ func newSecretResolver(cfg *config.Config, opts Options) *secretResolver {
 
 // environ returns the environment for an instance: the base environment plus
 // TF_VAR_<name> for the secrets in provider configuration and the instance's
-// environment variables. Values already in the base environment win, which is
-// how CI passes its own secrets.
-func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]string, error) {
+// environment variables, as far as scope allows. Values already in the base
+// environment win, which is how CI passes its own secrets. It also returns
+// the environment variables it left out because scope reads no secrets.
+func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, scope secretScope) ([]string, []string, error) {
 	secrets := map[string]*config.InstanceSecret{}
 	for _, s := range inst.Secrets {
 		secrets[s.Name] = s
@@ -432,25 +480,34 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]
 		used = append(used, secretsInBody(p.Config)...)
 	}
 	slices.Sort(used)
-	for _, name := range slices.Compact(used) {
-		envName := "TF_VAR_" + name
-		if _, ok := r.base[envName]; ok {
-			continue
+	used = slices.Compact(used)
+	// Init never configures providers, so it skips their secrets.
+	if scope == allSecrets {
+		for _, name := range used {
+			envName := "TF_VAR_" + name
+			if _, ok := r.base[envName]; ok {
+				continue
+			}
+			v, err := value(name)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			extra[envName] = v
 		}
-		v, err := value(name)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		extra[envName] = v
 	}
 
+	var omitted []string
 	for _, envName := range sortedKeys(inst.Environment) {
 		if _, ok := r.base[envName]; ok {
 			continue
 		}
 		if name, ok := strings.CutPrefix(envName, "TF_VAR_"); ok && slices.Contains(used, name) {
 			errs = append(errs, fmt.Errorf("the environment variable %s carries the secret %q into provider configuration and cannot be set", envName, name))
+			continue
+		}
+		if scope == noSecrets && usesSecret(inst.Environment[envName]) {
+			omitted = append(omitted, envName)
 			continue
 		}
 		v, err := environmentValue(inst.Environment[envName], value)
@@ -462,7 +519,7 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]
 	}
 
 	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
+		return nil, nil, errors.Join(errs...)
 	}
 
 	environ := slices.Clone(r.opts.Environ)
@@ -470,7 +527,17 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance) ([]
 		environ = append(environ, name+"="+extra[name])
 	}
 
-	return environ, nil
+	return environ, omitted, nil
+}
+
+// usesSecret reports whether an environment variable's value contains a
+// secret.
+func usesSecret(v cty.Value) bool {
+	if v.ContainsMarked() {
+		return true
+	}
+
+	return len(secretsInValue(v)) > 0
 }
 
 // read runs a secret's source command, substituting its key for "$KEY".

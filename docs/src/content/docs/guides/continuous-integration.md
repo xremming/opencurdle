@@ -73,3 +73,43 @@ catches cycles between stack instances that involve `needs`. With
 `--diagnostics github`, configuration errors appear as annotations on the
 lines of the pull request that caused them; see
 [Diagnostics](/reference/cli/#diagnostics).
+
+## Installing providers for static checks
+
+Linters such as [TFLint](https://github.com/terraform-linters/tflint) and
+`tofu validate` need each stack's providers and modules installed, but not
+its state or secrets. `curdle init --backend=false` installs them without
+configuring the backend and without reading any secret, so the job needs
+neither backend credentials nor access to the secret store:
+
+```yaml
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - uses: opentofu/setup-opentofu@v2
+
+      - uses: terraform-linters/setup-tflint@v6
+
+      - name: Install OpenCurdle
+        run: go install github.com/xremming/opencurdle/cmd/curdle@latest
+
+      - name: Install providers and modules
+        run: curdle init --backend=false --dir infra
+
+      - name: Lint every stack
+        run: |
+          for dir in infra/stacks/*/; do
+            tofu -chdir="$dir" validate
+            tflint --chdir="$dir"
+          done
+```
+
+Environment variables that use secrets are not set in this job. If
+installing needs one, such as a token for a private registry, set it in the
+job's environment.

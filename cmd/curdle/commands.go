@@ -36,6 +36,9 @@ type options struct {
 	summary       string
 	failOnDestroy bool
 
+	// noBackend and upgrade are init's --backend=false and --upgrade.
+	noBackend, upgrade bool
+
 	stdin          io.Reader
 	stdout, stderr io.Writer
 }
@@ -363,6 +366,8 @@ func runAction(action runner.Action) func(opts *options) int {
 			Signals:     sigs,
 			Executable:  executable,
 			AutoApprove: opts.autoApprove,
+			NoBackend:   opts.noBackend,
+			Upgrade:     opts.upgrade,
 			Environ:     os.Environ(),
 			Stdin:       opts.stdin,
 			Stdout:      log,

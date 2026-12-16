@@ -240,7 +240,7 @@ curdle graph --json | jq -r '.edges[] | select(.from == "prod/database") | .to'
 ## init, plan and apply
 
 ```text
-curdle init  [filters] [--with-deps]
+curdle init  [filters] [--with-deps] [--backend=false] [--upgrade]
 curdle plan  [filters] [--with-deps] [--summary FORMAT] [--fail-on-destroy]
 curdle apply [filters] [--with-deps] [--auto-approve]
 ```
@@ -252,15 +252,16 @@ stack instances:
 1. The generated files of the selected instances are written, so OpenTofu
    always runs the current configuration.
 
-2. Every secret the selected instances need is read. If one cannot be read,
-   nothing runs. See [When secrets are
+2. The secrets the command needs are read: every secret of the selected
+   instances for `plan` and `apply`, and only those of `environment` blocks
+   for `init`. If one cannot be read, nothing runs. See [When secrets are
    read](/concepts/providers-and-secrets/#when-secrets-are-read).
 
 3. The instances run one at a time, in run order:
 
    | Command | Runs in each stack folder |
    |---|---|
-   | `init` | `tofu init -input=false` |
+   | `init` | `tofu init -input=false`, plus `-backend=false` and `-upgrade` with those flags |
    | `plan` | `tofu init -input=false`, then `tofu plan -input=false -out=<file>` and `tofu show -json <file>` |
    | `apply` | `tofu init -input=false`, then `tofu apply` |
 
@@ -270,6 +271,13 @@ stack instances:
 4. `init` and `apply` stop at the first command that fails. `plan` changes
    nothing, so it goes on with the next instance, to summarize every plan.
    Either way, OpenCurdle exits with status 1 when a command failed.
+
+`init` takes two flags of its own:
+
+| Flag | Effect |
+|---|---|
+| `--backend=false` | Passes `-backend=false`, so `init` installs providers and modules without configuring the state backend, and reads no secrets at all. Environment variables that use secrets are left out, with a note naming them. For jobs that only need providers, such as before `tflint` or `tofu validate`; see [Continuous integration](/guides/continuous-integration/#installing-providers-for-static-checks). |
+| `--upgrade` | Passes `-upgrade`, so every selected stack takes the newest providers and modules its version constraints allow, and updates its `.terraform.lock.hcl`. |
 
 Without `--auto-approve`, `apply` runs interactively and OpenTofu asks for
 approval in every stack. With `--auto-approve`, it runs `tofu apply

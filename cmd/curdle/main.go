@@ -117,6 +117,10 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		jsonOutput, _ := cmd.Flags().GetBool("json")
 		summary, _ := cmd.Flags().GetString("summary")
 		failOnDestroy, _ := cmd.Flags().GetBool("fail-on-destroy")
+		// Only init has --backend, so a command without it keeps the backend.
+		backend, err := cmd.Flags().GetBool("backend")
+		noBackend := err == nil && !backend
+		upgrade, _ := cmd.Flags().GetBool("upgrade")
 		diagnostics, _ := cmd.Flags().GetString("diagnostics")
 		return &options{
 			dir:         dir,
@@ -128,6 +132,8 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 
 			summary:       summary,
 			failOnDestroy: failOnDestroy,
+			noBackend:     noBackend,
+			upgrade:       upgrade,
 			filters:       args,
 			stdin:         stdin,
 			stdout:        cmd.OutOrStdout(),
@@ -173,6 +179,20 @@ printed with a diff, and the exit status is 1 if there are any.`,
 		formatCommand)
 	format.Flags().Bool("check", false, "report unformatted files instead of rewriting them")
 	withDiagnostics(format)
+
+	initCmd := selecting("init",
+		`Run "init" for the selected stack instances`,
+		`Run "init" for the selected stack instances, in dependency order.
+
+Init never configures providers, so it does not read the secrets of provider
+configuration, only those of environment variables, which can carry backend
+credentials. With --backend=false it passes -backend=false and reads no
+secrets at all, for jobs that only install providers and modules, such as
+before tflint or "tofu validate".
+`+runHelp,
+		runAction(runner.Init))
+	initCmd.Flags().Bool("backend", true, "configure the state backend; --backend=false only installs providers and modules, and reads no secrets")
+	initCmd.Flags().Bool("upgrade", false, "upgrade providers and modules within their version constraints, updating .terraform.lock.hcl")
 
 	planCmd := selecting("plan",
 		`Run "init" and "plan" for the selected stack instances`,
@@ -270,10 +290,7 @@ The exit status is 1 if any expression failed.
 			check),
 		graphCmd,
 		listCmd,
-		selecting("init",
-			`Run "init" for the selected stack instances`,
-			`Run "init" for the selected stack instances, in dependency order.`+"\n"+runHelp,
-			runAction(runner.Init)),
+		initCmd,
 		planCmd,
 		apply,
 		explainCmd,

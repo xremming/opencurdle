@@ -323,9 +323,16 @@ known when the files are generated.
 
 ### When secrets are read
 
-`init`, `plan` and `apply` read every secret the selected instances need
-**before** starting OpenTofu, so a missing secret fails the run before
-anything changes. Each secret source and key is read once per run.
+Secrets are read **before** OpenTofu starts, so a missing secret fails the
+run before anything changes. Each secret source and key is read once per run.
+Which secrets are read depends on the command:
+
+| Command | Reads |
+|---|---|
+| `plan`, `apply` | Every secret the selected instances use. |
+| `init` | Only the secrets of `environment` blocks, which can carry backend credentials or registry tokens. `tofu init` never configures providers, so their secrets are not needed. |
+| `init --backend=false` | None. Environment variables that use secrets are not set, and a note names them. |
+| Every other command | None. |
 
 Values already in your environment win:
 
