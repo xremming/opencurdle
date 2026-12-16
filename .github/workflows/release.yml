@@ -1,8 +1,13 @@
 name: Release
 
 # Pushing a tag such as v0.1.0 publishes a GitHub release with binaries for
-# Linux, macOS and Windows, built by GoReleaser from .goreleaser.yaml. Tag a
-# commit on main whose CI passed.
+# Linux, macOS and Windows, built by GoReleaser from .goreleaser.yaml, and
+# then the documentation site to https://opencurdle.remming.fi. Tag a commit
+# on main whose CI passed.
+#
+# GitHub Pages needs "GitHub Actions" as its source and that custom domain,
+# and the github-pages environment must allow deployments from v* tags. To
+# republish the docs alone, re-run the docs jobs of the latest release's run.
 on:
   push:
     tags: ["v*"]
@@ -41,3 +46,48 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: goreleaser release --clean
+
+  docs-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only Node, at the version mise.toml pins, and without the cache for
+      # the same reason as above.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.9
+          install_args: node
+          cache: false
+
+      - name: Build the documentation site
+        env:
+          OPENCURDLE_VERSION: ${{ github.ref_name }}
+        run: mise run docs:build
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/dist
+
+  # Waits for the release, so that the site never documents a version whose
+  # binaries failed to publish.
+  docs-deploy:
+    needs: [release, docs-build]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # Creates the Pages deployment.
+      id-token: write # Proves to Pages that the deployment comes from this run.
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # Releases of different tags may overlap; an older one must not cut a
+    # newer deployment short and leave the site half updated.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

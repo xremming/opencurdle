@@ -1,12 +1,27 @@
 // @ts-check
-import { defineConfig } from 'astro/config';
+import { defineConfig, envField } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
 
 export default defineConfig({
+	site: 'https://opencurdle.remming.fi',
+	env: {
+		schema: {
+			// The release workflow sets this to the tag it publishes the site
+			// for; any other build documents unreleased work.
+			OPENCURDLE_VERSION: envField.string({
+				context: 'server',
+				access: 'public',
+				default: 'dev',
+			}),
+		},
+	},
 	integrations: [
 		starlight({
 			title: 'OpenCurdle',
+			components: {
+				SiteTitle: './src/components/SiteTitle.astro',
+			},
 			plugins: [starlightLinksValidator()],
 			description:
 				'Generate self-contained OpenTofu stacks for many environments from one HCL configuration.',

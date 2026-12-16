@@ -1,0 +1,19 @@
+---
+// The site documents one release at a time, so the header says which.
+import Default from '@astrojs/starlight/components/SiteTitle.astro';
+import { Badge } from '@astrojs/starlight/components';
+import { OPENCURDLE_VERSION } from 'astro:env/server';
+---
+
+<div class="sl-flex">
+	<Default />
+	<Badge text={OPENCURDLE_VERSION} variant="note" />
+</div>
+
+<style>
+	div {
+		align-items: center;
+		gap: 0.5rem;
+		min-width: 0;
+	}
+</style>
