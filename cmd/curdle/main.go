@@ -117,10 +117,16 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		jsonOutput, _ := cmd.Flags().GetBool("json")
 		summary, _ := cmd.Flags().GetString("summary")
 		failOnDestroy, _ := cmd.Flags().GetBool("fail-on-destroy")
+		detailedExitcode, _ := cmd.Flags().GetBool("detailed-exitcode")
 		// Only init has --backend, so a command without it keeps the backend.
 		backend, err := cmd.Flags().GetBool("backend")
 		noBackend := err == nil && !backend
 		upgrade, _ := cmd.Flags().GetBool("upgrade")
+		reconfigure, _ := cmd.Flags().GetBool("reconfigure")
+		migrateState, _ := cmd.Flags().GetBool("migrate-state")
+		forceCopy, _ := cmd.Flags().GetBool("force-copy")
+		lockfile, _ := cmd.Flags().GetString("lockfile")
+		platforms, _ := cmd.Flags().GetStringSlice("platform")
 		diagnostics, _ := cmd.Flags().GetString("diagnostics")
 		return &options{
 			dir:         dir,
@@ -130,14 +136,20 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 			check:       check,
 			json:        jsonOutput,
 
-			summary:       summary,
-			failOnDestroy: failOnDestroy,
-			noBackend:     noBackend,
-			upgrade:       upgrade,
-			filters:       args,
-			stdin:         stdin,
-			stdout:        cmd.OutOrStdout(),
-			stderr:        cmd.ErrOrStderr(),
+			summary:          summary,
+			failOnDestroy:    failOnDestroy,
+			detailedExitcode: detailedExitcode,
+			noBackend:        noBackend,
+			upgrade:          upgrade,
+			reconfigure:      reconfigure,
+			migrateState:     migrateState,
+			forceCopy:        forceCopy,
+			lockfile:         lockfile,
+			platforms:        platforms,
+			filters:          args,
+			stdin:            stdin,
+			stdout:           cmd.OutOrStdout(),
+			stderr:           cmd.ErrOrStderr(),
 		}
 	}
 
@@ -189,10 +201,21 @@ configuration, only those of environment variables, which can carry backend
 credentials. With --backend=false it passes -backend=false and reads no
 secrets at all, for jobs that only install providers and modules, such as
 before tflint or "tofu validate".
+
+After a change to a backend, which reaches every stack that uses it, init
+needs --reconfigure to start afresh in the new backend, or --migrate-state
+to copy the existing state into it. With --migrate-state, OpenTofu or
+Terraform asks in every stack before copying, unless --force-copy is given.
 `+runHelp,
 		runAction(runner.Init))
 	initCmd.Flags().Bool("backend", true, "configure the state backend; --backend=false only installs providers and modules, and reads no secrets")
 	initCmd.Flags().Bool("upgrade", false, "upgrade providers and modules within their version constraints, updating .terraform.lock.hcl")
+	initCmd.Flags().Bool("reconfigure", false, "configure the backend afresh, ignoring the saved backend configuration and any existing state")
+	initCmd.Flags().Bool("migrate-state", false, "copy the existing state into a changed backend, asking in every stack first")
+	initCmd.Flags().Bool("force-copy", false, "copy the existing state into a changed backend without asking; implies --migrate-state")
+	initCmd.Flags().String("lockfile", "", "set the lock file `MODE`; readonly fails instead of changing .terraform.lock.hcl")
+	_ = initCmd.RegisterFlagCompletionFunc("lockfile", cobra.FixedCompletions([]string{"readonly"}, cobra.ShellCompDirectiveNoFileComp))
+	initCmd.PreRunE = checkInitFlags
 
 	planCmd := selecting("plan",
 		`Run "init" and "plan" for the selected stack instances`,
@@ -210,6 +233,7 @@ and the output of the run goes to stderr.
 	planCmd.Flags().String("summary", "text", "print the summary as `FORMAT`: text, json or markdown (for a pull request comment)")
 	_ = planCmd.RegisterFlagCompletionFunc("summary", cobra.FixedCompletions(summaryFormats, cobra.ShellCompDirectiveNoFileComp))
 	planCmd.Flags().Bool("fail-on-destroy", false, "exit with status 1 when a plan destroys or replaces a resource")
+	planCmd.Flags().Bool("detailed-exitcode", false, "exit with status 2 when every plan succeeded and any of them has changes")
 	planCmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
 		format, _ := cmd.Flags().GetString("summary")
 		if !slices.Contains(summaryFormats, format) {
@@ -271,6 +295,35 @@ The exit status is 1 if any expression failed.
 		return completeFilters(&dir)(cmd, args, toComplete)
 	}
 
+	providersCmd := &cobra.Command{
+		Use:   "providers",
+		Short: "Manage the providers of the stack instances",
+		// Cobra checks no arguments of a command that cannot run, so an
+		// unknown subcommand would print the help and succeed.
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return cmd.Help()
+		},
+	}
+	lockCmd := selecting("lock",
+		"Record provider checksums for every platform in the lock files",
+		`Run "providers lock" for the selected stack instances, so that each stack's
+.terraform.lock.hcl holds the checksums of its providers for every platform
+that runs it, not only the one where "init" last ran. The platforms come from
+--platform, or else from lock_platforms in the opentofu or terraform block.
+Without either, the tool records the current platform only.
+
+OpenTofu and Terraform lock providers only once modules are installed, so
+"init -backend=false" runs first in each stack. Neither reads any secret.
+The generated files of the selected instances are updated first.
+`+filtersHelp,
+		runAction(runner.ProvidersLock))
+	lockCmd.Flags().StringSlice("platform", nil, "record checksums for `PLATFORM`, such as linux_amd64; repeat it or separate platforms with commas")
+	providersCmd.AddCommand(lockCmd)
+
 	validateCmd := plain("validate",
 		"Check the configuration for errors",
 		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
@@ -293,6 +346,7 @@ The exit status is 1 if any expression failed.
 		initCmd,
 		planCmd,
 		apply,
+		providersCmd,
 		explainCmd,
 		consoleCmd,
 		plain("inspect",
@@ -302,6 +356,30 @@ The exit status is 1 if any expression failed.
 	)
 
 	return root
+}
+
+// checkInitFlags rejects combinations of init's flags that OpenTofu and
+// Terraform refuse, before any stack runs.
+func checkInitFlags(cmd *cobra.Command, _ []string) error {
+	flags := cmd.Flags()
+	if mode, _ := flags.GetString("lockfile"); mode != "" && mode != "readonly" {
+		return fmt.Errorf("--lockfile must be readonly, but got %q", mode)
+	}
+
+	var backendFlags []string
+	for _, name := range []string{"reconfigure", "migrate-state", "force-copy"} {
+		if set, _ := flags.GetBool(name); set {
+			backendFlags = append(backendFlags, "--"+name)
+		}
+	}
+	if backend, _ := flags.GetBool("backend"); !backend && len(backendFlags) > 0 {
+		return fmt.Errorf("%s configures the backend, which --backend=false leaves alone", backendFlags[0])
+	}
+	if len(backendFlags) > 1 && backendFlags[0] == "--reconfigure" {
+		return fmt.Errorf("--reconfigure ignores the existing state, so it cannot be combined with %s", backendFlags[1])
+	}
+
+	return nil
 }
 
 // withDiagnostics adds the --diagnostics flag to cmd. Only validate and fmt

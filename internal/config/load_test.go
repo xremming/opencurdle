@@ -117,8 +117,8 @@ func TestLoadTool(t *testing.T) {
 		},
 		{
 			name:    "terraform",
-			src:     "terraform {\n  version = \"~> 1.9\"\n  plugin_cache_dir = \"\"\n}\n",
-			want:    Tool{Name: ToolTerraform, Version: "~> 1.9"},
+			src:     "terraform {\n  version = \"~> 1.9\"\n  plugin_cache_dir = \"\"\n  lock_platforms = [\"linux_amd64\", \"darwin_arm64\"]\n}\n",
+			want:    Tool{Name: ToolTerraform, Version: "~> 1.9", LockPlatforms: []string{"linux_amd64", "darwin_arm64"}},
 			command: "terraform",
 			display: "Terraform",
 		},
@@ -131,7 +131,7 @@ func TestLoadTool(t *testing.T) {
 			}
 			got := cfg.Tool
 			got.PluginCacheDir = ""
-			if got != tt.want || got.Command() != tt.command || got.DisplayName() != tt.display {
+			if !cmp.Equal(got, tt.want) || got.Command() != tt.command || got.DisplayName() != tt.display {
 				t.Errorf("tool = %+v (%s, %s), want %+v (%s, %s)", got, got.Command(), got.DisplayName(), tt.want, tt.command, tt.display)
 			}
 		})

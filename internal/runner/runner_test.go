@@ -383,6 +383,98 @@ func TestApplyArguments(t *testing.T) {
 	}
 }
 
+func TestInitArguments(t *testing.T) {
+	tests := []struct {
+		name string
+		opts Options
+		want string
+	}{
+		{"plain", Options{}, "init -input=false"},
+		{"reconfigure", Options{Reconfigure: true}, "init -input=false -reconfigure"},
+		// The tool asks before copying state, which -input=false would
+		// refuse.
+		{"migrate state", Options{MigrateState: true}, "init -migrate-state"},
+		{"force copy", Options{ForceCopy: true}, "init -input=false -migrate-state -force-copy"},
+		{"migrate state and force copy", Options{MigrateState: true, ForceCopy: true}, "init -input=false -migrate-state -force-copy"},
+		{"read-only lock file", Options{Lockfile: "readonly", NoBackend: true}, "init -input=false -backend=false -lockfile=readonly"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, twoEnvs)
+			tt.opts.Executable = filepath.Join(h.dir, "tofu")
+			tt.opts.Environ = h.environ
+			tt.opts.Stdout, tt.opts.Stderr = &strings.Builder{}, &strings.Builder{}
+			if _, err := Run(context.Background(), h.cfg, h.instances("dev/slow"), Init, tt.opts); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"dev_slow " + tt.want + " TF_VAR_token= API_KEY="}
+			if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+				t.Errorf("tofu calls (-want +got):\n%s", diff)
+			}
+		})
+	}
+
+	// The init flags are init's own: plan and apply run their init as
+	// usual.
+	h := newHarness(t, twoEnvs)
+	_, err := Run(context.Background(), h.cfg, h.instances("dev/slow"), Plan, Options{
+		Executable:   filepath.Join(h.dir, "tofu"),
+		Environ:      h.environ,
+		Stdout:       &strings.Builder{},
+		Stderr:       &strings.Builder{},
+		MigrateState: true,
+		Lockfile:     "readonly",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.lines(h.tofuLog); len(got) == 0 || got[0] != "dev_slow init -input=false TF_VAR_token= API_KEY=" {
+		t.Errorf("tofu calls = %v", got)
+	}
+}
+
+func TestProvidersLock(t *testing.T) {
+	lock := func(h *harness, ids ...string) error {
+		_, err := Run(context.Background(), h.cfg, h.instances(ids...), ProvidersLock, Options{
+			Executable: filepath.Join(h.dir, "tofu"),
+			Environ:    h.environ,
+			Stdout:     &strings.Builder{},
+			Stderr:     &strings.Builder{},
+			Platforms:  []string{"linux_amd64", "darwin_arm64"},
+		})
+		return err
+	}
+
+	// Modules are installed without a backend first, and no secret is read,
+	// not even the one of the environment variable.
+	h := newHarness(t, twoEnvs)
+	if err := lock(h, "dev/app", "dev/slow"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"dev_app init -input=false -backend=false TF_VAR_token= API_KEY=",
+		"dev_app providers lock -platform=linux_amd64 -platform=darwin_arm64 TF_VAR_token= API_KEY=",
+		"dev_slow init -input=false -backend=false TF_VAR_token= API_KEY=",
+		"dev_slow providers lock -platform=linux_amd64 -platform=darwin_arm64 TF_VAR_token= API_KEY=",
+	}
+	if diff := cmp.Diff(want, h.lines(h.tofuLog)); diff != "" {
+		t.Errorf("tofu calls (-want +got):\n%s", diff)
+	}
+	if reads := h.lines(h.secretLog); len(reads) != 0 {
+		t.Errorf("secrets were read: %v", reads)
+	}
+
+	// Like init, it stops at the first failure.
+	h = newHarness(t, twoEnvs, "FAIL_ON=dev_app providers")
+	err := lock(h, "dev/app", "dev/slow")
+	if err == nil || !strings.Contains(err.Error(), "dev/app: tofu providers lock: exit status 3") {
+		t.Errorf("error = %v", err)
+	}
+	if got := h.lines(h.tofuLog); len(got) != 2 {
+		t.Errorf("tofu calls after the failure: %v", got)
+	}
+}
+
 func TestCancelledRunStartsNothing(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 	ctx, cancel := context.WithCancel(context.Background())

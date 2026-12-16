@@ -124,6 +124,8 @@ func TestUsage(t *testing.T) {
 		{[]string{"check", "a"}, 2},
 		{[]string{"check", "--with-deps"}, 2},
 		{[]string{"list", "--nope"}, 2},
+		{[]string{"providers"}, 0},
+		{[]string{"providers", "nope"}, 2},
 	}
 	for _, tt := range tests {
 		if code, _, _ := runCommand(t, tt.args...); code != tt.code {
@@ -337,6 +339,109 @@ stack "api" {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output does not contain %s:\n%s", want, stdout)
 		}
+	}
+}
+
+// fakeTool writes an OpenTofu that logs each call with its folder, and
+// prints plan as its "show -json" output. It returns the log.
+func fakeTool(t *testing.T, plan string) string {
+	t.Helper()
+
+	log := filepath.Join(t.TempDir(), "tofu.log")
+	tofu := filepath.Join(t.TempDir(), "tofu")
+	script := "#!/bin/sh\necho \"$(basename \"$PWD\") $*\" >> \"" + log + "\"\n" +
+		"if [ \"$1\" = show ]; then echo '" + plan + "'; fi\n"
+	if err := os.WriteFile(tofu, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CURDLE_TOFU", tofu)
+	t.Setenv("TF_PLUGIN_CACHE_DIR", "")
+
+	return log
+}
+
+func TestInitFlags(t *testing.T) {
+	tests := []struct {
+		args    []string
+		message string
+	}{
+		{[]string{"--lockfile=strict"}, `--lockfile must be readonly, but got "strict"`},
+		{[]string{"--backend=false", "--migrate-state"}, "--migrate-state configures the backend, which --backend=false leaves alone"},
+		{[]string{"--reconfigure", "--migrate-state"}, "--reconfigure ignores the existing state, so it cannot be combined with --migrate-state"},
+		{[]string{"--reconfigure", "--force-copy"}, "--reconfigure ignores the existing state, so it cannot be combined with --force-copy"},
+	}
+	for _, tt := range tests {
+		code, _, stderr := runCommand(t, append([]string{"init"}, tt.args...)...)
+		if code != 2 || !strings.Contains(stderr, tt.message) {
+			t.Errorf("init %q: code %d, stderr %q", tt.args, code, stderr)
+		}
+	}
+
+	// The flags reach the tool.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte("env \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := fakeTool(t, "{}")
+	if code, _, stderr := runCommand(t, "init", "--dir", dir, "--force-copy", "--lockfile=readonly"); code != 0 {
+		t.Fatalf("init: code %d, stderr %q", code, stderr)
+	}
+	content, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "app init -input=false -migrate-state -force-copy -lockfile=readonly\n"; string(content) != want {
+		t.Errorf("tofu calls = %q, want %q", content, want)
+	}
+}
+
+func TestPlanDetailedExitcode(t *testing.T) {
+	const changes = `{"resource_changes":[{"address":"terraform_data.a","mode":"managed","change":{"actions":["create"]}}]}`
+	tests := []struct {
+		name, plan string
+		args       []string
+		code       int
+	}{
+		{"no changes", "{}", []string{"--detailed-exitcode"}, 0},
+		{"changes", changes, []string{"--detailed-exitcode"}, 2},
+		{"changes without the flag", changes, nil, 0},
+		{"failed show", "not json", []string{"--detailed-exitcode"}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeTool(t, tt.plan)
+			args := append([]string{"plan", "--dir", fixture(t), "global/projects", "--summary", "json"}, tt.args...)
+			if code, _, stderr := runCommand(t, args...); code != tt.code {
+				t.Errorf("code %d, want %d, stderr %q", code, tt.code, stderr)
+			}
+		})
+	}
+}
+
+func TestProvidersLockPlatforms(t *testing.T) {
+	dir := t.TempDir()
+	src := "opentofu {\n  lock_platforms = [\"linux_amd64\", \"darwin_arm64\"]\n}\nenv \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := fakeTool(t, "{}")
+
+	// The configured platforms apply unless --platform replaces them.
+	for _, args := range [][]string{nil, {"--platform", "windows_amd64,linux_arm64"}} {
+		if code, stdout, stderr := runCommand(t, append([]string{"providers", "lock", "--dir", dir}, args...)...); code != 0 || !strings.Contains(stdout, `Ran "providers lock" for 1 stack instance.`) {
+			t.Fatalf("providers lock %q: code %d, stdout %q, stderr %q", args, code, stdout, stderr)
+		}
+	}
+	content, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "app init -input=false -backend=false\n" +
+		"app providers lock -platform=linux_amd64 -platform=darwin_arm64\n" +
+		"app init -input=false -backend=false\n" +
+		"app providers lock -platform=windows_amd64 -platform=linux_arm64\n"
+	if string(content) != want {
+		t.Errorf("tofu calls = %q, want %q", content, want)
 	}
 }
 

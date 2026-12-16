@@ -27,6 +27,7 @@ var toolSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
 		{Name: "version"},
 		{Name: "plugin_cache_dir"},
+		{Name: "lock_platforms"},
 	},
 }
 

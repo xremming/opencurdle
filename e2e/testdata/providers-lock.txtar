@@ -1,0 +1,66 @@
+# curdle providers lock records the checksums of each stack's providers for
+# every configured platform, and init --lockfile=readonly fails instead of
+# changing a lock file that misses a provider.
+
+[!tool] skip 'needs OpenTofu or Terraform'
+
+# Without a lock file, a read-only init fails and writes none.
+! curdle init --backend=false --lockfile=readonly dev/app
+status 1
+! exists stacks/dev_app/.terraform.lock.hcl
+
+curdle providers lock
+stdout 'providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=windows_amd64" for dev/app'
+stdout 'providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=windows_amd64" for dev/web'
+stdout 'Ran "providers lock" for 2 stack instances\.'
+
+# The lock files hold everything for those platforms, so the tool finds
+# nothing to add, and a read-only init succeeds.
+tf -chdir=stacks/dev_app providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=windows_amd64
+stdout 'found no need for changes'
+curdle init --backend=false --lockfile=readonly
+
+# Lock files are not generated files, so check does not report them.
+curdle check
+
+# --platform replaces the configured platforms.
+curdle providers lock --platform linux_arm64 dev/app
+stdout 'providers lock -platform=linux_arm64" for dev/app'
+tf -chdir=stacks/dev_app providers lock -platform=linux_arm64
+stdout 'found no need for changes'
+
+-- curdle.hcl --
+opentofu {
+  lock_platforms = ["linux_amd64", "darwin_arm64", "windows_amd64"]
+}
+
+env "dev" {}
+
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+
+required_provider "null" {
+  source  = "hashicorp/null"
+  version = "3.2.4"
+}
+
+provider "null" {}
+
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.null]
+}
+
+stack "web" {
+  envs      = [envs.dev]
+  providers = [provider.null]
+}
+-- stacks/dev_app/main.tf --
+module "thing" {
+  source = "./thing"
+}
+-- stacks/dev_app/thing/main.tf --
+resource "null_resource" "thing" {}
+-- stacks/dev_web/main.tf --
+resource "null_resource" "web" {}

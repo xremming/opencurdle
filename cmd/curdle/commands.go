@@ -33,11 +33,17 @@ type options struct {
 
 	// summary is the format of plan's summary, and failOnDestroy makes plan
 	// fail when a stack would destroy or replace a resource.
-	summary       string
-	failOnDestroy bool
+	// detailedExitcode makes it exit with 2 when a plan has changes.
+	summary                         string
+	failOnDestroy, detailedExitcode bool
 
-	// noBackend and upgrade are init's --backend=false and --upgrade.
-	noBackend, upgrade bool
+	// These are init's flags of the same names, with noBackend for
+	// --backend=false.
+	noBackend, upgrade, reconfigure, migrateState, forceCopy bool
+	lockfile                                                 string
+
+	// platforms are providers lock's --platform flags.
+	platforms []string
 
 	stdin          io.Reader
 	stdout, stderr io.Writer
@@ -362,18 +368,29 @@ func runAction(action runner.Action) func(opts *options) int {
 		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 		defer signal.Stop(sigs)
 
+		// Platforms given on the command line replace the configured ones.
+		platforms := cfg.Tool.LockPlatforms
+		if len(opts.platforms) > 0 {
+			platforms = opts.platforms
+		}
+
 		results, err := runner.Run(context.Background(), cfg, instances, action, runner.Options{
-			Signals:     sigs,
-			Executable:  executable,
-			AutoApprove: opts.autoApprove,
-			NoBackend:   opts.noBackend,
-			Upgrade:     opts.upgrade,
-			Environ:     os.Environ(),
-			Stdin:       opts.stdin,
-			Stdout:      log,
-			Stderr:      opts.stderr,
-			Display:     displayPath,
-			PlanText:    opts.summary == "markdown",
+			Signals:      sigs,
+			Executable:   executable,
+			AutoApprove:  opts.autoApprove,
+			NoBackend:    opts.noBackend,
+			Upgrade:      opts.upgrade,
+			Reconfigure:  opts.reconfigure,
+			MigrateState: opts.migrateState,
+			ForceCopy:    opts.forceCopy,
+			Lockfile:     opts.lockfile,
+			Platforms:    platforms,
+			Environ:      os.Environ(),
+			Stdin:        opts.stdin,
+			Stdout:       log,
+			Stderr:       opts.stderr,
+			Display:      displayPath,
+			PlanText:     opts.summary == "markdown",
 		})
 		if results != nil {
 			if err := writePlanSummary(opts, cfg, results); err != nil {
@@ -392,6 +409,11 @@ func runAction(action runner.Action) func(opts *options) int {
 
 		if results == nil {
 			fmt.Fprintf(log, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
+		}
+		// As with "tofu plan -detailed-exitcode", 2 means that the run
+		// succeeded and something would change.
+		if opts.detailedExitcode && slices.ContainsFunc(results, func(r *runner.PlanResult) bool { return r.Changes.Any() }) {
+			return 2
 		}
 
 		return 0

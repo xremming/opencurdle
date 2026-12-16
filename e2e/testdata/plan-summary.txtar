@@ -53,6 +53,20 @@ stderr 'a plan destroys or replaces resources and --fail-on-destroy is set'
 curdle plan --fail-on-destroy dev/quiet
 stdout 'No resources are destroyed or replaced\.'
 
+# --detailed-exitcode exits with 2 when a plan has changes, as the tools do,
+# and failures and --fail-on-destroy still exit with 1.
+curdle plan --detailed-exitcode dev/quiet
+
+! curdle plan --detailed-exitcode dev/network
+status 2
+stdout '^  dev/network  1 to replace'
+
+! curdle plan --detailed-exitcode
+status 1
+
+! curdle plan --detailed-exitcode --fail-on-destroy dev/legacy
+status 1
+
 ! curdle plan --summary xml
 status 2
 

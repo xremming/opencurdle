@@ -28,6 +28,11 @@ const (
 	Init  Action = "init"
 	Plan  Action = "plan"
 	Apply Action = "apply"
+
+	// ProvidersLock records the checksums of each stack's providers for the
+	// platforms in Options.Platforms. It runs init without a backend first,
+	// since the tools lock providers only once modules are installed.
+	ProvidersLock Action = "providers lock"
 )
 
 // Options configure a run.
@@ -41,9 +46,21 @@ type Options struct {
 	AutoApprove bool
 
 	// NoBackend makes an init run pass -backend=false, and read no secrets
-	// at all, for jobs that only install providers and modules. Upgrade makes
-	// it pass -upgrade. Both apply only to the init action.
-	NoBackend, Upgrade bool
+	// at all, for jobs that only install providers and modules. The other
+	// init options pass the flags of the same names. They all apply only to
+	// the init action.
+	NoBackend, Upgrade, Reconfigure bool
+
+	// MigrateState passes -migrate-state, and ForceCopy passes -force-copy
+	// as well. Without ForceCopy, init runs without -input=false, so that the
+	// tool can ask before copying state.
+	MigrateState, ForceCopy bool
+
+	// Lockfile is the mode passed as -lockfile, or empty for none.
+	Lockfile string
+
+	// Platforms are the platforms a providers lock run passes as -platform.
+	Platforms []string
 
 	// Environ is the environment OpenTofu and secret commands start from,
 	// usually os.Environ().
@@ -71,11 +88,13 @@ type Options struct {
 // secrets the action needs are read before OpenTofu starts, so that a missing
 // secret fails the run early: every secret for plan and apply, and for init
 // only those in environment variables, since init never configures
-// providers. With NoBackend, init reads none.
+// providers. With NoBackend, init reads none, and neither does providers
+// lock.
 //
-// Init and apply stop at the first failure. A plan changes nothing, so a plan
-// run goes on after a failed instance, to report on every instance, and
-// returns the result of each, in the given order, even when it fails.
+// Init, apply and providers lock stop at the first failure. A plan changes
+// nothing, so a plan run goes on after a failed instance, to report on every
+// instance, and returns the result of each, in the given order, even when it
+// fails.
 func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, action Action, opts Options) ([]*PlanResult, error) {
 	tool := cfg.Tool
 	if opts.Executable == "" {
@@ -100,11 +119,11 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 
 	scope := allSecrets
-	if action == Init {
+	switch {
+	case action == ProvidersLock, action == Init && opts.NoBackend:
+		scope = noSecrets
+	case action == Init:
 		scope = environmentSecrets
-		if opts.NoBackend {
-			scope = noSecrets
-		}
 	}
 	resolver := newSecretResolver(cfg, opts)
 	environs := map[string][]string{}
@@ -160,17 +179,14 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	for i, inst := range instances {
 		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
 		planFile := filepath.Join(planDir, strconv.Itoa(i)+".tfplan")
-		initArgs := []string{"init", "-input=false"}
-		if action == Init {
-			if opts.NoBackend {
-				initArgs = append(initArgs, "-backend=false")
-			}
-			if opts.Upgrade {
-				initArgs = append(initArgs, "-upgrade")
-			}
-		}
-		steps := [][]string{initArgs}
+		steps := [][]string{initArgs(action, opts)}
 		switch action {
+		case ProvidersLock:
+			args := []string{"providers", "lock"}
+			for _, p := range opts.Platforms {
+				args = append(args, "-platform="+p)
+			}
+			steps = append(steps, args)
 		case Plan:
 			steps = append(steps, append([]string{"plan", "-input=false", "-out=" + planFile}, parallelism(inst)...))
 		case Apply:
@@ -191,7 +207,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 			}
 			fmt.Fprintf(opts.Stdout, "\nRunning \"%s %s\" for %s in %s.\n", tool.Command(), strings.Join(args, " "), inst.ID, display(dir))
 			if err := runTool(dir, args, environs[inst.ID], opts, sig); err != nil {
-				stepErr = fmt.Errorf("stack instance %s: %s %s: %w", inst.ID, tool.Command(), args[0], err)
+				stepErr = fmt.Errorf("stack instance %s: %s %s: %w", inst.ID, tool.Command(), subcommand(args), err)
 				break
 			}
 		}
@@ -222,6 +238,50 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 
 	return finish(nil)
+}
+
+// initArgs returns the arguments of the init that starts every action.
+func initArgs(action Action, opts Options) []string {
+	args := []string{"init"}
+	// The tools ask before migrating state, which -input=false forbids,
+	// unless -force-copy answers for them.
+	if action != Init || !opts.MigrateState || opts.ForceCopy {
+		args = append(args, "-input=false")
+	}
+
+	switch action {
+	case ProvidersLock:
+		args = append(args, "-backend=false")
+	case Init:
+		for _, flag := range []struct {
+			set  bool
+			name string
+		}{
+			{opts.NoBackend, "-backend=false"},
+			{opts.Upgrade, "-upgrade"},
+			{opts.Reconfigure, "-reconfigure"},
+			// -force-copy implies -migrate-state in both tools, and
+			// passing both says so in the logged command.
+			{opts.MigrateState || opts.ForceCopy, "-migrate-state"},
+			{opts.ForceCopy, "-force-copy"},
+			{opts.Lockfile != "", "-lockfile=" + opts.Lockfile},
+		} {
+			if flag.set {
+				args = append(args, flag.name)
+			}
+		}
+	}
+
+	return args
+}
+
+// subcommand names the tool command that args run, for messages.
+func subcommand(args []string) string {
+	if args[0] == "providers" {
+		return strings.Join(args[:2], " ")
+	}
+
+	return args[0]
 }
 
 // readPlan reads a saved plan with "show -json", and with "show" for people

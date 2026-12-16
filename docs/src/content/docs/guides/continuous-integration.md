@@ -80,7 +80,10 @@ Linters such as [TFLint](https://github.com/terraform-linters/tflint) and
 `tofu validate` need each stack's providers and modules installed, but not
 its state or secrets. `curdle init --backend=false` installs them without
 configuring the backend and without reading any secret, so the job needs
-neither backend credentials nor access to the secret store:
+neither backend credentials nor access to the secret store. With
+`--lockfile=readonly`, it also fails when a committed lock file misses a
+provider or the checksums for the runner's platform, instead of quietly
+completing it:
 
 ```yaml
   lint:
@@ -100,7 +103,7 @@ neither backend credentials nor access to the secret store:
         run: go install github.com/xremming/opencurdle/cmd/curdle@latest
 
       - name: Install providers and modules
-        run: curdle init --backend=false --dir infra
+        run: curdle init --backend=false --lockfile=readonly --dir infra
 
       - name: Lint every stack
         run: |
@@ -113,3 +116,10 @@ neither backend credentials nor access to the secret store:
 Environment variables that use secrets are not set in this job. If
 installing needs one, such as a token for a private registry, set it in the
 job's environment.
+
+The lock files written by `init` on a laptop only hold the checksums for its
+platform. Set
+[`lock_platforms`](/reference/configuration/#opentofu) to the platforms
+that run the stacks, such as `["linux_amd64", "darwin_arm64"]`, and run
+[`curdle providers lock`](/reference/cli/#providers-lock) after adding or
+upgrading a provider, so that the committed lock files pass this job.

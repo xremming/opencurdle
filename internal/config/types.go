@@ -47,6 +47,10 @@ type Tool struct {
 	// PluginCacheDir is the absolute path of the provider plugin cache that
 	// OpenTofu runs with, or empty when the cache is turned off.
 	PluginCacheDir string
+
+	// LockPlatforms lists the platforms, such as linux_amd64, that
+	// "curdle providers lock" records provider checksums for.
+	LockPlatforms []string
 }
 
 // Env is a deployment target that stacks are instantiated in.

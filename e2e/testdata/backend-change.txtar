@@ -1,0 +1,71 @@
+# A change to a backend reaches every stack that uses it, and init refuses
+# to go on until it is told what to do with the existing state:
+# --migrate-state copies it, asking first unless --force-copy is given, and
+# --reconfigure starts afresh.
+
+[!tool] skip 'needs OpenTofu or Terraform'
+
+curdle init
+
+# The backend moves for both stacks.
+cp moved/a-to-b.hcl backend.hcl
+! curdle init
+status 1
+stderr 'Backend configuration changed'
+
+curdle init --force-copy
+stdout 'init -input=false -migrate-state -force-copy" for dev/app'
+exists state/b/app.tfstate
+exists state/b/web.tfstate
+
+# Without --force-copy, the tool asks before copying.
+cp moved/b-to-c.hcl backend.hcl
+stdin yes.txt
+curdle init --migrate-state dev/app
+stdout 'init -migrate-state" for dev/app'
+stdout 'Do you want to copy'
+exists state/c/app.tfstate
+
+curdle init --reconfigure dev/web
+! exists state/c/web.tfstate
+
+-- curdle.hcl --
+env "dev" {}
+
+stack "app" {
+  envs = [envs.dev]
+}
+
+stack "web" {
+  envs = [envs.dev]
+}
+-- backend.hcl --
+defaults {
+  dir = "${env.id}_${stack.name}"
+
+  backend "local" {
+    path = "../../state/a/${stack.name}.tfstate"
+  }
+}
+-- moved/a-to-b.hcl --
+defaults {
+  dir = "${env.id}_${stack.name}"
+
+  backend "local" {
+    path = "../../state/b/${stack.name}.tfstate"
+  }
+}
+-- moved/b-to-c.hcl --
+defaults {
+  dir = "${env.id}_${stack.name}"
+
+  backend "local" {
+    path = "../../state/c/${stack.name}.tfstate"
+  }
+}
+-- yes.txt --
+yes
+-- state/a/app.tfstate --
+{"version":4,"terraform_version":"1.10.0","serial":1,"lineage":"app","outputs":{"name":{"value":"app","type":"string"}},"resources":[]}
+-- state/a/web.tfstate --
+{"version":4,"terraform_version":"1.10.0","serial":1,"lineage":"web","outputs":{"name":{"value":"web","type":"string"}},"resources":[]}

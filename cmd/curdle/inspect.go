@@ -100,6 +100,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 			"name":             cfg.Tool.Name,
 			"version":          cfg.Tool.Version,
 			"plugin_cache_dir": cfg.Tool.PluginCacheDir,
+			"lock_platforms":   append([]string{}, cfg.Tool.LockPlatforms...),
 		},
 		"envs":      envs,
 		"instances": instances,

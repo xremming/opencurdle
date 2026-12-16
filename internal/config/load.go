@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -355,8 +356,23 @@ func (st *state) loadTool(opentofu, terraform []*hcl.Block) {
 			}
 			st.pluginCacheDir = &dir
 		}
+		if attr := content.Attributes["lock_platforms"]; attr != nil {
+			platforms, diags := evalStrings(attr, st.globalContext(nil), scope)
+			st.diags = append(st.diags, diags...)
+			for _, p := range platforms {
+				if !platformPattern.MatchString(p) {
+					st.errorf(attr.Expr.Range().Ptr(), "Invalid platform",
+						"%q is not a platform. A platform is an operating system and a CPU architecture joined by an underscore, such as linux_amd64 or darwin_arm64.", p)
+				}
+			}
+			st.tool.LockPlatforms = platforms
+		}
 	}
 }
+
+// platformPattern matches the platforms that OpenTofu and Terraform accept
+// in "providers lock -platform", such as linux_amd64.
+var platformPattern = regexp.MustCompile(`^[a-z0-9]+_[a-z0-9]+$`)
 
 func (st *state) loadData(blocks []*hcl.Block) {
 	seen := map[string]hcl.Range{}

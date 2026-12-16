@@ -49,6 +49,7 @@ would then depend on where the repository is checked out.
 opentofu {
   version          = "~> 1.12"
   plugin_cache_dir = "../.cache/providers"
+  lock_platforms   = ["linux_amd64", "darwin_arm64"]
 }
 ```
 
@@ -56,6 +57,7 @@ opentofu {
 |---|---|
 | `version` | Optional. A version constraint, written as `terraform.required_version`. Cannot reference any names. |
 | `plugin_cache_dir` | Optional. The [provider plugin cache](/reference/cli/#provider-plugin-cache) that `init`, `plan` and `apply` give OpenTofu, relative to the file that sets it. Defaults to `.terraform/plugin-cache` in the stacks folder; `""` turns the cache off. Cannot reference any names. |
+| `lock_platforms` | Optional. The platforms, such as `linux_amd64` or `darwin_arm64`, that [`curdle providers lock`](/reference/cli/#providers-lock) records provider checksums for. Cannot reference any names. |
 
 The block is optional: without an `opentofu` or a `terraform` block,
 OpenCurdle runs OpenTofu and generates no version constraint.

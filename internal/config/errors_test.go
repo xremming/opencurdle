@@ -269,6 +269,19 @@ stack "api" {
 			line:   5,
 		},
 		{
+			name:    "invalid lock platform",
+			src:     "opentofu {\n  lock_platforms = [\"linux_amd64\", \"linux-arm64\"]\n}",
+			summary: "Invalid platform",
+			detail:  `"linux-arm64" is not a platform`,
+			line:    2,
+		},
+		{
+			name:    "lock platforms not a list",
+			src:     "opentofu {\n  lock_platforms = \"linux_amd64\"\n}",
+			summary: "Incorrect value type",
+			line:    2,
+		},
+		{
 			name:    "provider with two labels",
 			src:     `provider "aws" "us_east_1" {}`,
 			summary: "Extraneous label for provider",

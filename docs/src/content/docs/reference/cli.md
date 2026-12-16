@@ -77,7 +77,7 @@ CI for GitHub to match annotations to files.
 |---|---|
 | 0 | Success. |
 | 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date or that `fmt --check` found unformatted, or a failed OpenTofu run. |
-| 2 | Usage error: an unknown command or flag, or arguments to a command that takes none. |
+| 2 | Usage error: an unknown command or flag, or arguments to a command that takes none. With [`plan --detailed-exitcode`](#plan-summary), also a successful plan with changes, as with `tofu plan -detailed-exitcode`. |
 
 ## Filters
 
@@ -242,7 +242,9 @@ curdle graph --json | jq -r '.edges[] | select(.from == "prod/database") | .to'
 
 ```text
 curdle init  [filters] [--with-deps] [--backend=false] [--upgrade]
+             [--reconfigure | --migrate-state [--force-copy]] [--lockfile=readonly]
 curdle plan  [filters] [--with-deps] [--summary FORMAT] [--fail-on-destroy]
+             [--detailed-exitcode]
 curdle apply [filters] [--with-deps] [--auto-approve]
 ```
 
@@ -262,7 +264,7 @@ stack instances:
 
    | Command | Runs in each stack folder |
    |---|---|
-   | `init` | `tofu init -input=false`, plus `-backend=false` and `-upgrade` with those flags |
+   | `init` | `tofu init -input=false`, plus the flags of the [init flags](#init-flags) |
    | `plan` | `tofu init -input=false`, then `tofu plan -input=false -out=<file>` and `tofu show -json <file>` |
    | `apply` | `tofu init -input=false`, then `tofu apply` |
 
@@ -273,12 +275,25 @@ stack instances:
    nothing, so it goes on with the next instance, to summarize every plan.
    Either way, OpenCurdle exits with status 1 when a command failed.
 
-`init` takes two flags of its own:
+### Init flags
+
+`init` takes flags of its own, which it passes to `tofu init` in every
+selected stack. `plan` and `apply` run their `init` without them.
 
 | Flag | Effect |
 |---|---|
 | `--backend=false` | Passes `-backend=false`, so `init` installs providers and modules without configuring the state backend, and reads no secrets at all. Environment variables that use secrets are left out, with a note naming them. For jobs that only need providers, such as before `tflint` or `tofu validate`; see [Continuous integration](/guides/continuous-integration/#installing-providers-for-static-checks). |
 | `--upgrade` | Passes `-upgrade`, so every selected stack takes the newest providers and modules its version constraints allow, and updates its `.terraform.lock.hcl`. |
+| `--lockfile=readonly` | Passes `-lockfile=readonly`, so `init` fails when a stack's `.terraform.lock.hcl` misses a provider or a checksum, instead of changing it. For CI, where the committed lock files must be complete; see [Lock files](#lock-files). |
+| `--reconfigure` | Passes `-reconfigure`, so `init` configures the backend afresh, ignoring the saved backend configuration and any existing state. |
+| `--migrate-state` | Passes `-migrate-state`, so `init` copies the existing state into a changed backend. OpenTofu asks before copying in every stack, so `init` runs without `-input=false`. |
+| `--force-copy` | Passes `-migrate-state -force-copy`, which copies the state without asking. |
+
+A change to a backend in the configuration reaches every stack that uses it
+at once, and `tofu init` refuses to go on in those stacks until it is told
+what to do with their state: `--migrate-state` to take it along, or
+`--reconfigure` to leave it behind. `--reconfigure` cannot be combined with
+the other two, and none of the three with `--backend=false`.
 
 Without `--auto-approve`, `apply` runs interactively and OpenTofu asks for
 approval in every stack. With `--auto-approve`, it runs `tofu apply
@@ -380,6 +395,12 @@ The JSON has the `tool` and one entry per instance, in run order:
 or replaces a resource, for CI that should not let such changes through
 unnoticed.
 
+`--detailed-exitcode` makes `plan` exit with status 2 when every plan
+succeeded and any of them has changes, including changes to outputs only,
+as `tofu plan -detailed-exitcode` does for one stack. A failed plan still
+exits with 1, and so does a plan that `--fail-on-destroy` rejects. Status 0
+means that nothing changes.
+
 The plans are saved in a temporary folder that only the user can read, since
 plan files can hold secrets, and removed when the run ends. OpenTofu's
 message about applying the saved plan refers to that file; `curdle apply`
@@ -421,6 +442,45 @@ the stack's `.terraform.lock.hcl`. Without a lock file, the first `init` of
 each stack still downloads the provider to record its checksums, so commit
 the lock files. The cache never changes what a stack does: running the
 folder with plain `tofu` and no cache gives the same result.
+
+## providers lock
+
+```text
+curdle providers lock [filters] [--with-deps] [--platform PLATFORM]...
+```
+
+Records the checksums of each selected stack's providers in its
+`.terraform.lock.hcl` for every platform that runs the stack. `tofu init`
+records checksums for the platform it runs on only, so a lock file written
+on a Mac is incomplete for a Linux CI runner: `init` there adds checksums,
+leaving the checkout changed, or fails with
+[`--lockfile=readonly`](#init-flags).
+
+In each stack folder, after writing the generated files, it runs:
+
+1. `tofu init -input=false -backend=false`, since OpenTofu locks providers
+   only once modules are installed. Like `init --backend=false`, this reads
+   no secrets.
+2. `tofu providers lock` with `-platform=<platform>` for each platform.
+
+The platforms are the `--platform` flags, which may also be separated by
+commas, or else [`lock_platforms`](/reference/configuration/#opentofu) in
+the `opentofu` or `terraform` block. Without either, OpenTofu records the
+current platform only. The run stops at the first stack that fails.
+
+### Lock files
+
+Commit the lock files with the stack folders, so that every machine uses
+the same provider versions, and the [plugin cache](#provider-plugin-cache)
+can serve them. After adding or upgrading a provider:
+
+```bash
+curdle init --upgrade
+curdle providers lock
+```
+
+In CI, `curdle init --lockfile=readonly` then fails when a lock file is not
+complete for the runner's platform.
 
 ## explain
 
