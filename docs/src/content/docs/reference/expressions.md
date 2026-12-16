@@ -71,7 +71,12 @@ Two functions differ from OpenTofu's:
 
 - `replace` replaces plain substrings only; it has no `/regex/` form. Use
   `regex` or `regexall` for patterns.
-- `lookup` always needs its third argument, the default value.
+- `lookup` always needs its third argument, the default value. It may be
+  `null`, as in `lookup(local.project_ids, env.id, null)`.
+
+Everything else follows OpenTofu, including how functions treat `null`
+arguments: `coalesce` skips empty strings as well as nulls, and `length` also
+counts the characters of a string and the attributes of an object.
 
 Other OpenTofu functions, such as `cidrsubnet`, `base64encode` or the hashing
 functions, are not available. Neither are functions that read files, such as

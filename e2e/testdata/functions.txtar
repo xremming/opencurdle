@@ -1,0 +1,34 @@
+# Functions behave as they do in OpenTofu and Terraform, including with null
+# arguments, empty strings and the argument types that the cty standard
+# library handles differently: curdle console evaluates each call, and the
+# tool compares every value with its own result for the same call.
+
+stdin calls.txt
+curdle console
+cp stdout got.txt
+
+[tool] exec sh compare.sh
+[tool] stdin result.txt
+[tool] tf -chdir=compare console
+[tool] cmp stdout want/result.txt
+
+-- curdle.hcl --
+env "dev" {}
+-- calls.txt --
+{ lookup_null_missing = lookup({ a = "b" }, "c", null), lookup_null_present = lookup({ a = "b" }, "a", null), lookup_map_null_missing = lookup(tomap({ a = "b" }), "c", null), lookup_map_null_present = lookup(tomap({ a = "b" }), "a", null), lookup_default = lookup({ a = "b" }, "c", "d"), coalesce_empty = coalesce("", "a"), coalesce_null_and_empty = coalesce("", null, "b"), coalesce_number = coalesce(null, 1), coalesce_converted = coalesce("", 1), coalescelist = coalescelist([], ["a"]), length_string = length("héllo 😀"), length_empty_string = length(""), length_object = length({ a = 1, b = 2 }), length_tuple = length(["a", 1]), length_list = length(tolist(["a"])), length_map = length(tomap({ a = 1 })), compact = compact(["a", null, ""]), concat_null_element = concat(["a"], [null]), flatten_null = flatten([null, ["a"]]), merge_null = merge({ a = 1 }, null), merge_only_null = merge(null), merge_null_value = merge({ a = 1 }, { a = null }), keys_null_value = keys({ a = null }), values_null_value = values({ a = null }), jsonencode_null = jsonencode(null), jsonencode_null_value = jsonencode({ a = null }), zipmap_null_value = zipmap(["a"], [null]), distinct_null = distinct(["a", null, null]), setunion_null = setunion(["a"], [null]), toset_null_element = toset(["a", null]), tostring_null = tostring(null), tonumber_null = tonumber(null), tolist_null = tolist(null) }
+-- compare.sh --
+# Puts curdle's results next to the calls they came from.
+mkdir -p compare
+printf 'locals {\n  want = %s\n  got = (\n%s\n  )\n' "$(cat calls.txt)" "$(cat got.txt)" >compare/main.tf
+cat >>compare/main.tf <<'EOF'
+  result = {
+    differ = [for k, v in local.want : k if v != local.got[k]]
+  }
+}
+EOF
+-- result.txt --
+local.result
+-- want/result.txt --
+{
+  "differ" = []
+}
