@@ -72,6 +72,13 @@ func TestOpaqueUsesAreRejected(t *testing.T) {
 		{app, `[for v in [needs.database.a] : upper(v)]`, "The upper function"},
 		{app, `[for v in [needs.database.a] : v if v != ""]`, "A for expression's condition cannot depend on an output of another stack"},
 		{app, `format([needs.database.pattern, "x"]...)`, "The format function"},
+		{app, `{ (needs.database.a) = "v" }`, "An output of another stack cannot be used as an object key"},
+		{app, `{ for k in local.names : "${k}-${needs.database.a}" => k }`, "An output of another stack cannot be used as an object key"},
+		{app, `{ for v in [needs.database.a] : v => 1 }`, "An output of another stack cannot be used as an object key"},
+		{provider, `{ (secret.token) = "v" }`, "A secret cannot be used as an object key"},
+		{provider, `{ "${secret.token}" = 1 }`, "A secret cannot be used as an object key"},
+		{provider, `{ for k in local.names : secret.token => k }`, "A secret cannot be used as an object key"},
+		{provider, `{ for s in [secret.token] : s => 1 }`, "A secret cannot be used as an object key"},
 		{env, `upper(secret.token)`, "The upper function cannot be applied to a secret"},
 		{env, `jsonencode(secret.token)`, "The jsonencode function cannot be applied to a secret"},
 		{env, `secret.token == "" ? "a" : "b"`, "A condition cannot depend on a secret"},
@@ -123,6 +130,9 @@ func TestOpaqueUsesThatKeepTheReference(t *testing.T) {
 		{app: `[for v in local.names : v if v != ""]`},
 		{app: `{ for k, v in { a = needs.database.a } : k => v if k != "" }`},
 		{app: `needs.database.subnets["europe-west1"].id`},
+		// A bare name as a key is literal text, not a reference.
+		{app: `{ needs = needs.database.a }`},
+		{provider: `{ secret = secret.token }`},
 		{env: `"Bearer ${secret.token}"`},
 		{provider: `format("Bearer %s", secret.token)`},
 	}

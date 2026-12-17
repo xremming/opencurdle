@@ -96,7 +96,11 @@ Anything that would need its value is an error:
   `needs.db.name != "" ? needs.db.name : "fallback"`,
 - a fallback with `try`, or a test with `can`, because whether the value
   exists is only known when OpenTofu runs,
-- an index, as in `local.zones[needs.db.region]`.
+- an index, as in `local.zones[needs.db.region]`,
+- an object key, as in `{ (secret.token) = "x" }` or
+  `{ for name in needs.db.names : name => 1 }`, because the key must be
+  known when the files are generated. A bare name, as in `{ secret = 1 }`,
+  is a key of its own and not a reference.
 
 These functions only move values around, and can take secrets and outputs:
 `concat`, `merge`, `coalescelist`, `flatten`, `element`, `slice`,

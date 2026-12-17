@@ -124,9 +124,23 @@ func (w *opaqueWalker) Enter(node hclsyntax.Node) hcl.Diagnostics {
 func (w *opaqueWalker) check(node hclsyntax.Node) hcl.Diagnostics {
 	switch n := node.(type) {
 	case *hclsyntax.ForExpr:
+		if n.KeyExpr != nil {
+			if what := w.opaque(n.KeyExpr); what != "" {
+				return keyDiag(n.KeyExpr.Range(), what)
+			}
+		}
 		if n.CondExpr != nil {
 			if what := w.opaque(n.CondExpr); what != "" {
 				return opaqueDiag(n.CondExpr.Range(), "A for expression's condition cannot depend on %s, because its value is not known until OpenTofu runs.", what)
+			}
+		}
+
+	case *hclsyntax.ObjectConsExpr:
+		// A key written as a bare name, such as secret in { secret = 1 }, is
+		// literal text, and its expression has no variables.
+		for _, item := range n.Items {
+			if what := w.opaque(item.KeyExpr); what != "" {
+				return keyDiag(item.KeyExpr.Range(), what)
 			}
 		}
 
@@ -225,6 +239,13 @@ func opaqueDiag(rng hcl.Range, format string, args ...any) hcl.Diagnostics {
 		Detail:   fmt.Sprintf(format, args...),
 		Subject:  &rng,
 	}}
+}
+
+// keyDiag reports a secret or an output used as an object key. HCL moves the
+// key's marks onto the whole object, so the key could not be told apart from
+// the values afterwards.
+func keyDiag(rng hcl.Range, what string) hcl.Diagnostics {
+	return opaqueDiag(rng, "%s cannot be used as an object key, because its value is not known until OpenTofu runs.", capitalize(what))
 }
 
 func capitalize(s string) string {
