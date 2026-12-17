@@ -1,6 +1,6 @@
 ---
 title: Continuous integration
-description: Check in CI that the committed stack folders match the configuration.
+description: Check in CI that the committed stack folders match the configuration, and plan pull requests.
 ---
 
 The generated folders are committed, so a pull request can change the
@@ -31,6 +31,22 @@ Found 1 generated file out of date. Run "curdle generate" to update the files, a
 stack instance matches any more; see [Removing a stack
 instance](/guides/adopting-and-removing/#removing-a-stack-instance).
 
+## Installing OpenCurdle
+
+Pin OpenCurdle, and OpenTofu if a job runs it, in the repository's
+`mise.toml`, so that CI and every machine use the same versions and a new
+release cannot change the generated files unexpectedly:
+
+```toml
+[tools]
+"github:xremming/opencurdle" = "0.0.3"
+opentofu = "1.13.11"
+```
+
+[mise-action](https://github.com/jdx/mise-action) installs them in GitHub
+Actions from the release binaries, checked against their checksums, and
+caches them between runs.
+
 ## GitHub Actions
 
 ```yaml
@@ -48,12 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version: stable
-
-      - name: Install OpenCurdle
-        run: go install github.com/xremming/opencurdle/cmd/curdle@latest
+      - uses: jdx/mise-action@v5
 
       - name: Validate the configuration
         run: curdle validate --dir infra --diagnostics github
@@ -64,9 +75,6 @@ jobs:
       - name: Check the generated stack folders
         run: curdle check --dir infra
 ```
-
-Pin OpenCurdle to a specific version instead of `@latest` once you depend on
-it, so that a new release cannot change the generated files unexpectedly.
 
 `check` fails on the same configuration errors as `validate`, but only
 `validate` can report them with `--diagnostics`. With `--diagnostics github`,
@@ -91,16 +99,9 @@ completing it:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version: stable
-
-      - uses: opentofu/setup-opentofu@v2
+      - uses: jdx/mise-action@v5
 
       - uses: terraform-linters/setup-tflint@v6
-
-      - name: Install OpenCurdle
-        run: go install github.com/xremming/opencurdle/cmd/curdle@latest
 
       - name: Install providers and modules
         run: curdle init --backend=false --lockfile=readonly --dir infra
@@ -130,3 +131,68 @@ platform. Set
 that run the stacks, such as `["linux_amd64", "darwin_arm64"]`, and run
 [`curdle providers lock`](/reference/cli/#providers-lock) after adding or
 upgrading a provider, so that the committed lock files pass this job.
+
+## Planning pull requests
+
+A job can post the plan of every stack as a pull request comment, with
+[`curdle plan --summary markdown`](/reference/cli/#markdown-summary). Unlike
+the jobs above, it needs the backends' credentials and the secrets:
+
+```yaml
+  plan:
+    runs-on: ubuntu-latest
+    # Read-only credentials for planning; see the caution below.
+    environment: plan
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_api_token: ${{ secrets.API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Install providers and modules
+        run: curdle init --lockfile=readonly --dir infra
+
+      - name: Plan
+        run: curdle plan --dir infra --summary markdown --fail-on-destroy --lock-timeout 5m > plan.md
+
+      - name: Comment the plan
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR" --body-file plan.md
+```
+
+- `gh pr comment` needs the `pull-requests: write` permission, which the
+  job sets for itself.
+- The secret sources of a laptop, such as `pass`, are usually not there in
+  CI. Values set in the job's environment win instead: `TF_VAR_<secret>` for
+  a secret, and the variables of `environment` blocks under their own names.
+  A secret whose value is already in the environment is not read; see [When
+  secrets are read](/concepts/providers-and-secrets/#when-secrets-are-read).
+  Since one `TF_VAR_<secret>` stands in for the secret in every env, plan
+  each env in a job of its own when a secret differs per env, such as with
+  `curdle plan prod/`.
+- `--fail-on-destroy` fails the job when a plan destroys or replaces a
+  resource, and `--lock-timeout` waits for a run that holds a state lock
+  instead of failing at once. See [Plan summary](/reference/cli/#plan-summary)
+  for these and `--detailed-exitcode`.
+
+:::caution
+Planning runs code from the pull request with the job's credentials: the
+secret source commands of its configuration, which OpenCurdle runs before
+OpenTofu starts, and the providers, modules and data sources that OpenTofu
+runs during the plan. Anyone who can open a pull request can change them.
+Give plan jobs credentials that can read the state and take its lock, but
+cannot change the infrastructure, for example through an environment of
+their own, and keep the credentials that apply in a protected environment
+that only runs for the main branch. GitHub passes no secrets to
+`pull_request` workflows of pull requests from forks; do not use
+`pull_request_target` to plan them, since it would.
+:::

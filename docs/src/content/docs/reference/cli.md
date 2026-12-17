@@ -481,7 +481,11 @@ plans again instead. The Markdown summary includes the plans as OpenTofu
 shows them, which hides values marked as sensitive but not others, so check
 what a plan may contain before posting it where others can read it.
 
-A GitHub Actions job that comments the summary on a pull request:
+Steps of a GitHub Actions job that comments the summary on a pull request,
+which needs the `pull-requests: write` permission. Planning runs code from
+the pull request with the job's credentials; [Planning pull
+requests](/guides/continuous-integration/#planning-pull-requests) has the
+whole job and what to look out for.
 
 ```yaml
 - name: Plan
