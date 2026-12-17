@@ -457,7 +457,8 @@ func readPlan(result *PlanResult, tool config.Tool, dir, planFile string, enviro
 // per stack folder. The cache is only an optimisation: OpenTofu uses a cached
 // provider only when it matches the checksums in the stack's lock file, so a
 // stack behaves the same without it. An instance whose environment block sets
-// the variable keeps its own value.
+// the variable, or points TF_CLI_CONFIG_FILE at a file that sets a cache,
+// keeps its own cache, which the variable would replace.
 func usePluginCache(cfg *config.Config, instances []*config.Instance, environs map[string][]string, base map[string]string, opts Options) {
 	dir := pluginCacheDir(cfg.Tool.PluginCacheDir, base)
 	if dir == "" {
@@ -466,9 +467,14 @@ func usePluginCache(cfg *config.Config, instances []*config.Instance, environs m
 
 	var ids []string
 	for _, inst := range instances {
-		if _, ok := inst.Environment[pluginCacheVar]; !ok {
-			ids = append(ids, inst.ID)
+		if _, ok := inst.Environment[pluginCacheVar]; ok {
+			continue
 		}
+		stackDir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
+		if instanceSetsPluginCache(stackDir, environs[inst.ID], base) {
+			continue
+		}
+		ids = append(ids, inst.ID)
 	}
 	if len(ids) == 0 {
 		return

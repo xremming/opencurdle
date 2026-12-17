@@ -543,7 +543,15 @@ block to use another folder or to turn the cache off.
 A cache you set up yourself is never replaced. OpenCurdle leaves the
 variable alone when it is already set, when a CLI configuration file sets
 `plugin_cache_dir`, and for stack instances whose `environment` block sets
-`TF_PLUGIN_CACHE_DIR`.
+`TF_PLUGIN_CACHE_DIR`, or points `TF_CLI_CONFIG_FILE` at a file that sets
+`plugin_cache_dir`.
+
+A run uses the cache for one stack at a time, but two OpenCurdle commands
+run at once in the same checkout, such as in two terminals or in CI jobs
+that share a workspace, use it together. OpenTofu locks the files of the
+cache to make that safe, but Terraform does not promise that its cache is
+safe for concurrent use. With Terraform, run one command at a time in a
+checkout, or turn the cache off with `plugin_cache_dir = ""`.
 
 OpenTofu takes a provider from the cache only when it matches a checksum in
 the stack's `.terraform.lock.hcl`. Without a lock file, the first `init` of

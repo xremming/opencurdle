@@ -1281,7 +1281,9 @@ stack "app" {
 		src  string
 		// files are written below a home folder, which HOME points at.
 		files map[string]string
-		env   []string
+		// stackFiles are written into the stack folder.
+		stackFiles map[string]string
+		env        []string
 		// want is the cache OpenTofu gets, with DIR for the configuration
 		// folder and HOME for the home folder.
 		want string
@@ -1355,11 +1357,57 @@ stack "app" {
 `,
 			want: "/mine",
 		},
+		{
+			// The variable would replace the cache of the instance's own
+			// CLI configuration.
+			name:  "TF_CLI_CONFIG_FILE in an environment block",
+			files: map[string]string{"custom.tfrc": "plugin_cache_dir = \"/cache\"\n"},
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "app"
+  environment {
+    TF_CLI_CONFIG_FILE = "HOME/custom.tfrc"
+  }
+}
+`,
+			want: "unset",
+		},
+		{
+			// The tools resolve a relative path against the stack folder.
+			name:       "relative TF_CLI_CONFIG_FILE in an environment block",
+			stackFiles: map[string]string{"custom.tfrc": "plugin_cache_dir = \"/cache\"\n"},
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "app"
+  environment {
+    TF_CLI_CONFIG_FILE = "custom.tfrc"
+  }
+}
+`,
+			want: "unset",
+		},
+		{
+			name: "TF_CLI_CONFIG_FILE without a cache in an environment block",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "app"
+  environment {
+    TF_CLI_CONFIG_FILE = "HOME/missing.tfrc"
+  }
+}
+`,
+			want:    "DIR/stacks/.terraform/plugin-cache",
+			created: true,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
+			tt.src = strings.ReplaceAll(tt.src, "HOME", home)
 			for name, content := range tt.files {
 				p := filepath.Join(home, filepath.FromSlash(name))
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -1375,6 +1423,11 @@ stack "app" {
 			}
 
 			h := newHarness(t, tt.src, env...)
+			for name, content := range tt.stackFiles {
+				if err := os.WriteFile(filepath.Join(h.cfg.StacksDir, "app", name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			h.writeScript("tofu", logCache)
 			if err := h.run(Init, false, "dev/app"); err != nil {
 				t.Fatal(err)
