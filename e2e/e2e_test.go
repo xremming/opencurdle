@@ -33,14 +33,11 @@ var (
 	// variant: a stub that fails with a hint.
 	noTool string
 
-	// toolMu is held while OpenTofu or Terraform runs. Scripts run in
-	// parallel and share one plugin cache, which neither tool promises is
-	// safe for concurrent use.
+	// toolMu is held while OpenTofu or Terraform runs, and while any curdle
+	// command of a variant runs. Scripts run in parallel and share one
+	// plugin cache, which neither tool promises is safe for concurrent use.
 	toolMu sync.Mutex
 )
-
-// runnerCommands are the curdle commands that run OpenTofu or Terraform.
-var runnerCommands = []string{"init", "plan", "apply"}
 
 func TestMain(m *testing.M) {
 	code, err := setup(m)
@@ -248,7 +245,10 @@ func curdleCommand(ts *testscript.TestScript, neg bool, args []string) {
 	if slices.Contains(args, "apply") {
 		ts.Fatalf("the end-to-end tests do not run apply")
 	}
-	if slices.ContainsFunc(args, func(arg string) bool { return slices.Contains(runnerCommands, arg) }) {
+	// Every curdle command in a variant holds the lock, not only those known
+	// to run the tool, so that a new command that runs it, as providers lock
+	// and force-unlock do, cannot be missed. The others are quick.
+	if ts.Value(stateKey{}).(*state).variant != nil {
 		toolMu.Lock()
 		defer toolMu.Unlock()
 	}
