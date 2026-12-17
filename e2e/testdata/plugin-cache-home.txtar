@@ -1,0 +1,29 @@
+# plugin_cache_dir may start with ~/ for the home folder, as in OpenTofu's
+# CLI configuration, instead of making a folder named ~ in the repository.
+
+env HOME=$WORK/home
+curdle inspect
+stdout '"plugin_cache_dir": ".*/home/\.terraform\.d/plugin-cache"'
+! stdout '/~/'
+
+# Another user's home folder is not expanded.
+cp other.txt curdle.hcl
+! curdle validate
+stderr 'Invalid plugin cache folder'
+
+-- curdle.hcl --
+opentofu {
+  plugin_cache_dir = "~/.terraform.d/plugin-cache"
+}
+
+env "dev" {}
+
+stack "app" {
+  envs = [envs.dev]
+}
+-- other.txt --
+opentofu {
+  plugin_cache_dir = "~someone/cache"
+}
+
+env "dev" {}

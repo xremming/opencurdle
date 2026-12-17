@@ -334,8 +334,9 @@ func (st *state) loadTool(opentofu, terraform []*hcl.Block) {
 			// An error here does not skip the rest of the block, so that
 			// mistakes in lock_platforms are reported in the same run.
 			if !diags.HasErrors() {
-				dir = cacheDir(dir, attr.Range.Filename)
-				st.pluginCacheDir = &dir
+				if dir, ok := st.cacheDir(dir, attr); ok {
+					st.pluginCacheDir = &dir
+				}
 			}
 		}
 		if attr := content.Attributes["lock_platforms"]; attr != nil {
@@ -354,18 +355,39 @@ func (st *state) loadTool(opentofu, terraform []*hcl.Block) {
 
 // cacheDir resolves a plugin_cache_dir. Like stacks_dir, the folder is
 // relative to the file that sets it, and an empty string turns the cache off.
-func cacheDir(dir, filename string) string {
+// Unlike stacks_dir, it may be absolute or start with ~ for the home folder,
+// as in OpenTofu's CLI configuration, because the cache never changes what
+// is generated.
+func (st *state) cacheDir(dir string, attr *hcl.Attribute) (string, bool) {
 	if dir == "" {
-		return ""
+		return "", true
 	}
+
+	if rest, ok := strings.CutPrefix(dir, "~"); ok {
+		// ~user would be another user's home folder in a shell, which a
+		// path relative to the file must not silently stand in for.
+		if rest != "" && !strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, string(filepath.Separator)) {
+			st.errorf(attr.Expr.Range().Ptr(), "Invalid plugin cache folder",
+				"%q starts with ~, which stands for your home folder only when it is followed by a slash or nothing else.", dir)
+			return "", false
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			st.errorf(attr.Expr.Range().Ptr(), "Invalid plugin cache folder",
+				"%q starts with ~, but the home folder is not known: %s.", dir, err)
+			return "", false
+		}
+		dir = filepath.Join(home, filepath.FromSlash(rest))
+	}
+
 	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(filepath.Dir(filename), dir)
+		dir = filepath.Join(filepath.Dir(attr.Range.Filename), filepath.FromSlash(dir))
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
 
-	return dir
+	return dir, true
 }
 
 // platformPattern matches the platforms that OpenTofu and Terraform accept

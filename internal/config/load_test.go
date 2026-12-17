@@ -139,6 +139,32 @@ func TestLoadTool(t *testing.T) {
 	}
 }
 
+func TestLoadPluginCacheDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	tests := map[string]string{
+		`"~"`:                           home,
+		`"~/.terraform.d/plugin-cache"`: filepath.Join(home, ".terraform.d", "plugin-cache"),
+		`""`:                            "",
+	}
+	for src, want := range tests {
+		cfg, diags, loader := loadSource(t, map[string]string{"curdle.hcl": "opentofu {\n  plugin_cache_dir = " + src + "\n}\n"})
+		if diags.HasErrors() {
+			t.Fatalf("%s: loading failed:\n%s", src, formatDiags(loader, diags))
+		}
+		if got := cfg.Tool.PluginCacheDir; got != want {
+			t.Errorf("%s: plugin cache = %q, want %q", src, got, want)
+		}
+	}
+
+	_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": "opentofu {\n  plugin_cache_dir = \"~someone/cache\"\n}\n"})
+	if len(diags) != 1 || diags[0].Summary != "Invalid plugin cache folder" {
+		t.Errorf("want an error about ~someone, got:\n%s", formatDiags(loader, diags))
+	}
+}
+
 func TestLoadOverrides(t *testing.T) {
 	cfg := loadFixture(t)
 
