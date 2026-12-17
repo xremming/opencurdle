@@ -550,6 +550,48 @@ stack "app" {
 	}
 }
 
+func TestSecretSourceCommandPaths(t *testing.T) {
+	src := `secret_source "script" {
+  command = ["./scripts/get-secret.sh", "./not-a-command", "$KEY"]
+}
+secret_source "nested" {
+  command = ["scripts/get-secret.sh"]
+}
+secret_source "parent" {
+  command = ["../get-secret.sh"]
+}
+secret_source "path" {
+  command = ["pass", "show", "$KEY"]
+}
+secret_source "absolute" {
+  command = ["/usr/bin/pass"]
+}
+env "dev" {}
+`
+	cfg, diags, loader := loadSource(t, map[string]string{"curdle.hcl": src})
+	if diags.HasErrors() {
+		t.Fatalf("loading failed:\n%s", formatDiags(loader, diags))
+	}
+	dir := filepath.Dir(cfg.SecretSources[0].DeclRange.Filename)
+
+	got := map[string][]string{}
+	for _, source := range cfg.SecretSources {
+		got[source.Name] = source.Command
+	}
+	// Only the command itself is resolved, since how arguments are read is
+	// up to the command.
+	want := map[string][]string{
+		"script":   {filepath.Join(dir, "scripts", "get-secret.sh"), "./not-a-command", "$KEY"},
+		"nested":   {filepath.Join(dir, "scripts", "get-secret.sh")},
+		"parent":   {filepath.Join(filepath.Dir(dir), "get-secret.sh")},
+		"path":     {"pass", "show", "$KEY"},
+		"absolute": {"/usr/bin/pass"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("commands (-want +got):\n%s", diff)
+	}
+}
+
 func TestLoadSkipsDotfiles(t *testing.T) {
 	// A .tflint.hcl next to the configuration is TFLint's, and its blocks
 	// would be errors in an OpenCurdle configuration.

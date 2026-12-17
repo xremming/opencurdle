@@ -101,7 +101,9 @@ type SecretSource struct {
 	Name string
 
 	// Command is the command to run. The runner substitutes the secret's key
-	// for the "$KEY" placeholder.
+	// for the "$KEY" placeholder. A command with a path is absolute, resolved
+	// against the file that declares the source; a bare name is looked up
+	// in PATH.
 	Command []string
 
 	DeclRange hcl.Range

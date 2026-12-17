@@ -779,11 +779,29 @@ func (st *state) loadSecretSources(blocks []*hcl.Block) {
 			st.errorf(attr.Expr.Range().Ptr(), "Invalid value", "The command must not be empty.")
 			continue
 		}
+		command[0] = commandPath(command[0], attr.Range.Filename)
 
 		source := &SecretSource{Name: block.Labels[0], Command: command, DeclRange: block.DefRange}
 		st.secretSourceOrder = append(st.secretSourceOrder, source.Name)
 		st.secretSources[source.Name] = &secretSourceDecl{source: source}
 	}
+}
+
+// commandPath resolves a command with a path, such as ./get-secret.sh,
+// against the folder of the file that declares it, like local app sources.
+// Run as written, it would be relative to the working directory, which
+// changes with --dir and with running from a subfolder. A bare name is
+// left for a PATH lookup.
+func commandPath(command, filename string) string {
+	if filepath.IsAbs(command) || !strings.ContainsAny(command, "/"+string(filepath.Separator)) {
+		return command
+	}
+	path := filepath.Join(filepath.Dir(filename), filepath.FromSlash(command))
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+
+	return path
 }
 
 func (st *state) loadSecrets(blocks []*hcl.Block) {

@@ -206,6 +206,13 @@ secret_source "pass" {
 |---|---|
 | `command` | Required. A non-empty list of strings: the command and its arguments. `$KEY` in any argument is replaced with the secret's key. The command runs without a shell, and its standard output, without a trailing newline, is the secret. |
 
+A command with a path, such as `./scripts/get-secret.sh`, is relative to the
+file that declares the secret source, like the other paths in the
+configuration, so the same script runs wherever `curdle` is started, also with
+`--dir` or from a subfolder. A bare name, such as `pass`, is looked up in
+`PATH`. Only the command is resolved: arguments reach it as they are, and it
+runs in the working directory of `curdle`.
+
 ### secret
 
 ```hcl
