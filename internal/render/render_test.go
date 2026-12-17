@@ -256,24 +256,14 @@ stack "app" {
 	}
 }
 
-// Configuration loading rejects expressions that would change a secret or an
-// output, so the renderer's own checks only guard against values that slip
-// past it. They are tested with such values put into a loaded configuration.
-
-func TestRenderSecretMisuse(t *testing.T) {
-	placeholder := config.SecretPlaceholder("token")
-	mark := config.SecretRef{Name: "token"}
-	tests := map[string]struct {
-		val  cty.Value
-		want string
-	}{
-		"changed by a function": {val: cty.StringVal(strings.ToUpper(placeholder)), want: "changed by a function"},
-		"encoded":               {val: cty.StringVal(`"\u0000curdle-secret:token\u0000"`), want: "changed by a function"},
-		"replaced":              {val: cty.StringVal("fallback"), want: "changed by a function"},
-		"converted to a bool":   {val: cty.True, want: "non-string value"},
-	}
-
-	for name, tt := range tests {
+// Configuration loading checks every placeholder, so the renderer reports a
+// malformed one as a bug in OpenCurdle. The checks of what users write are
+// tested in the config package.
+func TestRenderInternalErrors(t *testing.T) {
+	for name, val := range map[string]cty.Value{
+		"malformed placeholder": cty.StringVal(strings.ToUpper(config.SecretPlaceholder("token"))),
+		"unknown value":         cty.UnknownVal(cty.String),
+	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := loadSource(t, secretPreamble+`
 required_provider "api" {
@@ -288,11 +278,11 @@ stack "app" {
   envs      = [envs.dev]
   providers = [provider.api]
 }`)
-			cfg.Instances[0].Providers[0].Config.Attributes["value"] = tt.val.Mark(mark)
+			cfg.Instances[0].Providers[0].Config.Attributes["value"] = val
 
 			_, err := Render(cfg)
-			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "dev/app") {
-				t.Errorf("error %v does not contain %q and the instance ID", err, tt.want)
+			if err == nil || !strings.Contains(err.Error(), "internal error") || !strings.Contains(err.Error(), "dev/app") {
+				t.Errorf("error %v is not an internal error of dev/app", err)
 			}
 		})
 	}
@@ -1032,44 +1022,5 @@ stack "api" {
 	got := get(t, renderStack(t, src, "api"), "data", "terraform_remote_state")
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("remote states (-want +got):\n%s", diff)
-	}
-}
-
-func TestRenderStackOutputMisuse(t *testing.T) {
-	ref := config.OutputRef{Instance: "dev/database", Path: ".Name"}
-	for name, val := range map[string]cty.Value{
-		"changed by a function": cty.StringVal(strings.ToUpper(config.OutputPlaceholder(ref))),
-		// lower turns the placeholder into a valid one for another output.
-		"another output": cty.StringVal(config.OutputPlaceholder(config.OutputRef{Instance: "dev/database", Path: ".name"})),
-		"replaced":       cty.StringVal("fallback"),
-		"converted":      cty.True,
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg := loadSource(t, `env "dev" {}
-stack "database" {
-  envs = [envs.dev]
-}
-stack "api" {
-  envs  = [envs.dev]
-  needs = [stacks.database]
-  app {
-    source = "./apps/api"
-    value  = needs.database.Name
-  }
-}
-`)
-			var api *config.Instance
-			for _, inst := range cfg.Instances {
-				if inst.ID == "dev/api" {
-					api = inst
-				}
-			}
-			api.App.Arguments["value"] = val.Mark(ref)
-
-			_, err := Render(cfg)
-			if err == nil || !strings.Contains(err.Error(), "output of another stack") {
-				t.Errorf("error = %v", err)
-			}
-		})
 	}
 }

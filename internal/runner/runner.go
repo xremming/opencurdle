@@ -17,8 +17,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zclconf/go-cty/cty"
-
 	"github.com/xremming/opencurdle/internal/config"
 )
 
@@ -612,12 +610,14 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 	extra := map[string]string{}
 	var errs []error
 
+	// The secrets of provider configuration become TF_VAR_<name> variables,
+	// matching how the renderer declares them.
 	var used []string
-	for _, p := range inst.Providers {
-		used = append(used, secretsInBody(p.Config)...)
+	for _, s := range inst.Secrets {
+		if s.Provider {
+			used = append(used, s.Name)
+		}
 	}
-	slices.Sort(used)
-	used = slices.Compact(used)
 	// Init never configures providers, so it skips their secrets.
 	if scope == allSecrets {
 		for _, name := range used {
@@ -645,11 +645,21 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 			errs = append(errs, fmt.Errorf("the environment variable %s carries the secret %q into provider configuration and cannot be set", envName, name))
 			continue
 		}
-		if scope == noSecrets && usesSecret(inst.Environment[envName]) {
+		t, err := config.TemplateOf(inst.Environment[envName])
+		if err != nil {
+			errs = append(errs, fmt.Errorf("environment variable %s: internal error: %w", envName, err))
+			continue
+		}
+		if scope == noSecrets && t.HasRefs() {
 			omitted = append(omitted, envName)
 			continue
 		}
-		v, err := environmentValue(inst.Environment[envName], value)
+		v, err := t.Resolve(func(p config.StringPart) (string, error) {
+			if p.Secret == "" {
+				return "", errors.New("internal error: an output in an environment variable")
+			}
+			return value(p.Secret)
+		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("environment variable %s: %w", envName, err))
 			continue
@@ -673,10 +683,9 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 // is taken from the base environment. A value that is the same as the
 // configured one, which reads no secret, changes nothing and is left out.
 func (r *secretResolver) noteEnvironment(envName string, inst *config.Instance, shell string) {
-	v := inst.Environment[envName]
-	if !usesSecret(v) {
-		noSecret := func(string) (string, error) { return "", errors.New("no secret") }
-		if configured, err := environmentValue(v, noSecret); err == nil && configured == shell {
+	if t, err := config.TemplateOf(inst.Environment[envName]); err == nil && !t.HasRefs() {
+		noRef := func(config.StringPart) (string, error) { return "", errors.New("no reference") }
+		if configured, err := t.Resolve(noRef); err == nil && configured == shell {
 			return
 		}
 	}
@@ -754,16 +763,6 @@ func (r *secretResolver) warnShell(w io.Writer) {
 	}
 }
 
-// usesSecret reports whether an environment variable's value contains a
-// secret.
-func usesSecret(v cty.Value) bool {
-	if v.ContainsMarked() {
-		return true
-	}
-
-	return len(secretsInValue(v)) > 0
-}
-
 // read runs a secret's source command, substituting its key for "$KEY".
 func (r *secretResolver) read(ctx context.Context, s *config.InstanceSecret) (string, error) {
 	cacheKey := [2]string{s.Source, s.Key}
@@ -802,89 +801,6 @@ func (r *secretResolver) read(ctx context.Context, s *config.InstanceSecret) (st
 	r.cache[cacheKey] = v
 
 	return v, nil
-}
-
-// environmentValue builds an environment variable's value, replacing secret
-// placeholders with secret values.
-func environmentValue(v cty.Value, secret func(name string) (string, error)) (string, error) {
-	v, marks := v.UnmarkDeep()
-	if v.IsNull() || !v.IsKnown() || v.Type() != cty.String {
-		return "", errors.New("the value is not a known string")
-	}
-
-	fromSecret := false
-	for mark := range marks {
-		if _, ok := mark.(config.SecretRef); ok {
-			fromSecret = true
-		}
-	}
-
-	t, err := config.ParseTemplate(v.AsString())
-	hasSecret := slices.ContainsFunc(t, func(p config.StringPart) bool { return p.Secret != "" })
-	// A placeholder that no mark names was made by changing the text of
-	// another one, and would stand for a different secret.
-	unmarked := slices.ContainsFunc(t, func(p config.StringPart) bool {
-		_, ok := marks[config.SecretRef{Name: p.Secret}]
-		return p.Secret != "" && !ok
-	})
-	if err != nil || unmarked || (fromSecret && !hasSecret) {
-		return "", errors.New("a secret was changed by a function; secrets can only be inserted into strings as they are")
-	}
-
-	return t.Resolve(func(p config.StringPart) (string, error) {
-		if p.Output != nil {
-			return "", errors.New("an output of another stack cannot be used in an environment variable")
-		}
-		return secret(p.Secret)
-	})
-}
-
-// secretsInBody returns the names of the secrets a provider configuration
-// uses. They become TF_VAR_<name> variables, matching how the renderer
-// declares them.
-func secretsInBody(body *config.Body) []string {
-	if body == nil {
-		return nil
-	}
-
-	var names []string
-	for _, v := range body.Attributes {
-		names = append(names, secretsInValue(v)...)
-	}
-	for _, block := range body.Blocks {
-		names = append(names, secretsInBody(block.Body)...)
-	}
-
-	return names
-}
-
-func secretsInValue(v cty.Value) []string {
-	v, _ = v.UnmarkDeep()
-	if v.IsNull() || !v.IsKnown() {
-		return nil
-	}
-
-	ty := v.Type()
-	switch {
-	case ty == cty.String:
-		var names []string
-		t, _ := config.ParseTemplate(v.AsString())
-		for _, part := range t {
-			if part.Secret != "" {
-				names = append(names, part.Secret)
-			}
-		}
-		return names
-	case ty.IsListType() || ty.IsSetType() || ty.IsTupleType() || ty.IsMapType() || ty.IsObjectType():
-		var names []string
-		for it := v.ElementIterator(); it.Next(); {
-			_, elem := it.Element()
-			names = append(names, secretsInValue(elem)...)
-		}
-		return names
-	default:
-		return nil
-	}
 }
 
 func sortedKeys[V any](m map[string]V) []string {

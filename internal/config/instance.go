@@ -878,7 +878,7 @@ func (ev *instanceEval) evalRequiredProviders(inst *Instance, attr, providersAtt
 
 func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
 	ctx := ev.ctx(map[string]cty.Value{"secret": ev.st.secretsValue()})
-	used := map[string]bool{}
+	providerSecrets, envSecrets := map[string]bool{}, map[string]bool{}
 
 	for _, ip := range inst.Providers {
 		decl := ev.st.providers[ip.Name]
@@ -891,7 +891,7 @@ func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
 			continue
 		}
 		ip.Config = config
-		ip.Config.collectSecrets(used)
+		ip.Config.collectSecrets(providerSecrets)
 	}
 
 	if environment != nil {
@@ -909,15 +909,20 @@ func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
 					continue
 				}
 				inst.Environment[attr.Name] = val
-				collectSecrets(val, used)
+				collectSecrets(val, envSecrets)
 			}
 		}
 	}
 
-	ev.evalSecrets(inst, used)
+	ev.evalSecrets(inst, providerSecrets, envSecrets)
 }
 
-func (ev *instanceEval) evalSecrets(inst *Instance, used map[string]bool) {
+// evalSecrets resolves the secrets that provider configuration and the
+// environment use.
+func (ev *instanceEval) evalSecrets(inst *Instance, providerSecrets, envSecrets map[string]bool) {
+	used := maps.Clone(providerSecrets)
+	maps.Copy(used, envSecrets)
+
 	ctx := ev.ctx(map[string]cty.Value{"secret_source": ev.st.secretSourcesValue()})
 	for _, name := range sortedKeys(used) {
 		decl := ev.st.secrets[name]
@@ -936,7 +941,7 @@ func (ev *instanceEval) evalSecrets(inst *Instance, used map[string]bool) {
 			continue
 		}
 
-		inst.Secrets = append(inst.Secrets, &InstanceSecret{Name: name, Source: source, Key: key})
+		inst.Secrets = append(inst.Secrets, &InstanceSecret{Name: name, Source: source, Key: key, Provider: providerSecrets[name]})
 	}
 }
 
@@ -1159,15 +1164,23 @@ func (b *Body) collectSecrets(used map[string]bool) {
 	}
 }
 
+// collectSecrets records the secrets that the placeholders in val stand
+// for. Values that leave evalExpr have been checked, so every string parses
+// and every placeholder is backed by a mark.
 func collectSecrets(val cty.Value, used map[string]bool) {
-	_, paths := val.UnmarkDeepWithPaths()
-	for _, pvm := range paths {
-		for mark := range pvm.Marks {
-			if ref, ok := mark.(SecretRef); ok {
-				used[ref.Name] = true
+	_ = cty.Walk(val, func(_ cty.Path, v cty.Value) (bool, error) {
+		v, _ = v.Unmark()
+		if v.Type() != cty.String || !v.IsKnown() || v.IsNull() {
+			return true, nil
+		}
+		t, _ := ParseTemplate(v.AsString())
+		for _, p := range t {
+			if p.Secret != "" {
+				used[p.Secret] = true
 			}
 		}
-	}
+		return true, nil
+	})
 }
 
 func mapOrEmpty(vals map[string]cty.Value) cty.Value {

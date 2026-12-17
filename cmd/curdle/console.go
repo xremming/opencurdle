@@ -119,7 +119,7 @@ func evaluateLine(evaluator *config.Console, src []byte) (string, hcl.Diagnostic
 	if err != nil {
 		return "", append(diags, &hcl.Diagnostic{
 			Severity: hcl.DiagError,
-			Summary:  "Invalid use of a secret or output",
+			Summary:  "Failed to show the value",
 			Detail:   capitalize(err.Error()) + ".",
 			Subject:  expr.Range().Ptr(),
 		})
@@ -245,9 +245,10 @@ func writeMapping(b *strings.Builder, val cty.Value, indent int) error {
 // stacks are interpolations of the references they stand for and literal
 // text is escaped.
 func writeString(b *strings.Builder, s string, indent int, heredoc bool) error {
+	// Evaluation checks every string, so this is a bug in OpenCurdle.
 	t, err := config.ParseTemplate(s)
 	if err != nil {
-		return errors.New("a function changed a secret or an output of another stack, which are only known when OpenTofu runs; they can only be used as they are or inserted into strings")
+		return fmt.Errorf("internal error: %w", err)
 	}
 
 	if text, ok := heredocString(t.Format(config.StringPart.Expr, nil), indent); heredoc && ok {

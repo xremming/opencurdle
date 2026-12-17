@@ -446,7 +446,7 @@ func TestLoadProviders(t *testing.T) {
 	if got, _ := password.Unmark(); !got.RawEquals(cty.StringVal(SecretPlaceholder("keycloak_password"))) {
 		t.Errorf("keycloak password = %#v, want the secret's placeholder", got)
 	}
-	wantSecrets := []*InstanceSecret{{Name: "keycloak_password", Source: "vault", Key: "KEYCLOAK_PASSWORD_DEV"}}
+	wantSecrets := []*InstanceSecret{{Name: "keycloak_password", Source: "vault", Key: "KEYCLOAK_PASSWORD_DEV", Provider: true}}
 	if diff := cmp.Diff(wantSecrets, auth.Secrets); diff != "" {
 		t.Errorf("dev/auth-config secrets (-want +got):\n%s", diff)
 	}
@@ -459,6 +459,55 @@ func TestLoadProviders(t *testing.T) {
 	wantSecrets = []*InstanceSecret{{Name: "workspace_key", Source: "vault", Key: "WORKSPACE_KEY"}}
 	if diff := cmp.Diff(wantSecrets, inboxes.Secrets); diff != "" {
 		t.Errorf("tools/inboxes secrets (-want +got):\n%s", diff)
+	}
+}
+
+func TestInstanceSecretProvider(t *testing.T) {
+	cfg, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `env "dev" {}
+secret_source "vault" { command = ["vault"] }
+secret "in_provider" {
+  source = secret_source.vault
+  key    = "P"
+}
+secret "in_environment" {
+  source = secret_source.vault
+  key    = "E"
+}
+secret "in_both" {
+  source = secret_source.vault
+  key    = "B"
+}
+secret "unused" {
+  source = secret_source.vault
+  key    = "U"
+}
+required_provider "p" {
+  source  = "acme/p"
+  version = "1.0"
+}
+provider "p" {
+  a = secret.in_provider
+  b = ["x", "${secret.in_both}"]
+}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.p]
+  environment {
+    E = secret.in_environment
+    B = "Bearer ${secret.in_both}"
+  }
+}`})
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+	}
+
+	want := []*InstanceSecret{
+		{Name: "in_both", Source: "vault", Key: "B", Provider: true},
+		{Name: "in_environment", Source: "vault", Key: "E"},
+		{Name: "in_provider", Source: "vault", Key: "P", Provider: true},
+	}
+	if diff := cmp.Diff(want, cfg.Instances[0].Secrets); diff != "" {
+		t.Errorf("secrets (-want +got):\n%s", diff)
 	}
 }
 

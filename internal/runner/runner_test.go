@@ -673,35 +673,23 @@ func TestCancelledRunStartsNothing(t *testing.T) {
 	}
 }
 
-// Configuration loading rejects expressions that change a secret, so the
-// runner's own check only guards against values that slip past it. It is
-// tested with such values put into a loaded configuration.
-func TestTransformedSecretInEnvironment(t *testing.T) {
-	placeholder := config.SecretPlaceholder("shared")
-	for name, val := range map[string]cty.Value{
-		"changed":  cty.StringVal(strings.ToUpper(placeholder)),
-		"encoded":  cty.StringVal(`"\u0000curdle-secret:shared\u0000"`),
-		"replaced": cty.StringVal("a"),
-		// replace(secret.shared, "shared", "token") would make it stand for
-		// another secret.
-		"another secret": cty.StringVal(config.SecretPlaceholder("token")),
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t, twoEnvs)
-			for _, inst := range h.cfg.Instances {
-				if inst.ID == "dev/app" {
-					inst.Environment["API_KEY"] = val.Mark(config.SecretRef{Name: "shared"})
-				}
-			}
+// Configuration loading checks every placeholder, so the runner reports a
+// malformed one in the environment as a bug in OpenCurdle, before OpenTofu
+// starts.
+func TestMalformedPlaceholderInEnvironment(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	for _, inst := range h.cfg.Instances {
+		if inst.ID == "dev/app" {
+			inst.Environment["API_KEY"] = cty.StringVal(strings.ToUpper(config.SecretPlaceholder("shared")))
+		}
+	}
 
-			err := h.run(Init, false, "dev/app")
-			if err == nil || !strings.Contains(err.Error(), "changed by a function") {
-				t.Errorf("error = %v", err)
-			}
-			if calls := h.lines(h.tofuLog); len(calls) != 0 {
-				t.Errorf("OpenTofu ran: %v", calls)
-			}
-		})
+	err := h.run(Init, false, "dev/app")
+	if err == nil || !strings.Contains(err.Error(), "environment variable API_KEY: internal error") {
+		t.Errorf("error = %v", err)
+	}
+	if calls := h.lines(h.tofuLog); len(calls) != 0 {
+		t.Errorf("OpenTofu ran: %v", calls)
 	}
 }
 

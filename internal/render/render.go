@@ -64,7 +64,7 @@ func Render(cfg *config.Config) ([]File, error) {
 }
 
 func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, error) {
-	r := &renderer{secrets: map[string]bool{}, outputs: map[string]bool{}}
+	r := &renderer{outputs: map[string]bool{}}
 	root := map[string]any{"//": generatedComment}
 
 	terraform := map[string]any{}
@@ -158,11 +158,13 @@ func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, 
 	return configJSON, variablesJSON, nil
 }
 
-// renderer converts the values of one instance and records the secrets and
-// the outputs of other instances they use.
+// renderer converts the values of one instance and records the outputs of
+// other instances they use.
+//
+// The configuration has checked every value that reaches the renderer (see
+// config.ParseTemplate), so the errors here are bugs in OpenCurdle, not
+// mistakes in a configuration.
 type renderer struct {
-	secrets map[string]bool
-
 	// outputs holds the IDs of the instances whose outputs are read.
 	outputs map[string]bool
 }
@@ -208,7 +210,11 @@ func (r *renderer) variables(inst *config.Instance) (map[string]any, map[string]
 		values[name] = val
 	}
 
-	for _, name := range sortedKeys(r.secrets) {
+	for _, s := range inst.Secrets {
+		if !s.Provider {
+			continue
+		}
+		name := s.Name
 		if _, ok := decls[name]; ok {
 			return nil, nil, fmt.Errorf("the secret %q has the same name as a variable; rename one of them", name)
 		}
@@ -334,37 +340,9 @@ func (r *renderer) body(b *config.Body) (map[string]any, error) {
 // sequences are escaped, secret placeholders become variable references and
 // output placeholders become terraform_remote_state references.
 func (r *renderer) value(v cty.Value, template bool) (any, error) {
-	return r.convert(v, template, origin{})
-}
-
-// origin records whether a value was computed from a secret or from an
-// output of another instance, whose placeholders must survive unchanged.
-type origin struct {
-	secret, output bool
-
-	// refs holds the secrets and outputs that the value's marks name. Every
-	// placeholder in the value must stand for one of them; any other one was
-	// made by changing the text of a placeholder, or written by hand.
-	refs []any
-}
-
-func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error) {
-	v, marks := v.Unmark()
-	for mark := range marks {
-		switch mark.(type) {
-		case config.SecretRef:
-			from.secret = true
-		case config.OutputRef:
-			from.output = true
-		default:
-			continue
-		}
-		// The slice may be shared with the value's siblings.
-		from.refs = append(slices.Clip(from.refs), mark)
-	}
-
+	v, _ = v.Unmark()
 	if !v.IsKnown() {
-		return nil, errors.New("the value is not known when generating stacks")
+		return nil, errors.New("internal error: the value is not known when generating stacks")
 	}
 	if v.IsNull() {
 		return nil, nil
@@ -373,28 +351,22 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 	ty := v.Type()
 	switch {
 	case ty == cty.String:
-		return r.convertString(v.AsString(), template, from)
+		return r.convertString(v.AsString(), template)
 
-	case ty == cty.Bool || ty == cty.Number:
-		if from.secret {
-			return nil, errors.New("a secret was converted to a non-string value; secrets can only be used as strings")
-		}
-		if from.output {
-			return nil, errors.New("an output of another stack was converted by a function; outputs can only be used as they are or inserted into strings")
-		}
-		if ty == cty.Bool {
-			return v.True(), nil
-		}
+	case ty == cty.Bool:
+		return v.True(), nil
+
+	case ty == cty.Number:
 		bf := v.AsBigFloat()
 		if bf.IsInf() {
-			return nil, errors.New("an infinite number cannot be written to JSON")
+			return nil, errors.New("internal error: an infinite number cannot be written to JSON")
 		}
 		return json.Number(bf.Text('f', -1)), nil
 
 	case ty.IsListType() || ty.IsSetType() || ty.IsTupleType():
 		out := []any{}
 		for _, elem := range v.AsValueSlice() {
-			val, err := r.convert(elem, template, from)
+			val, err := r.value(elem, template)
 			if err != nil {
 				return nil, err
 			}
@@ -406,7 +378,7 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 		out := map[string]any{}
 		elems := v.AsValueMap()
 		for _, key := range sortedKeys(elems) {
-			val, err := r.convert(elems[key], template, from)
+			val, err := r.value(elems[key], template)
 			if err != nil {
 				return nil, err
 			}
@@ -419,38 +391,21 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 		return out, nil
 
 	default:
-		return nil, fmt.Errorf("values of type %s cannot be rendered", ty.FriendlyName())
+		return nil, fmt.Errorf("internal error: values of type %s cannot be rendered", ty.FriendlyName())
 	}
 }
 
-func (r *renderer) convertString(s string, template bool, from origin) (any, error) {
+func (r *renderer) convertString(s string, template bool) (any, error) {
 	t, err := config.ParseTemplate(s)
-	secrets, outputs := 0, 0
-	unmarkedSecret, unmarkedOutput := false, false
-	for _, part := range t {
-		switch {
-		case part.Secret != "":
-			secrets++
-			unmarkedSecret = unmarkedSecret || !slices.Contains(from.refs, any(config.SecretRef{Name: part.Secret}))
-		case part.Output != nil:
-			outputs++
-			unmarkedOutput = unmarkedOutput || !slices.Contains(from.refs, any(*part.Output))
-		}
+	if err != nil {
+		return nil, fmt.Errorf("internal error: %w", err)
 	}
-	malformed := err != nil
-
-	switch {
-	case unmarkedOutput || (malformed && from.output):
-		return nil, errors.New("an output of another stack was changed by a function; outputs can only be used as they are or inserted into strings")
-	case unmarkedSecret || malformed || (from.secret && secrets == 0):
-		return nil, errors.New("a secret was changed by a function; secrets can only be inserted into strings as they are")
-	case from.output && outputs == 0:
-		return nil, errors.New("an output of another stack was changed by a function; outputs can only be used as they are or inserted into strings")
-	case secrets > 0 && !template:
-		return nil, errors.New("a secret cannot be used here, because its value would be written to a file")
-	case outputs > 0 && !template:
-		return nil, errors.New("an output of another stack cannot be used here, because OpenTofu reads the value as it is")
-	case !template:
+	if !template {
+		// Variables files are read literally, and the configuration allows
+		// no secrets and outputs where they are written.
+		if t.HasRefs() {
+			return nil, errors.New("internal error: a secret or an output of another stack would be written as it is")
+		}
 		return s, nil
 	}
 
@@ -458,10 +413,9 @@ func (r *renderer) convertString(s string, template bool, from origin) (any, err
 }
 
 // ref returns the OpenTofu expression that a secret or an output reference
-// becomes, and records what it uses.
+// becomes, and records the outputs it reads.
 func (r *renderer) ref(p config.StringPart) string {
 	if p.Secret != "" {
-		r.secrets[p.Secret] = true
 		return "var." + p.Secret
 	}
 

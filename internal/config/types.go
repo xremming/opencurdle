@@ -144,8 +144,8 @@ type Instance struct {
 	RequiredProviders []*RequiredProvider
 
 	// Environment holds the environment variables that OpenTofu runs with.
-	// Strings that come from secrets contain secret placeholders and carry a
-	// SecretRef mark, as in provider configuration.
+	// Strings that come from secrets contain secret placeholders, which
+	// TemplateOf reads, as in provider configuration.
 	Environment map[string]cty.Value
 
 	Parallelism           bool
@@ -164,7 +164,8 @@ type Instance struct {
 	// App is nil when the stack has no app.
 	App *App
 
-	// Secrets lists the secrets the instance's providers use, sorted by name.
+	// Secrets lists the secrets the instance's providers and environment use,
+	// sorted by name.
 	Secrets []*InstanceSecret
 
 	// Settings lists every argument that the instance's layers set, with
@@ -197,8 +198,8 @@ type Variable struct {
 }
 
 // InstanceProvider is a provider's configuration for one instance. Strings
-// that come from secrets contain secret placeholders (see SecretPlaceholder)
-// and carry a SecretRef mark.
+// that come from secrets or outputs of other stacks contain placeholders,
+// which ParseTemplate reads.
 type InstanceProvider struct {
 	Name string
 
@@ -264,6 +265,11 @@ type InstanceSecret struct {
 	Name   string
 	Source string
 	Key    string
+
+	// Provider reports that provider configuration uses the secret, so the
+	// generated files declare a sensitive variable of that name and the
+	// runner passes it as TF_VAR_<name>.
+	Provider bool
 }
 
 // SecretRef marks values that come from a secret. A secret's value is not
