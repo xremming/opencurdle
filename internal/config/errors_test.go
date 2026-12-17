@@ -1646,3 +1646,79 @@ stack "r" {
 		t.Errorf("want one error on line 12 with detail %q, got:\n%s", want, formatDiags(loader, diags))
 	}
 }
+
+// TestDiagnosticOrder loads configurations with several errors that come from
+// the elements of one map, which Go iterates in a random order, and checks
+// that the errors come out in the same order on every run.
+func TestDiagnosticOrder(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "reserved variable names",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variables {
+    count      = 1
+    source     = 2
+    for_each   = 3
+    depends_on = 4
+  }
+}`,
+			want: []string{`"count"`, `"source"`, `"for_each"`, `"depends_on"`},
+		},
+		{
+			name: "app output attributes",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./apps/app"
+    outputs {
+      url = { d = 1, c = 2, b = 3, a = 4 }
+    }
+  }
+}`,
+			want: []string{`"a"`, `"b"`, `"c"`, `"d"`},
+		},
+		{
+			name: "app provider addresses",
+			src: `env "dev" {}
+required_provider "p" {
+  source  = "acme/p"
+  version = "1.0"
+}
+provider "p" {}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.p]
+  app {
+    source    = "./apps/app"
+    providers = { "d d" = provider.p, "c c" = provider.p, "b b" = provider.p, "a a" = provider.p }
+  }
+}`,
+			want: []string{`"a a"`, `"b b"`, `"c c"`, `"d d"`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Go randomises map iteration on every loop, so a few runs
+			// would almost certainly catch an order that depends on it.
+			for range 10 {
+				_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": tt.src})
+				if len(diags) != len(tt.want) {
+					t.Fatalf("want %d errors, got:\n%s", len(tt.want), formatDiags(loader, diags))
+				}
+				for i, want := range tt.want {
+					if !strings.Contains(diags[i].Detail, want) {
+						t.Fatalf("error %d does not mention %s:\n%s", i, want, formatDiags(loader, diags))
+					}
+				}
+			}
+		})
+	}
+}

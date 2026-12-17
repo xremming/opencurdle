@@ -415,7 +415,10 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 
 	values, attrs, ok := ev.attributeMap(block, layerScope)
 	if ok {
-		for name, val := range values {
+		// Attributes are visited in source order so that diagnostics come
+		// out in the same order on every run.
+		for _, attr := range sortedAttributes(attrs) {
+			name, val := attr.Name, values[attr.Name]
 			if reservedVariableNames[name] {
 				ev.errorf(attrs[name].NameRange.Ptr(), "Reserved variable name",
 					"OpenTofu does not allow a variable named %q, because it is a meta-argument of module blocks.", name)
@@ -696,7 +699,9 @@ func evalAppOutput(attr *hcl.Attribute, ctx *hcl.EvalContext) (AppOutput, hcl.Di
 	}
 
 	var output AppOutput
-	for key, elem := range val.AsValueMap() {
+	elems := val.AsValueMap()
+	for _, key := range sortedKeys(elems) {
+		elem := elems[key]
 		subject := objectKeyRange(attr.Expr, key)
 		want := cty.String
 		switch key {
@@ -808,7 +813,9 @@ func (ev *instanceEval) evalAppProviders(attr *hcl.Attribute, inst *Instance) ma
 		return out
 	}
 
-	for key, elem := range val.AsValueMap() {
+	elems := val.AsValueMap()
+	for _, key := range sortedKeys(elems) {
+		elem := elems[key]
 		name, alias, hasDot := strings.Cut(key, ".")
 		if !hclsyntax.ValidIdentifier(name) || (hasDot && !hclsyntax.ValidIdentifier(alias)) {
 			ev.errorf(attr.Expr.Range().Ptr(), "Invalid provider address",
