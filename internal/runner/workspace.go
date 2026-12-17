@@ -31,32 +31,22 @@ func checkWorkspaceVar(env map[string]string) error {
 // as checkWorkspaceVar. The tools record the choice in the environment file
 // of their data folder.
 func checkSelectedWorkspace(inst *config.Instance, tool config.Tool, dir string, environ []string, display func(string) string) error {
-	dataDir := ".terraform"
-	workspace := ""
-	for _, kv := range environ {
-		if value, ok := strings.CutPrefix(kv, "TF_DATA_DIR="); ok && value != "" {
-			dataDir = value
-		}
-		if value, ok := strings.CutPrefix(kv, workspaceVar+"="); ok {
-			workspace = value
-		}
-	}
 	// TF_WORKSPACE wins over the selection, and checkWorkspaceVar lets it
 	// name only the default workspace.
-	if workspace != "" {
-		return nil
-	}
-	if !filepath.IsAbs(dataDir) {
-		dataDir = filepath.Join(dir, dataDir)
+	for _, kv := range environ {
+		if value, ok := strings.CutPrefix(kv, workspaceVar+"="); ok && value != "" {
+			return nil
+		}
 	}
 
-	content, err := os.ReadFile(filepath.Join(dataDir, "environment"))
+	data := dataDir(dir, environ)
+	content, err := os.ReadFile(filepath.Join(data, "environment"))
 	if err != nil {
 		// Without the file, the tools use the default workspace.
 		return nil
 	}
 	name := strings.TrimSpace(string(content))
-	if name == "" || name == "default" || initializedForCloud(dataDir) {
+	if name == "" || name == "default" || initializedForCloud(data) {
 		return nil
 	}
 

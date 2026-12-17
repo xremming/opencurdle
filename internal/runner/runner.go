@@ -157,8 +157,19 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	case action == Init, action == ForceUnlock:
 		scope = environmentSecrets
 	}
+	display := opts.Display
+	if display == nil {
+		display = func(path string) string { return path }
+	}
 	resolver := newSecretResolver(cfg, opts)
 	if err := checkWorkspaceVar(resolver.base); err != nil {
+		return nil, err
+	}
+	// Values of the base environment win over environment blocks, so a data
+	// folder that the base environment shares is caught before any secret is
+	// read, and one that environment blocks share once their values are
+	// known.
+	if err := checkDataDirs(instances, cfg.StacksDir, func(*config.Instance) []string { return opts.Environ }, display); err != nil {
 		return nil, err
 	}
 	environs := map[string][]string{}
@@ -190,9 +201,8 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 	usePluginCache(cfg, instances, environs, resolver.base, opts)
 
-	display := opts.Display
-	if display == nil {
-		display = func(path string) string { return path }
+	if err := checkDataDirs(instances, cfg.StacksDir, func(inst *config.Instance) []string { return environs[inst.ID] }, display); err != nil {
+		return nil, err
 	}
 	var workspaceErrs []error
 	for _, inst := range instances {
@@ -204,6 +214,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	if len(workspaceErrs) > 0 {
 		return nil, errors.Join(workspaceErrs...)
 	}
+
 	var results []*PlanResult
 	var planDir string
 	if action == Plan {

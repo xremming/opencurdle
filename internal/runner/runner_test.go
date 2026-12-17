@@ -1584,3 +1584,75 @@ func TestWorkspaces(t *testing.T) {
 		t.Errorf("s3 backend: error = %v", err)
 	}
 }
+
+func TestSharedDataDirs(t *testing.T) {
+	run := func(h *harness, ids ...string) error {
+		_, err := Run(context.Background(), h.cfg, h.instances(ids...), Plan, Options{
+			Executable: filepath.Join(h.dir, "tofu"),
+			Environ:    h.environ,
+			Stdout:     &strings.Builder{},
+			Stderr:     &strings.Builder{},
+		})
+		return err
+	}
+
+	// A folder relative to each stack folder is a folder per instance, and
+	// one instance cannot share its folder.
+	shared := filepath.Join(t.TempDir(), "data")
+	for _, tt := range []struct {
+		env string
+		ids []string
+	}{
+		{"TF_DATA_DIR=.data", []string{"dev/app", "dev/slow"}},
+		{"TF_DATA_DIR=" + shared, []string{"dev/app"}},
+	} {
+		if err := run(newHarness(t, twoEnvs, tt.env), tt.ids...); err != nil {
+			t.Errorf("%s: %v", tt.env, err)
+		}
+	}
+
+	// A shared folder fails before any secret is read, whether it is
+	// absolute or leads out of the stack folders.
+	for _, tt := range []struct {
+		env, data string
+	}{
+		{"TF_DATA_DIR=" + shared, shared},
+		{"TF_DATA_DIR=../shared", "stacks/shared"},
+	} {
+		h := newHarness(t, twoEnvs, tt.env)
+		err := run(h, "dev/app", "dev/slow", "prod/app")
+		data := tt.data
+		if !filepath.IsAbs(data) {
+			data = filepath.Join(h.dir, data)
+		}
+		want := "TF_DATA_DIR makes stack instances share the data folder " + data + " for dev/app, dev/slow, prod/app, which holds"
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: error = %v, want it to start with %q", tt.env, err, want)
+		}
+		if got := h.lines(h.secretLog); len(got) != 0 {
+			t.Errorf("%s: secrets were read: %v", tt.env, got)
+		}
+	}
+
+	// So does one that environment blocks share.
+	h := newHarness(t, `env "dev" {}
+defaults {
+  dir = "${env.id}_${stack.name}"
+  environment {
+    TF_DATA_DIR = "`+shared+`"
+  }
+}
+stack "a" {
+  envs = [envs.dev]
+}
+stack "b" {
+  envs = [envs.dev]
+}
+`)
+	if err := run(h, "dev/a", "dev/b"); err == nil || !strings.HasPrefix(err.Error(), "TF_DATA_DIR makes stack instances share the data folder "+shared+" for dev/a, dev/b") {
+		t.Errorf("environment blocks: error = %v", err)
+	}
+	if got := h.lines(h.tofuLog); len(got) != 0 {
+		t.Errorf("environment blocks: tofu ran: %v", got)
+	}
+}
