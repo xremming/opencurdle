@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/xremming/opencurdle/internal/config"
 	"github.com/xremming/opencurdle/internal/runner"
 )
@@ -230,7 +232,7 @@ func TestPlanSummaryFieldsAreDocumented(t *testing.T) {
 
 // instanceFields are the fields that describe a stack instance alike in
 // every JSON output, so that a script can join the outputs on them.
-var instanceFields = []string{"id", "env", "stack", "needs"}
+var instanceFields = []string{"id", "env", "stack", "dir", "needs"}
 
 // TestJSONOutputsDescribeInstancesAlike checks that every output that has a
 // field of a stack instance, or the tool, gives it the same value as inspect
@@ -286,7 +288,7 @@ func TestJSONOutputsDescribeInstancesAlike(t *testing.T) {
 		{"graph --json", run("graph", "--json").(map[string]any)["nodes"].([]any), []string{"needs"}},
 		{"plan --summary json", plan.(map[string]any)["instances"].([]any), []string{"needs"}},
 		// explain describes one instance, named by its ID.
-		{"explain --json", []any{run("explain", "--json", "prod/api")}, []string{"env", "stack", "needs"}},
+		{"explain --json", []any{run("explain", "--json", "prod/api")}, []string{"env", "stack", "dir", "needs"}},
 	}
 	for _, out := range outputs {
 		for _, entry := range out.entries {
@@ -309,6 +311,39 @@ func TestJSONOutputsDescribeInstancesAlike(t *testing.T) {
 					t.Errorf("%s gives %s the %s %v, but inspect %v", out.name, id, field, got, inst[field])
 				}
 			}
+		}
+	}
+}
+
+// TestJSONOutputsDoNotDependOnTheWorkingDirectory runs the outputs from the
+// example's folder and from a folder outside the repository, where a path
+// relative to the working directory would differ, and expects the same JSON.
+func TestJSONOutputsDoNotDependOnTheWorkingDirectory(t *testing.T) {
+	dir, err := filepath.Abs(exampleDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+
+	for _, args := range [][]string{
+		{"list", "--json"},
+		{"graph", "--json"},
+	} {
+		args = append(args, "--dir", dir)
+		var outputs []string
+		for _, wd := range []string{dir, outside} {
+			t.Chdir(wd)
+			code, stdout, stderr := runCommand(t, args...)
+			if code != 0 {
+				t.Fatalf("%q in %s: code %d, stderr %q", args, wd, code, stderr)
+			}
+			outputs = append(outputs, stdout)
+		}
+		if outputs[0] != outputs[1] {
+			t.Errorf("%q depends on the working directory:\n%s", args, cmp.Diff(outputs[0], outputs[1]))
+		}
+		if !strings.Contains(outputs[0], `"dir": "prod_api"`) {
+			t.Errorf("%q does not give dir relative to the stacks folder:\n%s", args, outputs[0])
 		}
 	}
 }

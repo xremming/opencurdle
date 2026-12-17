@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -228,9 +227,7 @@ func TestPlanSummaryMarkdown(t *testing.T) {
 }
 
 func TestPlanSummaryJSON(t *testing.T) {
-	wd := t.TempDir()
-	t.Chdir(wd)
-	cfg := &config.Config{Tool: config.Tool{Name: config.ToolOpenTofu}, StacksDir: filepath.Join(wd, "stacks")}
+	cfg := &config.Config{Tool: config.Tool{Name: config.ToolOpenTofu}, StacksDir: t.TempDir()}
 
 	var b strings.Builder
 	if err := writeJSON(&b, planSummary(cfg, summaryResults())); err != nil {

@@ -289,7 +289,7 @@ func planSummary(cfg *config.Config, results []*runner.PlanResult) planSummaryJS
 			ID:        r.Instance.ID,
 			Env:       r.Instance.Env,
 			Stack:     r.Instance.Name,
-			Dir:       stackPath(cfg, r.Instance.Dir),
+			Dir:       r.Instance.Dir,
 			Status:    string(r.Status),
 			Changes:   changesJSON(r.Changes),
 			Replaced:  orEmpty(r.Changes.Replaced),

@@ -142,7 +142,7 @@ prod/api
     "id": "global/projects",
     "env": "global",
     "stack": "projects",
-    "dir": "stacks/global_projects",
+    "dir": "global_projects",
     "selected": false,
     "needs": []
   },
@@ -150,7 +150,7 @@ prod/api
     "id": "prod/api",
     "env": "prod",
     "stack": "api",
-    "dir": "stacks/prod_api",
+    "dir": "prod_api",
     "selected": true,
     "needs": [
       "prod/database",
@@ -164,7 +164,7 @@ prod/api
     "id": "global/dns",
     "env": "global",
     "stack": "dns",
-    "dir": "stacks/global_dns",
+    "dir": "global_dns",
     "selected": false,
     "needs": []
   },
@@ -172,7 +172,7 @@ prod/api
     "id": "global/projects",
     "env": "global",
     "stack": "projects",
-    "dir": "stacks/global_projects",
+    "dir": "global_projects",
     "selected": false,
     "needs": []
   },
@@ -180,7 +180,7 @@ prod/api
     "id": "dev/network",
     "env": "dev",
     "stack": "network",
-    "dir": "stacks/dev_network",
+    "dir": "dev_network",
     "selected": false,
     "needs": []
   },
@@ -188,7 +188,7 @@ prod/api
     "id": "dev/database",
     "env": "dev",
     "stack": "database",
-    "dir": "stacks/dev_database",
+    "dir": "dev_database",
     "selected": true,
     "needs": [
       "dev/network"
@@ -198,7 +198,7 @@ prod/api
     "id": "dev/api",
     "env": "dev",
     "stack": "api",
-    "dir": "stacks/dev_api",
+    "dir": "dev_api",
     "selected": false,
     "needs": [
       "dev/database",
@@ -209,7 +209,7 @@ prod/api
     "id": "prod/network",
     "env": "prod",
     "stack": "network",
-    "dir": "stacks/prod_network",
+    "dir": "prod_network",
     "selected": false,
     "needs": []
   },
@@ -217,7 +217,7 @@ prod/api
     "id": "prod/database",
     "env": "prod",
     "stack": "database",
-    "dir": "stacks/prod_database",
+    "dir": "prod_database",
     "selected": true,
     "needs": [
       "prod/network"
@@ -231,7 +231,7 @@ prod/api
       "id": "global/dns",
       "env": "global",
       "stack": "dns",
-      "dir": "stacks/global_dns",
+      "dir": "global_dns",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -240,7 +240,7 @@ prod/api
       "id": "global/projects",
       "env": "global",
       "stack": "projects",
-      "dir": "stacks/global_projects",
+      "dir": "global_projects",
       "selected": false,
       "included": true,
       "include_with_dependents": true
@@ -249,7 +249,7 @@ prod/api
       "id": "dev/network",
       "env": "dev",
       "stack": "network",
-      "dir": "stacks/dev_network",
+      "dir": "dev_network",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -258,7 +258,7 @@ prod/api
       "id": "dev/database",
       "env": "dev",
       "stack": "database",
-      "dir": "stacks/dev_database",
+      "dir": "dev_database",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -267,7 +267,7 @@ prod/api
       "id": "dev/api",
       "env": "dev",
       "stack": "api",
-      "dir": "stacks/dev_api",
+      "dir": "dev_api",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -276,7 +276,7 @@ prod/api
       "id": "prod/network",
       "env": "prod",
       "stack": "network",
-      "dir": "stacks/prod_network",
+      "dir": "prod_network",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -285,7 +285,7 @@ prod/api
       "id": "prod/database",
       "env": "prod",
       "stack": "database",
-      "dir": "stacks/prod_database",
+      "dir": "prod_database",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -294,7 +294,7 @@ prod/api
       "id": "prod/api",
       "env": "prod",
       "stack": "api",
-      "dir": "stacks/prod_api",
+      "dir": "prod_api",
       "selected": true,
       "included": true,
       "include_with_dependents": false

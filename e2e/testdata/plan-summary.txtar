@@ -211,7 +211,7 @@ locals {
       "id": "dev/broken",
       "env": "dev",
       "stack": "broken",
-      "dir": "stacks/dev_broken",
+      "dir": "dev_broken",
       "status": "failed",
       "changes": {
         "add": 0,
@@ -233,7 +233,7 @@ locals {
       "id": "dev/legacy",
       "env": "dev",
       "stack": "legacy",
-      "dir": "stacks/dev_legacy",
+      "dir": "dev_legacy",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -256,7 +256,7 @@ locals {
       "id": "dev/network",
       "env": "dev",
       "stack": "network",
-      "dir": "stacks/dev_network",
+      "dir": "dev_network",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -279,7 +279,7 @@ locals {
       "id": "dev/quiet",
       "env": "dev",
       "stack": "quiet",
-      "dir": "stacks/dev_quiet",
+      "dir": "dev_quiet",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -300,7 +300,7 @@ locals {
       "id": "dev/database",
       "env": "dev",
       "stack": "database",
-      "dir": "stacks/dev_database",
+      "dir": "dev_database",
       "status": "planned",
       "changes": {
         "add": 1,

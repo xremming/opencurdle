@@ -233,8 +233,9 @@ With `--json`, it prints the same instances as an array, in the same order,
 as described in [JSON output](#output-of-list):
 
 ```bash
+stacks_dir=$(curdle inspect | jq -r '.stacks_dir')
 for dir in $(curdle list --json prod/ | jq -r '.[].dir'); do
-  tofu -chdir="$dir" fmt -check
+  tofu -chdir="$stacks_dir/$dir" fmt -check
 done
 ```
 
@@ -752,6 +753,7 @@ each output lists which of them it has:
 | `id` | The instance ID, `<env>/<stack>`. |
 | `env` | The ID of the instance's env. |
 | `stack` | The name of the instance's stack. |
+| `dir` | The instance's folder, relative to the stacks folder, with forward slashes on every platform: the value of its [`dir`](/reference/configuration/#dir) setting. It is the same whatever the working folder; join it to the `stacks_dir` of `inspect` for a path to pass to `cd` or `tofu -chdir`. |
 | `needs` | The IDs of the instances in the instance's `needs`. Env order is not included; `graph --json` has every dependency in its `edges`. |
 
 `tool`, the tool that runs the stacks, is an object with:
@@ -773,7 +775,7 @@ each output lists which of them it has:
     "id": "prod/database",
     "env": "prod",
     "stack": "database",
-    "dir": "stacks/prod/database",
+    "dir": "prod/database",
     "selected": true,
     "needs": ["prod/network"]
   }
@@ -782,8 +784,7 @@ each output lists which of them it has:
 
 | Field | Meaning |
 |---|---|
-| `id`, `env`, `stack`, `needs` | As in [Shared fields](#shared-fields). |
-| `dir` | The instance's folder, relative to the working folder, so that it can be passed straight to `cd` or `tofu -chdir`. |
+| `id`, `env`, `stack`, `dir`, `needs` | As in [Shared fields](#shared-fields). |
 | `selected` | `false` for an instance that only runs as a dependency of a selected one, through `include_with_dependents` or `--with-deps`. Without filters, every instance is selected. |
 
 ### Output of graph
@@ -798,7 +799,7 @@ dependency graph:
       "id": "prod/database",
       "env": "prod",
       "stack": "database",
-      "dir": "stacks/prod/database",
+      "dir": "prod/database",
       "selected": true,
       "included": true,
       "include_with_dependents": false
@@ -824,7 +825,7 @@ order:
 
 | Field | Meaning |
 |---|---|
-| `id`, `env`, `stack`, `dir` | As in [`list --json`](#output-of-list). |
+| `id`, `env`, `stack`, `dir` | As in [Shared fields](#shared-fields). |
 | `status` | `planned`, `failed` or `not_planned`. |
 | `changes` | Counts of `add`, `change`, `replace`, `destroy`, `forget`, `import`, `move` and changed `outputs`. |
 | `replaced`, `destroyed`, `forgotten` | The addresses of those resources. |
@@ -860,8 +861,7 @@ Each instance has:
 
 | Field | Meaning |
 |---|---|
-| `id`, `env`, `stack`, `needs` | As in [Shared fields](#shared-fields). |
-| `dir` | The folder inside the stacks folder. |
+| `id`, `env`, `stack`, `dir`, `needs` | As in [Shared fields](#shared-fields). |
 | `reads` | The instances whose outputs it reads. |
 | `parallelism`, `include_with_dependents` | The settings of the same name. |
 | `params`, `labels`, `environment` | Maps of the merged blocks of the same name. |

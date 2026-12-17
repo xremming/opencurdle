@@ -452,13 +452,13 @@ func loadGraph(c *cli, sel *selection) (*config.Config, *graph.Graph, []string) 
 }
 
 func graphCommand(c *cli, sel *selection, jsonOutput bool) int {
-	cfg, g, selected := loadGraph(c, sel)
+	_, g, selected := loadGraph(c, sel)
 	if g == nil {
 		return 1
 	}
 
 	if jsonOutput {
-		if err := writeJSON(c.stdout, graphToJSON(cfg, g, selected, matchedIDs(g, sel.filters))); err != nil {
+		if err := writeJSON(c.stdout, graphToJSON(g, selected, matchedIDs(g, sel.filters))); err != nil {
 			fmt.Fprintf(c.stderr, "Failed to write the graph: %s.\n", err)
 			return 1
 		}
@@ -479,13 +479,13 @@ func graphCommand(c *cli, sel *selection, jsonOutput bool) int {
 }
 
 func list(c *cli, sel *selection, jsonOutput bool) int {
-	cfg, g, selected := loadGraph(c, sel)
+	_, g, selected := loadGraph(c, sel)
 	if g == nil {
 		return 1
 	}
 
 	if jsonOutput {
-		if err := writeJSON(c.stdout, listJSON(cfg, g, selected, matchedIDs(g, sel.filters))); err != nil {
+		if err := writeJSON(c.stdout, listJSON(g, selected, matchedIDs(g, sel.filters))); err != nil {
 			fmt.Fprintf(c.stderr, "Failed to write the stack instances: %s.\n", err)
 			return 1
 		}

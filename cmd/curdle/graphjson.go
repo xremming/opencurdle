@@ -17,7 +17,10 @@ type listEntryJSON struct {
 	ID    string `json:"id"`
 	Env   string `json:"env"`
 	Stack string `json:"stack"`
-	Dir   string `json:"dir"`
+	// Dir is the instance's dir setting: relative to the stacks folder, with
+	// forward slashes, as in every JSON output, so that it is the same
+	// whatever the working directory and platform.
+	Dir string `json:"dir"`
 	// Selected is false for instances that only run as dependencies of
 	// selected ones.
 	Selected bool     `json:"selected"`
@@ -70,7 +73,7 @@ func matchedIDs(g *graph.Graph, args []string) map[string]bool {
 	return matched
 }
 
-func listJSON(cfg *config.Config, g *graph.Graph, selected []string, matched map[string]bool) []listEntryJSON {
+func listJSON(g *graph.Graph, selected []string, matched map[string]bool) []listEntryJSON {
 	out := []listEntryJSON{}
 	for _, id := range selected {
 		inst := g.Instance(id)
@@ -78,7 +81,7 @@ func listJSON(cfg *config.Config, g *graph.Graph, selected []string, matched map
 			ID:       id,
 			Env:      inst.Env,
 			Stack:    inst.Name,
-			Dir:      stackPath(cfg, inst.Dir),
+			Dir:      inst.Dir,
 			Selected: matched[id],
 			Needs:    orEmpty(inst.Needs),
 		})
@@ -87,7 +90,7 @@ func listJSON(cfg *config.Config, g *graph.Graph, selected []string, matched map
 	return out
 }
 
-func graphToJSON(cfg *config.Config, g *graph.Graph, selected []string, matched map[string]bool) graphJSON {
+func graphToJSON(g *graph.Graph, selected []string, matched map[string]bool) graphJSON {
 	included := map[string]bool{}
 	for _, id := range selected {
 		included[id] = true
@@ -100,7 +103,7 @@ func graphToJSON(cfg *config.Config, g *graph.Graph, selected []string, matched 
 			ID:                    id,
 			Env:                   inst.Env,
 			Stack:                 inst.Name,
-			Dir:                   stackPath(cfg, inst.Dir),
+			Dir:                   inst.Dir,
 			Selected:              matched[id],
 			Included:              included[id],
 			IncludeWithDependents: inst.IncludeWithDependents,

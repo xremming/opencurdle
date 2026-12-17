@@ -10,7 +10,7 @@
       "id": "global/projects",
       "env": "global",
       "stack": "projects",
-      "dir": "stacks/global_projects",
+      "dir": "global_projects",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -31,7 +31,7 @@
       "id": "dev/database",
       "env": "dev",
       "stack": "database",
-      "dir": "stacks/dev_database",
+      "dir": "dev_database",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -61,7 +61,7 @@
       "id": "dev/cache",
       "env": "dev",
       "stack": "cache",
-      "dir": "stacks/dev_cache",
+      "dir": "dev_cache",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -84,7 +84,7 @@
       "id": "prod/network",
       "env": "prod",
       "stack": "network",
-      "dir": "stacks/prod_network",
+      "dir": "prod_network",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -107,7 +107,7 @@
       "id": "dev/web",
       "env": "dev",
       "stack": "web",
-      "dir": "stacks/dev_web",
+      "dir": "dev_web",
       "status": "planned",
       "changes": {
         "add": 0,
@@ -131,7 +131,7 @@
       "id": "dev/api",
       "env": "dev",
       "stack": "api",
-      "dir": "stacks/dev_api",
+      "dir": "dev_api",
       "status": "failed",
       "changes": {
         "add": 0,
@@ -153,7 +153,7 @@
       "id": "prod/api",
       "env": "prod",
       "stack": "api",
-      "dir": "stacks/prod_api",
+      "dir": "prod_api",
       "status": "not_planned",
       "changes": {
         "add": 0,

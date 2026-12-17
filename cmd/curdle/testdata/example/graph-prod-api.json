@@ -4,7 +4,7 @@
       "id": "global/projects",
       "env": "global",
       "stack": "projects",
-      "dir": "stacks/global_projects",
+      "dir": "global_projects",
       "selected": false,
       "included": true,
       "include_with_dependents": true
@@ -13,7 +13,7 @@
       "id": "global/dns",
       "env": "global",
       "stack": "dns",
-      "dir": "stacks/global_dns",
+      "dir": "global_dns",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -22,7 +22,7 @@
       "id": "backups/backup-storage",
       "env": "backups",
       "stack": "backup-storage",
-      "dir": "stacks/backups_backup-storage",
+      "dir": "backups_backup-storage",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -31,7 +31,7 @@
       "id": "dev/network",
       "env": "dev",
       "stack": "network",
-      "dir": "stacks/dev_network",
+      "dir": "dev_network",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -40,7 +40,7 @@
       "id": "local/identity",
       "env": "local",
       "stack": "identity",
-      "dir": "stacks/local_identity",
+      "dir": "local_identity",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -49,7 +49,7 @@
       "id": "tools/ci-runners",
       "env": "tools",
       "stack": "ci-runners",
-      "dir": "stacks/tools_ci-runners",
+      "dir": "tools_ci-runners",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -58,7 +58,7 @@
       "id": "tools/monitoring",
       "env": "tools",
       "stack": "monitoring",
-      "dir": "stacks/tools_monitoring",
+      "dir": "tools_monitoring",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -67,7 +67,7 @@
       "id": "dev/database",
       "env": "dev",
       "stack": "database",
-      "dir": "stacks/dev_database",
+      "dir": "dev_database",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -76,7 +76,7 @@
       "id": "local/identity-config",
       "env": "local",
       "stack": "identity-config",
-      "dir": "stacks/local_identity-config",
+      "dir": "local_identity-config",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -85,7 +85,7 @@
       "id": "dev/identity",
       "env": "dev",
       "stack": "identity",
-      "dir": "stacks/dev_identity",
+      "dir": "dev_identity",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -94,7 +94,7 @@
       "id": "local/api",
       "env": "local",
       "stack": "api",
-      "dir": "stacks/local_api",
+      "dir": "local_api",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -103,7 +103,7 @@
       "id": "dev/identity-config",
       "env": "dev",
       "stack": "identity-config",
-      "dir": "stacks/dev_identity-config",
+      "dir": "dev_identity-config",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -112,7 +112,7 @@
       "id": "dev/api",
       "env": "dev",
       "stack": "api",
-      "dir": "stacks/dev_api",
+      "dir": "dev_api",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -121,7 +121,7 @@
       "id": "staging/network",
       "env": "staging",
       "stack": "network",
-      "dir": "stacks/staging_network",
+      "dir": "staging_network",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -130,7 +130,7 @@
       "id": "staging/database",
       "env": "staging",
       "stack": "database",
-      "dir": "stacks/staging_database",
+      "dir": "staging_database",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -139,7 +139,7 @@
       "id": "staging/identity",
       "env": "staging",
       "stack": "identity",
-      "dir": "stacks/staging_identity",
+      "dir": "staging_identity",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -148,7 +148,7 @@
       "id": "staging/identity-config",
       "env": "staging",
       "stack": "identity-config",
-      "dir": "stacks/staging_identity-config",
+      "dir": "staging_identity-config",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -157,7 +157,7 @@
       "id": "staging/api",
       "env": "staging",
       "stack": "api",
-      "dir": "stacks/staging_api",
+      "dir": "staging_api",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -166,7 +166,7 @@
       "id": "prod/network",
       "env": "prod",
       "stack": "network",
-      "dir": "stacks/prod_network",
+      "dir": "prod_network",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -175,7 +175,7 @@
       "id": "prod/database",
       "env": "prod",
       "stack": "database",
-      "dir": "stacks/prod_database",
+      "dir": "prod_database",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -184,7 +184,7 @@
       "id": "prod/identity",
       "env": "prod",
       "stack": "identity",
-      "dir": "stacks/prod_identity",
+      "dir": "prod_identity",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -193,7 +193,7 @@
       "id": "prod/identity-config",
       "env": "prod",
       "stack": "identity-config",
-      "dir": "stacks/prod_identity-config",
+      "dir": "prod_identity-config",
       "selected": false,
       "included": false,
       "include_with_dependents": false
@@ -202,7 +202,7 @@
       "id": "prod/api",
       "env": "prod",
       "stack": "api",
-      "dir": "stacks/prod_api",
+      "dir": "prod_api",
       "selected": true,
       "included": true,
       "include_with_dependents": false
