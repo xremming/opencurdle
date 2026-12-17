@@ -661,6 +661,33 @@ func TestCompleteFilters(t *testing.T) {
 	}
 }
 
+// TestCompleteInstance checks the completion of commands that take one
+// stack instance, which offers no stack filters, and of explain's path.
+func TestCompleteInstance(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "config", "testdata", "acme")
+
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"explain", "pr"}, "prod/\n:6\n"},
+		{[]string{"explain", "/d"}, ":4\n"},
+		{[]string{"console", "prod/n"}, "prod/network\n:4\n"},
+		{[]string{"force-unlock", "prod/"}, "prod/auth-config\nprod/database\nprod/network\n:4\n"},
+		{[]string{"force-unlock", "prod/network", ""}, ":4\n"},
+		{[]string{"explain", "prod/database", "la"}, "labels\n:6\n"},
+		{[]string{"explain", "prod/database", "labels.t"}, "labels.tf-env\nlabels.tf-stack\n:6\n"},
+		{[]string{"explain", "prod/nope", ""}, ":4\n"},
+		{[]string{"explain", "prod/database", "labels", ""}, ":4\n"},
+	}
+	for _, tt := range tests {
+		code, stdout, _ := runCommand(t, append([]string{"__complete", "--dir", dir}, tt.args...)...)
+		if code != 0 || stdout != tt.want {
+			t.Errorf("completing %q: code %d, stdout %q, want %q", tt.args, code, stdout, tt.want)
+		}
+	}
+}
+
 func TestExcludeFlag(t *testing.T) {
 	dir := filepath.Join("..", "..", "internal", "config", "testdata", "acme")
 

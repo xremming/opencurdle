@@ -450,7 +450,7 @@ releasing it unless --force is given.
 stack's files are left as they are, so that the lock is released in the
 backend of the stack's last run.`,
 		Args:              forceUnlockArgs,
-		ValidArgsFunction: completeFirstArg(completeFilters(&c.dir)),
+		ValidArgsFunction: completeFirstArg(completeInstance(&c.dir)),
 		RunE: func(_ *cobra.Command, args []string) error {
 			ropts.LockID = args[1]
 			return exitCode(forceUnlock(c, args[0], ropts))
@@ -510,7 +510,7 @@ that setting or block. Values from secrets are shown as references, a
 variable's type as in the generated files, and a setting whose value the
 instance does not keep, such as the source of an app, as written.`,
 		Args:              explainArgs,
-		ValidArgsFunction: completeFirstArg(completeFilters(&c.dir)),
+		ValidArgsFunction: completeExplain(&c.dir),
 		RunE: func(_ *cobra.Command, args []string) error {
 			var path []string
 			if len(args) == 2 {
@@ -540,7 +540,7 @@ The exit status is 1 if any expression failed.
 
   echo 'params.domain' | curdle console prod/api`,
 		Args:              consoleArgs,
-		ValidArgsFunction: completeFirstArg(completeFilters(&c.dir)),
+		ValidArgsFunction: completeFirstArg(completeInstance(&c.dir)),
 		RunE: func(_ *cobra.Command, args []string) error {
 			var id string
 			if len(args) == 1 {
@@ -664,20 +664,30 @@ func completeFirstArg(complete cobra.CompletionFunc) cobra.CompletionFunc {
 	}
 }
 
-// completeFilters completes filters from the configuration that the other
-// commands would load: "env/" for every env, "/stack" for every stack and the
-// ID of every instance, each after "!" too when the user has typed it.
+// completionConfig loads the configuration that the other commands would
+// load, or returns nil. Completion must stay quiet, so diagnostics are
+// dropped and a broken configuration simply offers nothing.
+func completionConfig(dir string) *config.Config {
+	loader := config.NewLoader()
+	configDir, diags := configDir(loader, dir)
+	if diags.HasErrors() {
+		return nil
+	}
+	cfg, diags := loader.LoadDir(configDir)
+	if diags.HasErrors() {
+		return nil
+	}
+
+	return cfg
+}
+
+// completeFilters completes filters: "env/" for every env, "/stack" for
+// every stack and the ID of every instance, each after "!" too when the user
+// has typed it.
 func completeFilters(dir *string) cobra.CompletionFunc {
 	return func(_ *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		// Completion must stay quiet, so diagnostics are dropped and a broken
-		// configuration simply offers nothing.
-		loader := config.NewLoader()
-		configDir, diags := configDir(loader, *dir)
-		if diags.HasErrors() {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		cfg, diags := loader.LoadDir(configDir)
-		if diags.HasErrors() || cfg == nil {
+		cfg := completionConfig(*dir)
+		if cfg == nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
@@ -707,13 +717,87 @@ func completeFilters(dir *string) cobra.CompletionFunc {
 		}
 		slices.Sort(candidates)
 
-		// After "env/" the user usually goes on to name a stack, so no space
-		// follows while every candidate is an env.
-		directive := cobra.ShellCompDirectiveNoFileComp
-		if len(candidates) > 0 && !slices.ContainsFunc(candidates, func(c string) bool { return !strings.HasSuffix(c, "/") }) {
-			directive |= cobra.ShellCompDirectiveNoSpace
+		return candidates, envDirective(candidates)
+	}
+}
+
+// completeInstance completes the ID of one stack instance, for the commands
+// that take one instead of filters: "env/" for every env, and the IDs of the
+// instances once an env is typed.
+func completeInstance(dir *string) cobra.CompletionFunc {
+	return func(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		cfg := completionConfig(*dir)
+		if cfg == nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 
-		return candidates, directive
+		var candidates []string
+		for _, inst := range cfg.Instances {
+			c := inst.Env + "/"
+			if strings.Contains(toComplete, "/") {
+				c = inst.ID
+			}
+			if strings.HasPrefix(c, toComplete) && !slices.Contains(candidates, c) {
+				candidates = append(candidates, c)
+			}
+		}
+		slices.Sort(candidates)
+
+		return candidates, envDirective(candidates)
+	}
+}
+
+// envDirective returns the directive for candidates of completeFilters and
+// completeInstance. After "env/" the user usually goes on to name a stack,
+// so no space follows while every candidate is an env.
+func envDirective(candidates []string) cobra.ShellCompDirective {
+	directive := cobra.ShellCompDirectiveNoFileComp
+	if len(candidates) > 0 && !slices.ContainsFunc(candidates, func(c string) bool { return !strings.HasSuffix(c, "/") }) {
+		directive |= cobra.ShellCompDirectiveNoSpace
+	}
+
+	return directive
+}
+
+// completeExplain completes explain's arguments: a stack instance, then the
+// path of one of its settings, one key at a time.
+func completeExplain(dir *string) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		switch len(args) {
+		case 0:
+			return completeInstance(dir)(cmd, args, toComplete)
+		case 1:
+		default:
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+
+		cfg := completionConfig(*dir)
+		if cfg == nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		idx := slices.IndexFunc(cfg.Instances, func(inst *config.Instance) bool { return inst.ID == args[0] })
+		if idx < 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+
+		// Only the keys one level below what is typed are offered, as for
+		// filters, so that a block's settings do not crowd out the blocks.
+		depth := strings.Count(toComplete, ".") + 1
+		var candidates []string
+		for _, s := range cfg.Instances[idx].Settings {
+			keys := pathKeys(s.Path)
+			if len(keys) < depth {
+				continue
+			}
+			c := strings.Join(keys[:depth], ".")
+			if strings.HasPrefix(c, toComplete) && !slices.Contains(candidates, c) {
+				candidates = append(candidates, c)
+			}
+		}
+		slices.Sort(candidates)
+
+		// The path is the last argument, and the user may go on to a
+		// setting in the block, so no space follows.
+		return candidates, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
 	}
 }

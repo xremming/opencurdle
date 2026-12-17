@@ -130,7 +130,9 @@ excluded instance is never selected, not even as a dependency. See
 [Selecting instances](/concepts/dependencies/#selecting-instances).
 
 Shell completion, set up with `curdle completion <shell>`, completes
-filters from the configuration.
+filters from the configuration. For `explain`, `console` and `force-unlock`,
+which take one stack instance, it completes instance IDs, and for `explain`,
+the path of a setting.
 
 ## generate
 
