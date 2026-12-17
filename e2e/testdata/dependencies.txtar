@@ -20,6 +20,12 @@ cmp stdout want/list-api.txt
 curdle graph prod/
 cmp stdout want/graph.dot
 
+# Without filters every instance is selected, so none is highlighted or
+# greyed out.
+curdle graph
+cmp stdout want/graph-all.dot
+! stdout 'filled|grey'
+
 # A filter starting with ! excludes what it matches, dependencies
 # included. Exclusions alone start from every instance.
 curdle list --with-deps prod/api '!dev/' '!global/projects'
@@ -396,6 +402,41 @@ prod/api
       "reason": "needs"
     }
   ]
+}
+-- want/graph-all.dot --
+digraph curdle {
+  compound=true;
+  rankdir=LR;
+  node [shape=box];
+
+  subgraph "cluster_dev" {
+    label="dev";
+    "dev/network";
+    "dev/database";
+    "dev/api";
+  }
+
+  subgraph "cluster_global" {
+    label="global";
+    "global/dns";
+    "global/projects" [peripheries=2];
+  }
+
+  subgraph "cluster_prod" {
+    label="prod";
+    "prod/network";
+    "prod/database";
+    "prod/api";
+  }
+
+  "dev/network" -> "dev/database";
+  "dev/database" -> "dev/api";
+  "global/dns" -> "dev/api";
+  "prod/network" -> "prod/database";
+  "global/dns" -> "prod/api";
+  "prod/database" -> "prod/api";
+  "dev/network" -> "prod/network" [ltail="cluster_dev", lhead="cluster_prod", style=dashed];
+  "global/dns" -> "dev/network" [ltail="cluster_global", lhead="cluster_dev", style=dashed];
 }
 -- want/graph.dot --
 digraph curdle {
