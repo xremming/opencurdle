@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"html"
 	"io"
 	"slices"
 	"strings"
@@ -19,6 +20,15 @@ const maxAddresses = 3
 // markdownBudget keeps a Markdown summary below GitHub's limit of 65536
 // characters for a comment, with room for text a CI job adds around it.
 const markdownBudget = 60000
+
+// markdownReserve is the part of markdownBudget kept for the sentences and
+// notes that end a Markdown summary, whose length does not depend on the
+// plans.
+const markdownReserve = 2000
+
+// maxRiskAddresses caps the replaced or destroyed resources of one instance
+// that the Markdown summary lists, one per line.
+const maxRiskAddresses = 10
 
 type planTotals struct {
 	runner.PlanChanges
@@ -288,41 +298,44 @@ func writePlanMarkdown(w io.Writer, results []*runner.PlanResult, tool config.To
 	t := totalPlans(results)
 
 	var b strings.Builder
+	// fits reports whether text still fits in the budget, keeping room for
+	// the sentences and notes that follow, which are short. Whatever does
+	// not fit is counted and left to the job's log, so that the comment is
+	// never too long to post.
+	fits := func(text string) bool {
+		return b.Len()+len(text) <= markdownBudget-markdownReserve
+	}
+
 	fmt.Fprintf(&b, "### %s plan\n\n", tool.DisplayName())
 	b.WriteString("| Stack instance | Changes |\n| --- | --- |\n")
+	var rowsLeft int
 	for _, r := range results {
-		var status string
-		switch r.Status {
-		case runner.Planned:
-			status = describeChanges(r.Changes, true)
-			if r.Changes.Destroy+r.Changes.Replace > 0 {
-				status = "**" + status + "**"
-			}
-		case runner.PlanFailed:
-			status = "failed"
-		case runner.NotPlanned:
-			status = "not planned"
+		row := markdownRow(r)
+		if rowsLeft > 0 || !fits(row) {
+			rowsLeft++
+			continue
 		}
-		if len(r.WaitsFor) > 0 {
-			waits := make([]string, len(r.WaitsFor))
-			for i, id := range r.WaitsFor {
-				waits[i] = codeSpan(id)
-			}
-			status += fmt.Sprintf("; may change once %s %s applied", joinWords(waits), isAre(len(waits)))
-		}
-		fmt.Fprintf(&b, "| %s | %s |\n", codeSpan(r.Instance.ID), escapeCell(status))
+		b.WriteString(row)
+	}
+	if rowsLeft > 0 {
+		fmt.Fprintf(&b, "\n%s %s left out of the table to keep this short enough for a comment; the job's log has them.\n", plural(rowsLeft, "more stack instance"), isAre(rowsLeft))
 	}
 
 	b.WriteString("\n" + riskSentence(t) + "\n")
 	if t.Risky > 0 {
 		b.WriteString("\n")
+		var risksLeft int
 		for _, r := range results {
-			for _, a := range r.Changes.Replaced {
-				fmt.Fprintf(&b, "- %s replaces %s\n", codeSpan(r.Instance.ID), codeSpan(a))
+			for _, line := range riskLines(r) {
+				if risksLeft > 0 || !fits(line) {
+					risksLeft++
+					continue
+				}
+				b.WriteString(line)
 			}
-			for _, a := range r.Changes.Destroyed {
-				fmt.Fprintf(&b, "- %s destroys %s\n", codeSpan(r.Instance.ID), codeSpan(a))
-			}
+		}
+		if risksLeft > 0 {
+			fmt.Fprintf(&b, "\n%s about destroyed and replaced resources %s left out to keep this short enough for a comment; the job's log has them.\n", plural(risksLeft, "more line"), isAre(risksLeft))
 		}
 	}
 	if t.Waiting > 0 {
@@ -340,7 +353,7 @@ func writePlanMarkdown(w io.Writer, results []*runner.PlanResult, tool config.To
 			continue
 		}
 		section := planSection(r)
-		if b.Len()+len(section) > markdownBudget {
+		if !fits(section) {
 			left++
 			continue
 		}
@@ -353,13 +366,65 @@ func writePlanMarkdown(w io.Writer, results []*runner.PlanResult, tool config.To
 	_, _ = io.WriteString(w, b.String())
 }
 
+// markdownRow writes an instance's row of the Markdown summary's table.
+func markdownRow(r *runner.PlanResult) string {
+	var status string
+	switch r.Status {
+	case runner.Planned:
+		status = describeChanges(r.Changes, true)
+		if r.Changes.Destroy+r.Changes.Replace > 0 {
+			status = "**" + status + "**"
+		}
+	case runner.PlanFailed:
+		status = "failed"
+	case runner.NotPlanned:
+		status = "not planned"
+	}
+	if len(r.WaitsFor) > 0 {
+		waits := make([]string, len(r.WaitsFor))
+		for i, id := range r.WaitsFor {
+			waits[i] = codeSpan(id)
+		}
+		status += fmt.Sprintf("; may change once %s %s applied", joinWords(waits), isAre(len(waits)))
+	}
+
+	return fmt.Sprintf("| %s | %s |\n", codeSpan(r.Instance.ID), escapeCell(status))
+}
+
+// riskLines lists the resources an instance replaces and destroys, one line
+// each, up to maxRiskAddresses of each kind and a line that counts the
+// rest, so that one stack that replaces thousands of resources cannot crowd
+// out the others.
+func riskLines(r *runner.PlanResult) []string {
+	var lines []string
+	for _, kind := range []struct {
+		verb      string
+		addresses []string
+	}{
+		{"replaces", r.Changes.Replaced},
+		{"destroys", r.Changes.Destroyed},
+	} {
+		shown := kind.addresses[:min(len(kind.addresses), maxRiskAddresses)]
+		for _, a := range shown {
+			lines = append(lines, fmt.Sprintf("- %s %s %s\n", codeSpan(r.Instance.ID), kind.verb, codeSpan(a)))
+		}
+		if more := len(kind.addresses) - len(shown); more > 0 {
+			lines = append(lines, fmt.Sprintf("- %s %s %s\n", codeSpan(r.Instance.ID), kind.verb, plural(more, "more resource")))
+		}
+	}
+
+	return lines
+}
+
 // planSection writes an instance's full plan as a collapsed section.
 func planSection(r *runner.PlanResult) string {
 	text := strings.Trim(r.Text, "\n")
 	fence := strings.Repeat("`", max(3, longestRun(text, '`')+1))
 
+	// The summary line is HTML, where an address such as a["<x>"] would
+	// otherwise be read as a tag.
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n<details>\n<summary><code>%s</code>: %s</summary>\n\n", r.Instance.ID, describeChanges(r.Changes, false))
+	fmt.Fprintf(&b, "\n<details>\n<summary><code>%s</code>: %s</summary>\n\n", html.EscapeString(r.Instance.ID), html.EscapeString(describeChanges(r.Changes, false)))
 	fmt.Fprintf(&b, "%stext\n%s\n%s\n\n</details>\n", fence, text, fence)
 
 	return b.String()

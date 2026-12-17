@@ -401,7 +401,7 @@ next.
 |---|---|
 | `text` | The summary above, after the output of the run. |
 | `json` | The summary as JSON, for scripts and agents. |
-| `markdown` | A table to post as a pull request comment, with the full plan of every stack with changes in a collapsed section. Plans that would make the comment longer than GitHub allows are left out. |
+| `markdown` | A table to post as a pull request comment, with the full plan of every stack with changes in a collapsed section. See [Markdown summary](#markdown-summary). |
 
 With `json` and `markdown`, the summary is the only output on stdout, and
 the output of the run goes to stderr, so `curdle plan --summary markdown >
@@ -420,6 +420,17 @@ The JSON has the `tool` and one entry per instance, in run order:
 
 `totals` sums up the `changes`, and counts the `instances`, those that
 `changed`, `failed`, were `not_planned` and are `waiting`.
+
+#### Markdown summary
+
+The Markdown summary has a table with a row per instance, the replaced and
+destroyed resources, one per line, and the full plans in collapsed sections.
+It always fits in a GitHub comment: whatever would make it too long is left
+out, with a note that the job's log has it. Rows of the table come first,
+then the lines about replaced and destroyed resources, and then the plans.
+Each instance lists at most 10 replaced and 10 destroyed resources, and
+counts the rest, so that one stack that replaces many resources does not
+crowd out the others.
 
 `--fail-on-destroy` makes `plan` exit with status 1 when any plan destroys
 or replaces a resource, for CI that should not let such changes through
