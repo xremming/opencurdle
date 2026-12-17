@@ -632,11 +632,14 @@ A path limits the output to one block or setting, with block labels as
 separate parts: `labels`, `labels.team`, `variable.region.type` or
 `backend.s3.bucket`.
 
-`--json` prints the same settings for scripts and agents. Each has its `path`,
+`--json` prints the `instance` ID and its `settings` for scripts and agents.
+Each setting has its `path` as a list of parts, such as `["labels", "team"]`,
 its `value` when the instance keeps one, a `definition` with the `layer`, the
 source `range` and the `expression` as written, and the `replaced`
 definitions from the highest layer down. A whole block has `"block": true`,
-and a built-in default has `"builtin": true` instead of a layer.
+and a block's definitions have its `header`, such as `backend "s3"`, which
+tells a replaced block of another type apart. A built-in default has
+`"builtin": true` instead of a layer.
 
 ```bash
 curdle explain prod/database --json | jq '.settings[] | select(.replaced) | .path'
@@ -705,7 +708,7 @@ curdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 | Field | Meaning |
 |---|---|
 | `stacks_dir` | The absolute path of the stacks folder. |
-| `tool` | `name` (`opentofu` or `terraform`), the `version` constraint, and the absolute `plugin_cache_dir`. |
+| `tool` | `name` (`opentofu` or `terraform`), the `version` constraint, the absolute `plugin_cache_dir`, and the `lock_platforms`. |
 | `envs` | Every env with its `id`, `name`, `description` and `after` (env IDs). |
 | `instances` | Every stack instance, in the order the stacks are declared. |
 
@@ -718,7 +721,7 @@ Each instance has:
 | `needs`, `reads` | The instances in `needs`, and those whose outputs it reads. |
 | `parallelism`, `include_with_dependents` | The settings of the same name. |
 | `params`, `labels`, `environment` | Maps of the merged blocks of the same name. |
-| `variables` | Every root module variable by name, with its `value`, and its `type`, `description` and `sensitive` when set. |
+| `variables` | Every root module variable by name, with its `value`, its `type`, `description` and `sensitive` when set, and `"nullable": false` when it is not nullable. |
 | `providers` | The provider configurations, each with `name`, `alias`, `address` and its `config` as attributes, where nested blocks are lists keyed by their header. |
 | `required_providers` | Each with its `id` (the block label), local `name`, `source` and `version`. |
 | `backend` | `type` and `config`. Missing when no layer sets a backend. |
