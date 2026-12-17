@@ -649,7 +649,7 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 		}
 		s := secrets[name]
 		if s == nil {
-			return "", fmt.Errorf("the secret %q is not declared for this instance", name)
+			return "", fmt.Errorf("internal error: the secret %q is not declared for this instance", name)
 		}
 		return r.read(ctx, s)
 	}
@@ -819,7 +819,7 @@ func (r *secretResolver) read(ctx context.Context, s *config.InstanceSecret) (st
 
 	source := r.sources[s.Source]
 	if source == nil || len(source.Command) == 0 {
-		return "", fmt.Errorf("the secret source %q of secret %q is not declared", s.Source, s.Name)
+		return "", fmt.Errorf("internal error: the secret source %q of secret %q is not declared", s.Source, s.Name)
 	}
 
 	args := make([]string, len(source.Command))

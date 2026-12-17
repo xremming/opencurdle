@@ -20,12 +20,12 @@ import (
 
 // fakeTofu logs the folder, arguments and secret-carrying environment of
 // every call, with saved plans as PLAN<n>, and fails when its folder and
-// command match FAIL_ON. "show -json" prints the plan in $PLANS/<folder>.json,
+// command, with or without its first argument, match FAIL_ON. "show -json" prints the plan in $PLANS/<folder>.json,
 // or an empty plan.
 const fakeTofu = `#!/bin/sh
 args=$(echo "$*" | sed -E 's#[^ =]*/([0-9]+)\.tfplan#PLAN\1#g')
 echo "$(basename "$PWD") $args TF_VAR_token=${TF_VAR_token-} API_KEY=${API_KEY-}" >> "$TOFU_LOG"
-if [ "$(basename "$PWD") $1" = "${FAIL_ON-}" ]; then
+if [ "$(basename "$PWD") $1" = "${FAIL_ON-}" ] || [ "$(basename "$PWD") $1 $2" = "${FAIL_ON-}" ]; then
   exit 3
 fi
 if [ "$1 $2" = "show -json" ]; then
@@ -533,6 +533,83 @@ func TestShowFails(t *testing.T) {
 	}
 	if got, want := fmt.Sprint(results[0].Err), "stack instance dev/app: tofu show: exit status 3"; got != want {
 		t.Errorf("error of dev/app = %q, want %q", got, want)
+	}
+}
+
+func TestShowTextFails(t *testing.T) {
+	plans := t.TempDir()
+	if err := os.WriteFile(filepath.Join(plans, "dev_app.json"), []byte(`{"resource_changes": [{"address": "a.b", "mode": "managed", "change": {"actions": ["create"]}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, twoEnvs, "PLANS="+plans, "FAIL_ON=dev_app show -no-color")
+
+	results, err := Run(context.Background(), h.cfg, h.instances("dev/app", "prod/app"), Plan, Options{
+		Executable: filepath.Join(h.dir, "tofu"),
+		Environ:    h.environ,
+		Stdout:     &strings.Builder{},
+		Stderr:     &strings.Builder{},
+		PlanText:   true,
+	})
+	if err == nil || err.Error() != "planning failed for dev/app" {
+		t.Errorf("error = %v", err)
+	}
+	if len(results) != 2 || results[0].Status != PlanFailed || results[1].Status != Planned {
+		t.Fatalf("results = %+v", results)
+	}
+	if got, want := fmt.Sprint(results[0].Err), "stack instance dev/app: tofu show: exit status 3"; got != want {
+		t.Errorf("error of dev/app = %q, want %q", got, want)
+	}
+}
+
+func TestToolDoesNotStart(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	// The file is executable, but not a program.
+	h.writeScript("tofu", "not a program\n")
+
+	err := h.run(Init, false, "dev/slow")
+	if err == nil || !strings.Contains(err.Error(), "stack instance dev/slow: tofu init: ") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestPluginCacheCannotBeCreated(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	file := h.writeScript("file", "")
+	h.cfg.Tool.PluginCacheDir = filepath.Join(file, "cache")
+
+	// The cache is only an optimisation, so the run goes on without it.
+	if err := h.run(Init, false, "dev/slow"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.output, "Warning: cannot create the provider plugin cache: ") ||
+		!strings.Contains(h.output, ". OpenTofu runs without it.\n") {
+		t.Errorf("output = %q", h.output)
+	}
+	if calls := h.lines(h.tofuLog); len(calls) != 1 {
+		t.Errorf("tofu calls = %v", calls)
+	}
+}
+
+// Loading the configuration checks that every secret is declared, with a
+// declared source, so the runner reports either missing as a bug.
+func TestUndeclaredSecret(t *testing.T) {
+	h := newHarness(t, twoEnvs)
+	for _, inst := range h.cfg.Instances {
+		inst.Secrets = slices.DeleteFunc(inst.Secrets, func(s *config.InstanceSecret) bool { return s.Name == "shared" })
+	}
+	err := h.run(Init, false, "dev/app")
+	if want := `environment variable API_KEY: internal error: the secret "shared" is not declared for this instance`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+
+	h = newHarness(t, twoEnvs)
+	h.cfg.SecretSources = nil
+	err = h.run(Init, false, "dev/app")
+	if want := `internal error: the secret source "fake" of secret "shared" is not declared`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+	if calls := h.lines(h.tofuLog); len(calls) != 0 {
+		t.Errorf("OpenTofu ran: %v", calls)
 	}
 }
 
