@@ -137,14 +137,15 @@ func loadAndRender(opts *options) (*config.Config, []render.File) {
 
 // renderFiles renders the files of every instance. When that fails, it
 // reports the reason as a diagnostic, so that it reaches tools in the format
-// they read, and returns false.
+// they read, and returns false. Loading the configuration reports every
+// mistake in it, so a failure here is a bug.
 func renderFiles(opts *options, cfg *config.Config) ([]render.File, bool) {
 	files, err := render.Render(cfg)
 	if err != nil {
 		_ = opts.diagnosticWriter(nil).write(hcl.Diagnostics{{
 			Severity: hcl.DiagError,
 			Summary:  "Failed to generate the stacks",
-			Detail:   capitalize(err.Error()) + ".",
+			Detail:   capitalize(err.Error()) + ".\n\nThis is a bug in OpenCurdle. Please report it.",
 		}})
 		return nil, false
 	}

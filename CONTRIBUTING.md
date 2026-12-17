@@ -113,6 +113,31 @@ To see what a release would contain without publishing it,
 Versions follow [semantic versioning](https://semver.org). Until 1.0, a minor
 version may change the configuration language or the JSON outputs.
 
+## Errors and diagnostics
+
+Mistakes in a configuration are `hcl.Diagnostics` produced in
+`internal/config`, with a `Subject` that points at what to fix. That way
+`--diagnostics` can show them to editors and CI, identical diagnostics of
+several stack instances are reported once, and `curdle validate` rejects
+everything that generating or running would. The renderer and the runner
+return plain errors only for I/O, the environment, such as a secret command
+that fails, and broken internal invariants, which start with
+`internal error:`.
+
+A configuration that loads without errors guarantees, for every value that
+an expression evaluates to:
+
+- Every string parses with `config.ParseTemplate`.
+- Every secret or output placeholder in a string is backed by a `SecretRef`
+  or `OutputRef` mark on the value or on a collection that contains it.
+- No map or object key contains a NUL character.
+- A value marked as a secret or an output on itself still contains a
+  reference to it.
+- The values written to the generated files are known and finite.
+
+Code outside `internal/config` reads placeholders only through
+`config.Template`, and does not check them again.
+
 ## Style
 
 - The project is OpenCurdle and the command is `curdle`, as with OpenTofu and

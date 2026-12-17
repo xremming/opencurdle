@@ -262,15 +262,10 @@ func evalStrings(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope) ([]string, 
 	return out, diags
 }
 
+// requireKnown reports a value that is unknown or null. The scopes it is
+// used in allow no secrets and outputs, so values are never marked.
 func requireKnown(attr *hcl.Attribute, val cty.Value) *hcl.Diagnostic {
 	switch {
-	case val.IsMarked():
-		return &hcl.Diagnostic{
-			Severity: hcl.DiagError,
-			Summary:  "Invalid value",
-			Detail:   fmt.Sprintf("The value of %q cannot come from a secret.", attr.Name),
-			Subject:  attr.Expr.Range().Ptr(),
-		}
 	case !val.IsKnown():
 		return &hcl.Diagnostic{
 			Severity: hcl.DiagError,

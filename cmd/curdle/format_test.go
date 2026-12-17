@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zclconf/go-cty/cty"
+
+	"github.com/xremming/opencurdle/internal/config"
 )
 
 // writeConfig writes a configuration folder with the given files and returns
@@ -195,5 +200,29 @@ provider "p" { value = secret.token }
 				t.Errorf("json: code %d, stderr %q", code, stderr)
 			}
 		})
+	}
+}
+
+// TestRenderFailureIsABug checks the diagnostic for a configuration that
+// cannot be rendered. Loading rules that out, so the configuration is built
+// by hand.
+func TestRenderFailureIsABug(t *testing.T) {
+	cfg := &config.Config{StacksDir: t.TempDir(), Instances: []*config.Instance{{
+		ID:        "dev/app",
+		Env:       "dev",
+		Name:      "app",
+		Dir:       "dev/app",
+		Variables: map[string]*config.Variable{"v": {Value: cty.UnknownVal(cty.String), Type: cty.String}},
+	}}}
+
+	var stdout, stderr bytes.Buffer
+	opts := &options{diagnostics: "compact", stdout: &stdout, stderr: &stderr}
+	if files, ok := renderFiles(opts, cfg); ok {
+		t.Fatalf("renderFiles succeeded with %d files", len(files))
+	}
+
+	want := `error: Failed to generate the stacks: Stack instance dev/app: variable "v": internal error: the value is not known when generating stacks. This is a bug in OpenCurdle. Please report it.` + "\n"
+	if stdout.String() != "" || stderr.String() != want {
+		t.Errorf("stdout %q\nstderr %q\nwant   %q", stdout.String(), stderr.String(), want)
 	}
 }
