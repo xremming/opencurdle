@@ -35,7 +35,7 @@ type PlanResult struct {
 	Changes PlanChanges
 
 	// Text is the plan as OpenTofu shows it to people, without colors. It is
-	// only read when Options.PlanText is set.
+	// only read when Options.PlanText is set and the plan has changes.
 	Text string
 
 	// WaitsFor lists the instances in Needs, planned in the same run, whose

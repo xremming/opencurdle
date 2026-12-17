@@ -88,8 +88,8 @@ type Options struct {
 	// Display shortens paths for messages. It may be nil.
 	Display func(path string) string
 
-	// PlanText makes a plan run also read each plan as OpenTofu shows it to
-	// people, into PlanResult.Text.
+	// PlanText makes a plan run also read each plan that has changes as
+	// OpenTofu shows it to people, into PlanResult.Text.
 	PlanText bool
 
 	// Signals delivers the signals OpenCurdle received. After any of them
@@ -377,7 +377,9 @@ func readPlan(result *PlanResult, dir, planFile string, environ []string, opts O
 		return fmt.Errorf("stack instance %s: %w", result.Instance.ID, err)
 	}
 
-	if opts.PlanText {
+	// A plan without changes has nothing to show people, and reading it
+	// would start the tool once more for every quiet stack.
+	if opts.PlanText && changes.Any() {
 		var text bytes.Buffer
 		if err := show([]string{"show", "-no-color", planFile}, &text); err != nil {
 			return err

@@ -479,6 +479,40 @@ func TestPlanGoesOnAfterFailure(t *testing.T) {
 	}
 }
 
+func TestPlanText(t *testing.T) {
+	plans := t.TempDir()
+	if err := os.WriteFile(filepath.Join(plans, "dev_app.json"), []byte(`{"resource_changes": [{"address": "a.b", "mode": "managed", "change": {"actions": ["create"]}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, twoEnvs, "PLANS="+plans)
+
+	results, err := Run(context.Background(), h.cfg, h.instances("dev/slow", "dev/app"), Plan, Options{
+		Executable: filepath.Join(h.dir, "tofu"),
+		Environ:    h.environ,
+		Stdout:     &strings.Builder{},
+		Stderr:     &strings.Builder{},
+		PlanText:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only the plan with changes is shown for people.
+	var shows []string
+	for _, call := range h.lines(h.tofuLog) {
+		if strings.Contains(call, " show ") {
+			shows = append(shows, strings.Join(strings.Fields(call)[:4], " "))
+		}
+	}
+	want := []string{"dev_slow show -json PLAN0", "dev_app show -json PLAN1", "dev_app show -no-color PLAN1"}
+	if diff := cmp.Diff(want, shows); diff != "" {
+		t.Errorf("show calls (-want +got):\n%s", diff)
+	}
+	if results[0].Text != "" || results[1].Text != "Plan of dev_app.\n" {
+		t.Errorf("texts = %q, %q", results[0].Text, results[1].Text)
+	}
+}
+
 func TestApplyArguments(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 	if err := h.run(Apply, false, "dev/slow"); err != nil {
