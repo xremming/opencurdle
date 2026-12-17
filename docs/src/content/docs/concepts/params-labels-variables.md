@@ -112,6 +112,12 @@ defaults {
 Root variables are useful for hand-written `.tf` files next to the generated
 ones, which can then use `var.env` or `var.tenants`.
 
+Variable values are written in plain text to the committed
+`variables.auto.tfvars.json`, even with `sensitive = true`, which only makes
+OpenTofu hide them in plans and output. Pass credentials as
+[secrets](/concepts/providers-and-secrets/) instead, which are never written
+to the generated files.
+
 :::note
 Root variables are **not** passed to the app module. To give the app a value,
 write it as an app argument, such as `project = params.cloud_project` inside

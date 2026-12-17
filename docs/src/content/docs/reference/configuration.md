@@ -367,7 +367,7 @@ variable "tenants" {
 | `value` | Required, from any layer. The value is converted to `type`. |
 | `type` | Optional. An OpenTofu type constraint, including optional object attributes with `optional(T)` or `optional(T, default)`. Inferred from the value when omitted. |
 | `description` | Optional. |
-| `sensitive` | Optional. Marks the variable as sensitive. |
+| `sensitive` | Optional. Marks the variable as sensitive, so that OpenTofu hides its value in plans and output. The value is still written in plain text to the stack's `variables.auto.tfvars.json` and shown by `curdle inspect` and `curdle explain`; credentials belong in a [secret](/concepts/providers-and-secrets/) instead. |
 | `nullable` | Optional. With `false`, the variable cannot be null, as in OpenTofu, so a hand-written `.tf` file can use it without checking for null. Defaults to `true`, which is not written into the declaration. Since the declaration has no default, a `null` value with `nullable = false` is an error. |
 
 A name cannot be set in both a `variables` block and a `variable` block, and
