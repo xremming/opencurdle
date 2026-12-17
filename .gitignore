@@ -2,3 +2,5 @@
 /.rumdl_cache/
 # GoReleaser output.
 /dist/
+# Output of mise run test:cover.
+/coverage/

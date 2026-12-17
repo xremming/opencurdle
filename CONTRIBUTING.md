@@ -25,6 +25,7 @@ Each check is a mise task, and CI runs the same tasks:
 | `mise run lint` | Every linter above. |
 | `mise run test` | The Go tests with the race detector, including the end-to-end scripts without OpenTofu and Terraform. |
 | `mise run test:e2e` | The [end-to-end scripts](#end-to-end-tests) with the pinned OpenTofu and Terraform. |
+| `mise run test:cover` | The Go tests and the end-to-end scripts, with [coverage](#coverage) of both. |
 | `mise run check:example` | Checks that the example's committed generated files are up to date. |
 | `mise run docs:build` | Builds the documentation site, which also checks its internal links. |
 | `mise run ci` | Everything CI runs. |
@@ -100,6 +101,22 @@ scripts and review the diff:
 ```bash
 go test ./e2e -update
 ```
+
+## Coverage
+
+The end-to-end scripts run a binary built on its own, so `go test -cover`
+does not count the code they run, and reports code that only they reach,
+such as most of the plan summary, as untested. `mise run test:cover` counts
+both: it runs every test with coverage, builds the binary for the scripts
+with coverage too, and merges the counters. It prints the coverage of each
+package and writes `coverage/cover.out`, which you can browse with:
+
+```bash
+go tool cover -html=coverage/cover.out
+```
+
+The e2e tests build the binary that way when `CURDLE_E2E_COVERDIR` names the
+folder for its counters.
 
 ## Releases
 

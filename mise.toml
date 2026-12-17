@@ -67,6 +67,19 @@ description = "Run the end-to-end tests with real OpenTofu and Terraform."
 env = { CURDLE_E2E_TOOLS = "{{ env.CURDLE_E2E_TOOLS | default(value='tofu,terraform') }}" }
 run = "go test -count=1 ./e2e"
 
+[tasks."test:cover"]
+description = "Measure what the Go tests and the end-to-end scripts cover together, into coverage/cover.out."
+# The scripts run a separately built binary, so go test -cover alone does not
+# count what they run; CURDLE_E2E_COVERDIR makes the e2e tests build it with
+# coverage and collect its counters with the unit tests' ones.
+env = { CURDLE_E2E_TOOLS = "{{ env.CURDLE_E2E_TOOLS | default(value='tofu,terraform') }}" }
+run = [
+  "rm -rf coverage && mkdir -p coverage/data",
+  "CURDLE_E2E_COVERDIR=\"$PWD/coverage/data\" go test -count=1 -cover -coverpkg=./... ./... -args -test.gocoverdir=\"$PWD/coverage/data\"",
+  "go tool covdata percent -i=coverage/data",
+  "go tool covdata textfmt -i=coverage/data -o coverage/cover.out",
+]
+
 [tasks."check:example"]
 description = "Check that the example's committed generated files are up to date."
 run = "go run ./cmd/curdle check --dir examples/multi-env"

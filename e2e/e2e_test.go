@@ -33,6 +33,10 @@ var (
 	// variant: a stub that fails with a hint.
 	noTool string
 
+	// coverDir is the absolute path of CURDLE_E2E_COVERDIR, or empty. When
+	// set, the binary is built with coverage, and writes its counters there.
+	coverDir string
+
 	// toolMu is held while OpenTofu or Terraform runs, and while any curdle
 	// command of a variant runs. Scripts run in parallel and share one
 	// plugin cache, which neither tool promises is safe for concurrent use.
@@ -56,9 +60,21 @@ func setup(m *testing.M) (int, error) {
 	defer os.RemoveAll(bin)
 
 	// The binary is built once, as people build it, instead of running the
-	// command's code inside the test process.
+	// command's code inside the test process. That hides what the scripts
+	// cover from go test -cover, so a coverage run builds it with coverage
+	// of every package, to merge with the unit tests' data.
 	curdleBin = filepath.Join(bin, "curdle")
-	build := exec.Command("go", "build", "-o", curdleBin, "../cmd/curdle")
+	args := []string{"build", "-o", curdleBin}
+	if dir := os.Getenv("CURDLE_E2E_COVERDIR"); dir != "" {
+		if coverDir, err = filepath.Abs(dir); err != nil {
+			return 0, err
+		}
+		if err := os.MkdirAll(coverDir, 0o755); err != nil {
+			return 0, err
+		}
+		args = append(args, "-cover", "-coverpkg=github.com/xremming/opencurdle/...")
+	}
+	build := exec.Command("go", append(args, "../cmd/curdle")...)
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
 		return 0, fmt.Errorf("building curdle: %w", err)
@@ -185,6 +201,10 @@ func params(v *variant, files []string, cache string, update bool) testscript.Pa
 			for _, name := range []string{"CURDLE_DIR", "TF_CLI_CONFIG_FILE", "TF_DATA_DIR", "TF_LOG", "TF_WORKSPACE"} {
 				env.Setenv(name, "")
 			}
+
+			// A binary built with coverage warns on stderr when GOCOVERDIR is
+			// not set, which scripts would see.
+			env.Setenv("GOCOVERDIR", coverDir)
 
 			// curdle picks OpenTofu or Terraform from the configuration, and
 			// these point it at the variant's binary, or at a stub that
