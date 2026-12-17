@@ -115,6 +115,30 @@ scripts and review the diff:
 go test ./e2e -update
 ```
 
+## Documentation
+
+The site in [`docs`](docs) is built from the pages in
+[`docs/src/content/docs`](docs/src/content/docs). Tests in
+[`cmd/curdle/docs_test.go`](cmd/curdle/docs_test.go) check their examples:
+
+- Every `hcl` code block must be valid HCL, even one that shows only part of
+  a configuration.
+- On a page that walks through a whole configuration, such as Getting
+  started, every file is a code block with a `title` attribute, its path
+  from the root of a made-up repository, which the site shows as the file's
+  name. The tests write the `hcl` files, run the `curdle` commands of the
+  `console` blocks in the folder of the last `curdle.hcl` and compare their
+  output, and compare a titled block in another language, such as a
+  generated `json` file, with the file. The configuration must then pass
+  `curdle validate`.
+- The sample plan summary in the [CLI reference](docs/src/content/docs/reference/cli.md)
+  must be what OpenCurdle writes for a made-up run with the same results,
+  which the test builds.
+
+Give a block a `title` only on such a page, since its files are written to
+one folder. On such a page, a `console` block may only run `curdle`
+commands that succeed.
+
 ## Coverage
 
 The end-to-end scripts run a binary built on its own, so `go test -cover`

@@ -58,7 +58,7 @@ maps are not combined. To remove the `needs` of one instance, set
 and a `backend` of the same type merge attribute by attribute. That is why an
 override can change one app argument and keep the rest:
 
-```hcl
+```hcl title="stacks.hcl"
 stack "network" {
   envs = [envs.dev, envs.prod]
 
@@ -119,9 +119,25 @@ the lower layer's expression for it is not evaluated for that instance. A
 ## Seeing the result
 
 [`curdle explain`](/reference/cli/#explain) prints the merged settings of one
-stack instance, with the layer that set each one and the layers it replaced:
+stack instance, with the layer that set each one and the layers it replaced.
+With the `network` stack above in `stacks.hcl`, and envs that set its
+`cidr`:
 
-```text
+```hcl title="curdle.hcl"
+env "dev" {
+  params {
+    cidr = "10.0.0.0/16"
+  }
+}
+
+env "prod" {
+  params {
+    cidr = "10.1.0.0/16"
+  }
+}
+```
+
+```console
 $ curdle explain prod/network app
 prod/network
 
