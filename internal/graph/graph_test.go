@@ -167,6 +167,8 @@ func TestParseFilter(t *testing.T) {
 		{in: "!/api", want: Filter{Stack: "api", Exclude: true}},
 		{in: "!prod", wantErr: `write "!prod/" for an env, "!/prod" for a stack in every env, or "!env/stack"`},
 		{in: "!/", wantErr: "name an env, a stack or both"},
+		{in: "", wantErr: `invalid filter "": name an env, a stack or both, as in "prod/", "/api" or "prod/api"`},
+		{in: "!", wantErr: `invalid filter "!": name an env, a stack or both, as in "!prod/", "!/api" or "!prod/api"`},
 		{in: "!!prod/", wantErr: "contain only letters"},
 		{in: "prod/!api", wantErr: "contain only letters"},
 	}

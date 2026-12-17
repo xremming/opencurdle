@@ -225,6 +225,13 @@ func TestList(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, `Invalid filter "prod"`) {
 		t.Errorf("list with a bad filter: code %d, stderr %q", code, stderr)
 	}
+
+	// An empty filter, as from a shell variable that is not set, is no
+	// filter at all.
+	code, _, stderr = runCommand(t, "list", "--dir", dir, "")
+	if code != 1 || stderr != "Invalid filter \"\": name an env, a stack or both, as in \"prod/\", \"/api\" or \"prod/api\".\n" {
+		t.Errorf("list with an empty filter: code %d, stderr %q", code, stderr)
+	}
 }
 
 func TestFlagParsing(t *testing.T) {

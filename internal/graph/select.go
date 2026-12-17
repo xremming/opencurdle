@@ -26,10 +26,12 @@ func ParseFilter(s string) (Filter, error) {
 	}
 	env, stack, ok := strings.Cut(pattern, "/")
 	switch {
+	// An empty filter, such as from a shell variable that is not set, has
+	// no name to build the suggestions of the next case from.
+	case pattern == "" || pattern == "/":
+		return Filter{}, fmt.Errorf("invalid filter %q: name an env, a stack or both, as in \"%sprod/\", \"%s/api\" or \"%sprod/api\"", s, prefix, prefix, prefix)
 	case !ok:
 		return Filter{}, fmt.Errorf("invalid filter %q: write %q for an env, %q for a stack in every env, or \"%senv/stack\" for one instance", s, s+"/", prefix+"/"+pattern, prefix)
-	case env == "" && stack == "":
-		return Filter{}, fmt.Errorf("invalid filter %q: name an env, a stack or both", s)
 	case env != "" && !hclsyntax.ValidIdentifier(env), stack != "" && !hclsyntax.ValidIdentifier(stack):
 		return Filter{}, fmt.Errorf("invalid filter %q: env and stack names contain only letters, digits, underscores and dashes", s)
 	}
