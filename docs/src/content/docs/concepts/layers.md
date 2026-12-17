@@ -79,6 +79,12 @@ stack "network" {
 An `app` block can also drop the arguments and outputs of lower layers by
 listing them in [`unset`](/concepts/apps/#arguments).
 
+An attribute of a `variables` block counts as the `value` of a `variable`
+block of the same name, so a layer can set the value of a variable that a
+lower layer declares with a type, or declare the type of one whose value a
+lower layer sets, in either form. See
+[Variables](/concepts/params-labels-variables/#variables).
+
 **A backend of a different type replaces the lower one.** Merging a `gcs`
 backend into a `local` one would give a configuration nobody asked for, so a
 higher layer's `backend "local" {}` replaces a lower `backend "gcs"` block

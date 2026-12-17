@@ -124,9 +124,32 @@ write it as an app argument, such as `project = params.cloud_project` inside
 `app`.
 :::
 
-A name can be set in a `variables` block or in a `variable` block, but not in
-both. Names that OpenTofu reserves for module meta-arguments, such as `count`
-or `source`, cannot be used.
+An attribute of a `variables` block is short for a `variable` block that sets
+only `value`, so both forms are one setting and merge across
+[layers](/concepts/layers/) like any other block. A lower layer can declare a
+variable in one form and a higher layer can set its value, or add a type or
+description, in the other:
+
+```hcl
+defaults {
+  variable "replicas" {
+    type        = number
+    description = "How many replicas run."
+    value       = 1
+  }
+}
+
+env "prod" {
+  # Keeps the type and description from defaults.
+  variables {
+    replicas = 3
+  }
+}
+```
+
+Within one layer, a name can be set in a `variables` block or in a `variable`
+block, but not in both. Names that OpenTofu reserves for module
+meta-arguments, such as `count` or `source`, cannot be used.
 
 ## Which one to use
 

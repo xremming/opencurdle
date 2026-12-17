@@ -694,10 +694,14 @@ backend "s3"                                     stack "database" (stacks.hcl:12
   bucket                = "acme-state"           stack "database" (stacks.hcl:13)
 ```
 
-- Blocks such as `params`, `labels`, `variables`, `app` and `backend` list one
-  line per argument, so that a partial override is visible. A block that
-  replaced lower blocks instead of merging with them, such as a backend of
-  another type, has its own line.
+- Blocks such as `params`, `labels`, `app` and `backend` list one line per
+  argument, so that a partial override is visible. A block that replaced
+  lower blocks instead of merging with them, such as a backend of another
+  type, has its own line.
+- Variables are listed as `variable "<name>"` blocks, whichever form set
+  them: an attribute of a `variables` block is the `value` of its variable.
+  A path such as `variables.region` therefore matches nothing, and the error
+  names the path to use instead, `variable.region.value`.
 - `dir`, `parallelism` and `include_with_dependents` are listed even when no
   layer sets them, as built-in defaults.
 - Values from secrets appear as `${secret.<name>}`, as in

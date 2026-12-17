@@ -352,7 +352,9 @@ variables {
 ```
 
 Blocks of attributes that merge attribute by attribute across layers. Label
-values must be strings. See [Params, labels and
+values must be strings. An attribute of `variables` is short for a
+[`variable`](#variable) block that sets only `value`, and merges with
+`variable` blocks of the same name in other layers. See [Params, labels and
 variables](/concepts/params-labels-variables/).
 
 ### variable
@@ -369,14 +371,14 @@ variable "tenants" {
 
 | Argument | Description |
 |---|---|
-| `value` | Required, from any layer. The value is converted to `type`. |
+| `value` | Required, from any layer, including as an attribute of a `variables` block. The value is converted to `type`. |
 | `type` | Optional. An OpenTofu type constraint, including optional object attributes with `optional(T)` or `optional(T, default)`. Inferred from the value when omitted. |
 | `description` | Optional. |
 | `sensitive` | Optional. Marks the variable as sensitive, so that OpenTofu hides its value in plans and output. The value is still written in plain text to the stack's `variables.auto.tfvars.json` and shown by `curdle inspect` and `curdle explain`; credentials belong in a [secret](/concepts/providers-and-secrets/) instead. |
 | `nullable` | Optional. With `false`, the variable cannot be null, as in OpenTofu, so a hand-written `.tf` file can use it without checking for null. Defaults to `true`, which is not written into the declaration. Since the declaration has no default, a `null` value with `nullable = false` is an error. |
 
-A name cannot be set in both a `variables` block and a `variable` block, and
-cannot be an OpenTofu module meta-argument.
+A layer cannot set a name in both a `variables` block and a `variable` block,
+but different layers can. A name cannot be an OpenTofu module meta-argument.
 
 Optional attributes work as in OpenTofu. The generated declaration keeps the
 type as written, `optional(...)` modifiers and defaults included, and the
