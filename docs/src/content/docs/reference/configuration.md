@@ -278,6 +278,8 @@ dir = "${env.id}_${stack.name}"
 
 The folder of the instance's generated files, relative to the stacks folder.
 It must stay inside the stacks folder, and no two instances can share one.
+Folders that differ only in case count as the same folder on every platform,
+because they are one folder on the default file systems of macOS and Windows.
 Forward slashes create nested folders on every platform.
 
 ### needs

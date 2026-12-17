@@ -91,8 +91,8 @@ defaults {
 }
 ```
 
-Two instances cannot share a folder, and `dir` must stay inside the stacks
-folder.
+Two instances cannot share a folder, not even one whose name differs only in
+case, and `dir` must stay inside the stacks folder.
 
 ## Instances refer to each other
 

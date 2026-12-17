@@ -75,7 +75,10 @@ func (st *state) evaluate() *Config {
 	var collected instanceDiags
 	type folder struct {
 		instances []string
-		subject   hcl.Range
+		// names holds each spelling of the folder, which differ only in
+		// case.
+		names   []string
+		subject hcl.Range
 	}
 	var dirOrder []string
 	dirs := map[string]*folder{}
@@ -100,7 +103,12 @@ func (st *state) evaluate() *Config {
 		}
 		inst.Reads = ev.outputs.list()
 
-		f, ok := dirs[inst.Dir]
+		// Folders that differ only in case are the same folder on the
+		// default file systems of macOS and Windows. They are rejected on
+		// every platform, so that a configuration never depends on the
+		// file system it is generated on.
+		key := strings.ToLower(inst.Dir)
+		f, ok := dirs[key]
 		if !ok {
 			// The error points at the dir argument when one is set, because
 			// that is where the folder name has to be fixed.
@@ -109,10 +117,13 @@ func (st *state) evaluate() *Config {
 				subject = *ev.dirRange
 			}
 			f = &folder{subject: subject}
-			dirs[inst.Dir] = f
-			dirOrder = append(dirOrder, inst.Dir)
+			dirs[key] = f
+			dirOrder = append(dirOrder, key)
 		}
 		f.instances = append(f.instances, inst.ID)
+		if !slices.Contains(f.names, inst.Dir) {
+			f.names = append(f.names, inst.Dir)
+		}
 
 		cfg.Instances = append(cfg.Instances, inst)
 		cfg.console.instances[inst.ID] = ev.ctx(map[string]cty.Value{
@@ -124,11 +135,22 @@ func (st *state) evaluate() *Config {
 
 	for _, dir := range dirOrder {
 		f := dirs[dir]
-		if len(f.instances) > 1 {
+		if len(f.instances) <= 1 {
+			continue
+		}
+		if len(f.names) == 1 {
 			st.errorf(&f.subject, "Duplicate stack folder",
 				"The stack instances %s would all be generated in the folder %q. Set dir so that every instance gets its own folder.",
-				joinList(f.instances), dir)
+				joinList(f.instances), f.names[0])
+			continue
 		}
+		quoted := make([]string, len(f.names))
+		for i, name := range f.names {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		st.errorf(&f.subject, "Duplicate stack folder",
+			"The stack instances %s would be generated in the folders %s, which differ only in case and are one folder on case-insensitive file systems such as the defaults on macOS and Windows. Set dir so that every instance gets its own folder.",
+			joinList(f.instances), joinList(quoted))
 	}
 
 	return cfg

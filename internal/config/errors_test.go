@@ -638,6 +638,31 @@ stack "app" {
 			line:    4,
 		},
 		{
+			name: "stack folders that differ only in case",
+			src: `env "prod" {}
+env "Prod" {}
+stack "app" {
+  envs = [envs.prod, envs.Prod]
+}`,
+			summary: "Duplicate stack folder",
+			detail:  `prod/app and Prod/app would be generated in the folders "prod/app" and "Prod/app", which differ only in case`,
+			line:    3,
+		},
+		{
+			name: "stack folder set by dir that differs only in case",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+}
+stack "App" {
+  envs = [envs.dev]
+  dir  = "DEV/APP"
+}`,
+			summary: "Duplicate stack folder",
+			detail:  `dev/app and dev/App would be generated in the folders "dev/app" and "DEV/APP"`,
+			line:    2,
+		},
+		{
 			name: "stack folder outside stacks folder",
 			src: `env "dev" {}
 stack "app" {
