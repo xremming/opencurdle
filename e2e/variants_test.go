@@ -28,8 +28,8 @@ type variant struct {
 	// as [1 13 11] for "1.13.11" and [1 14 0] for "1.14.0-dev".
 	version []int
 
-	// wrapper runs the binary and refuses every command that changes
-	// state, so that no script can change infrastructure, even by mistake.
+	// wrapper runs the binary, but only for the commands that leave state
+	// alone, so that no script can change infrastructure, even by mistake.
 	wrapper string
 
 	// curdleTofu and curdleTerraform are what curdle runs as OpenTofu and
@@ -281,19 +281,28 @@ func usesTool(file string) (bool, error) {
 	return false, lines.Err()
 }
 
+// safeCommands are the commands of OpenTofu and Terraform that the wrappers
+// let through. They leave state and real infrastructure alone: an allowlist,
+// so that a command the tools add later, or one that is easy to overlook,
+// such as refresh, test or workspace new, is refused until someone checks it.
+// init stays, since scripts need it; it changes only the work folder's
+// backend and the state in it.
+var safeCommands = []string{"console", "fmt", "get", "graph", "init", "metadata", "output", "plan", "providers", "show", "validate", "version"}
+
 func writeWrapper(path, tool, binary string) error {
 	wrapper := fmt.Sprintf(`#!/bin/sh
-# Written by the end-to-end tests, which never change state.
+# Written by the end-to-end tests, which never change state. The first
+# argument that is not a flag, such as -chdir=dir, is the command.
 for arg in "$@"; do
   case "$arg" in
-    apply|destroy|import|taint|untaint|state|force-unlock)
-      echo "The end-to-end tests do not run \"%s $arg\"." >&2
-      exit 99
-      ;;
+    -*) continue ;;
+    %s) break ;;
   esac
+  echo "The end-to-end tests do not run \"%s $arg\"." >&2
+  exit 99
 done
 exec %s "$@"
-`, tool, shellQuote(binary))
+`, strings.Join(safeCommands, "|"), tool, shellQuote(binary))
 	return os.WriteFile(path, []byte(wrapper), 0o755) //nolint:gosec // The wrapper must be executable.
 }
 

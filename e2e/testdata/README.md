@@ -32,8 +32,11 @@ such as `cmp`, `stdout`, `stderr`, `exists`, `cd` and `env`:
 | `tf args...` | Runs the OpenTofu or Terraform of the current variant. Guard the line with a tool condition. |
 | `status N` | Checks the exit status of the last `curdle` or `tf` command. |
 
-`curdle apply` is refused, and so are the tools' commands that change state,
-such as `apply`, `destroy` and `import`, including when curdle runs them.
+`curdle apply` is refused. The tools run only commands that leave state
+alone, such as `init`, `plan`, `validate`, `show` and `console`, including
+when curdle runs them; any other, such as `apply`, `destroy`, `refresh` or
+`test`, is refused. The list is `safeCommands` in
+[`variants_test.go`](../variants_test.go).
 
 ## Tool variants
 

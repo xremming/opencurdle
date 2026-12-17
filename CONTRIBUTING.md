@@ -82,7 +82,8 @@ The [e2e-versions workflow](.github/workflows/e2e-versions.yml) runs the
 latest patch of the three newest minor versions of each tool. It also runs
 the newest prerelease of each, when one is out, which reports what it breaks
 without failing CI. No run ever applies: the tools are run through
-wrappers that refuse every command that changes state.
+wrappers that let through only commands that leave state alone, such as
+`init`, `plan` and `validate`, and refuse every other one.
 
 After an intended change to the output, update the expected output in the
 scripts and review the diff:
