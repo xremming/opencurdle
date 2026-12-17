@@ -809,104 +809,128 @@ stack "api" {
 	}
 }
 
-// slowTofu logs when it starts, finishes or receives SIGTERM, and runs long
-// enough for a test to signal it.
-const slowTofu = `#!/bin/sh
-trap 'echo "$1 got INT" >> "$TOFU_LOG"; exit 130' INT
-trap 'echo "$1 got TERM" >> "$TOFU_LOG"; exit 143' TERM
-echo "$1 started" >> "$TOFU_LOG"
-sleep 1 &
-wait $!
-echo "$1 finished" >> "$TOFU_LOG"
+// signalTofu logs every call. In the folder dev_slow, the command
+// $SLOW_STEP logs when it starts, finishes or receives a signal, and waits
+// for $RELEASE to exist before it finishes, so that a test can signal it.
+const signalTofu = `#!/bin/sh
+folder=$(basename "$PWD")
+if [ "$folder $1" != "dev_slow ${SLOW_STEP-}" ]; then
+  echo "$folder $1" >> "$TOFU_LOG"
+  if [ "$1" = show ]; then echo '{}'; fi
+  exit 0
+fi
+trap 'echo "$folder $1 got INT" >> "$TOFU_LOG"; exit 130' INT
+trap 'echo "$folder $1 got TERM" >> "$TOFU_LOG"; exit 143' TERM
+echo "$folder $1 started" >> "$TOFU_LOG"
+while [ ! -f "$RELEASE" ]; do sleep 0.01; done
+echo "$folder $1 finished" >> "$TOFU_LOG"
 if [ "$1" = show ]; then echo '{}'; fi
 `
 
-// slowShowTofu is quick, except for "show", which is a plan run's last step.
-const slowShowTofu = `#!/bin/sh
-if [ "$1" != show ]; then exit 0; fi
-trap 'echo "$1 got INT" >> "$TOFU_LOG"; exit 130' INT
-echo "$1 started" >> "$TOFU_LOG"
-sleep 1 &
-wait $!
-echo "$1 finished" >> "$TOFU_LOG"
-echo '{}'
+// signalStacks has dev/app, which needs dev/slow, and dev/first, which
+// needs nothing.
+const signalStacks = `env "dev" {}
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+stack "first" {
+  envs = [envs.dev]
+}
+stack "slow" {
+  envs = [envs.dev]
+}
+stack "app" {
+  envs  = [envs.dev]
+  needs = [stacks.slow]
+}
 `
 
 func TestSignals(t *testing.T) {
 	tests := []struct {
 		name             string
 		action           Action
-		script           string
+		ids              []string
+		slowStep         string
 		signal           os.Signal
 		forwardInterrupt bool
 		want             []string
 		wantErr          string
+		// statuses are the statuses of a plan run's instances.
+		statuses []PlanStatus
 	}{
 		{
 			// The terminal delivers Ctrl-C to OpenTofu itself, so the step
 			// finishes and the run stops before the next one.
-			name:    "interrupt",
-			action:  Plan,
-			script:  slowTofu,
-			signal:  os.Interrupt,
-			want:    []string{"init started", "init finished"},
-			wantErr: "stopped before running dev/slow",
+			name:     "interrupt",
+			action:   Plan,
+			ids:      []string{"dev/slow", "dev/app"},
+			slowStep: "init",
+			signal:   os.Interrupt,
+			want:     []string{"dev_slow init started", "dev_slow init finished"},
+			wantErr:  "stopped before running dev/slow, because OpenCurdle received interrupt",
+			statuses: []PlanStatus{NotPlanned, NotPlanned},
 		},
 		{
-			name:    "terminate",
-			action:  Plan,
-			script:  slowTofu,
-			signal:  syscall.SIGTERM,
-			want:    []string{"init started", "init got TERM"},
-			wantErr: "tofu init",
+			name:     "terminate",
+			action:   Plan,
+			ids:      []string{"dev/slow", "dev/app"},
+			slowStep: "init",
+			signal:   syscall.SIGTERM,
+			want:     []string{"dev_slow init started", "dev_slow init got TERM"},
+			wantErr:  "stack instance dev/slow: tofu init: exit status 143",
+			statuses: []PlanStatus{PlanFailed, NotPlanned},
 		},
 		{
 			// Outside a terminal, nothing else delivers the interrupt to
 			// OpenTofu.
 			name:             "interrupt without a terminal",
 			action:           Plan,
-			script:           slowTofu,
+			ids:              []string{"dev/slow", "dev/app"},
+			slowStep:         "init",
 			signal:           os.Interrupt,
 			forwardInterrupt: true,
-			want:             []string{"init started", "init got INT"},
-			wantErr:          "tofu init",
+			want:             []string{"dev_slow init started", "dev_slow init got INT"},
+			wantErr:          "stack instance dev/slow: tofu init: exit status 130",
+			statuses:         []PlanStatus{PlanFailed, NotPlanned},
 		},
 		{
-			// A signal during the only step of a run stops nothing, but the
+			// A signal during the last step of a run stops nothing, but the
 			// run must not succeed as if it had not come.
-			name:    "interrupt during the last step",
-			action:  Init,
-			script:  slowTofu,
-			signal:  os.Interrupt,
-			want:    []string{"init started", "init finished"},
-			wantErr: "OpenCurdle received interrupt while running dev/slow",
+			name:     "interrupt during the last step",
+			action:   Init,
+			ids:      []string{"dev/first", "dev/slow"},
+			slowStep: "init",
+			signal:   os.Interrupt,
+			want:     []string{"dev_first init", "dev_slow init started", "dev_slow init finished"},
+			wantErr:  "OpenCurdle received interrupt while running dev/slow",
 		},
 		{
-			name:    "interrupt during the last step of a plan",
-			action:  Plan,
-			script:  slowShowTofu,
-			signal:  os.Interrupt,
-			want:    []string{"show started", "show finished"},
-			wantErr: "OpenCurdle received interrupt while running dev/slow",
+			name:     "interrupt during the last step of a plan",
+			action:   Plan,
+			ids:      []string{"dev/first", "dev/slow"},
+			slowStep: "show",
+			signal:   os.Interrupt,
+			want: []string{
+				"dev_first init", "dev_first plan", "dev_first show",
+				"dev_slow init", "dev_slow plan", "dev_slow show started", "dev_slow show finished",
+			},
+			wantErr:  "OpenCurdle received interrupt while running dev/slow",
+			statuses: []PlanStatus{Planned, Planned},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, twoEnvs)
-			h.writeScript("tofu", tt.script)
+			release := filepath.Join(t.TempDir(), "release")
+			h := newHarness(t, signalStacks, "RELEASE="+release, "SLOW_STEP="+tt.slowStep)
+			h.writeScript("tofu", signalTofu)
 
-			var slow []*config.Instance
-			for _, inst := range h.cfg.Instances {
-				if inst.ID == "dev/slow" {
-					slow = append(slow, inst)
-				}
-			}
-
-			sigs := make(chan os.Signal, 1)
-			result := make(chan error, 1)
+			// The channel is unbuffered, so that a send returns only once
+			// the run has taken the signal.
+			sigs := make(chan os.Signal)
+			done := make(chan outcome, 1)
 			go func() {
-				_, err := Run(context.Background(), h.cfg, slow, tt.action, Options{
+				results, err := Run(context.Background(), h.cfg, h.instances(tt.ids...), tt.action, Options{
 					Executable:       filepath.Join(h.dir, "tofu"),
 					Environ:          h.environ,
 					Stdout:           &strings.Builder{},
@@ -914,24 +938,43 @@ func TestSignals(t *testing.T) {
 					Signals:          sigs,
 					ForwardInterrupt: tt.forwardInterrupt,
 				})
-				result <- err
+				done <- outcome{results, err}
 			}()
 
-			deadline := time.Now().Add(5 * time.Second)
-			for !slices.Contains(h.lines(h.tofuLog), tt.want[0]) {
-				if time.Now().After(deadline) {
-					t.Fatal("OpenTofu did not start")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+			waitForLine(t, h.tofuLog, "dev_slow "+tt.slowStep+" started")
 			sigs <- tt.signal
+			// A signal that is not forwarded leaves the step to finish.
+			if tt.signal == os.Interrupt && !tt.forwardInterrupt {
+				// The run records a signal only after the send returns. A
+				// second send returns once it is ready for another, so the
+				// step cannot end before the run has the first.
+				sigs <- tt.signal
+				if err := os.WriteFile(release, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-			err := <-result
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			run := awaitRun(t, done, release)
+			if err := run.err; err == nil || err.Error() != tt.wantErr {
 				t.Errorf("error = %v, want %q", err, tt.wantErr)
 			}
 			if diff := cmp.Diff(tt.want, h.lines(h.tofuLog)); diff != "" {
 				t.Errorf("tofu log (-want +got):\n%s", diff)
+			}
+
+			results := run.results
+			var statuses []PlanStatus
+			for _, r := range results {
+				statuses = append(statuses, r.Status)
+			}
+			if diff := cmp.Diff(tt.statuses, statuses); diff != "" {
+				t.Errorf("statuses (-want +got):\n%s", diff)
+			}
+			// What an instance needs is still marked when the run stops.
+			if len(results) == 2 && results[1].Instance.ID == "dev/app" {
+				if diff := cmp.Diff([]string{"dev/slow"}, results[1].WaitsFor); diff != "" {
+					t.Errorf("dev/app waits for (-want +got):\n%s", diff)
+				}
 			}
 		})
 	}
@@ -1088,22 +1131,22 @@ func TestSignalStopsSecrets(t *testing.T) {
 			h.writeScript("secrets", waitingSecrets)
 
 			sigs := make(chan os.Signal)
-			result := make(chan error, 1)
+			done := make(chan outcome, 1)
 			go func() {
-				_, err := Run(context.Background(), h.cfg, h.instances("dev/app", "prod/app"), Plan, Options{
+				results, err := Run(context.Background(), h.cfg, h.instances("dev/app", "prod/app"), Plan, Options{
 					Executable: filepath.Join(h.dir, "tofu"),
 					Environ:    h.environ,
 					Stdout:     &strings.Builder{},
 					Stderr:     &strings.Builder{},
 					Signals:    sigs,
 				})
-				result <- err
+				done <- outcome{results, err}
 			}()
 
 			waitForLine(t, h.secretLog, "token-dev")
 			sigs <- signal
 
-			err := awaitRun(t, result, release)
+			err := awaitRun(t, done, release).err
 			if want := "stopped while reading secrets, because OpenCurdle received " + signal.String(); err == nil || err.Error() != want {
 				t.Errorf("error = %v, want %q", err, want)
 			}
@@ -1134,17 +1177,23 @@ func waitForLine(t *testing.T, path, line string) {
 	}
 }
 
-// awaitRun returns the error of a run, or fails the test when the run does
-// not end in time, after releasing what the run waits for.
-func awaitRun(t *testing.T, result <-chan error, release string) error {
+// outcome is what a run returned.
+type outcome struct {
+	results []*PlanResult
+	err     error
+}
+
+// awaitRun returns the outcome of a run, or fails the test when the run
+// does not end in time, after releasing what the run waits for.
+func awaitRun(t *testing.T, done <-chan outcome, release string) outcome {
 	t.Helper()
 
 	select {
-	case err := <-result:
-		return err
+	case o := <-done:
+		return o
 	case <-time.After(10 * time.Second):
 		_ = os.WriteFile(release, nil, 0o600)
 		t.Fatal("the run did not stop")
-		return nil
+		return outcome{}
 	}
 }
