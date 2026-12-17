@@ -403,7 +403,8 @@ Found 1 destroy and 1 replacement in 2 stack instances.
   change even when nothing else about the resource changes, since applying
   it rewrites the state.
 - A stack that failed is listed as failed, and one the run did not reach,
-  because it was interrupted, as not planned.
+  or whose plan it did not read, because it was interrupted, as not
+  planned.
 
 #### Plans that may still change
 

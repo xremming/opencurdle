@@ -812,6 +812,7 @@ stack "api" {
 // signalTofu logs every call. In the folder dev_slow, the command
 // $SLOW_STEP logs when it starts, finishes or receives a signal, and waits
 // for $RELEASE to exist before it finishes, so that a test can signal it.
+// A signal ends it, unless $IGNORE_SIGNALS is set.
 const signalTofu = `#!/bin/sh
 folder=$(basename "$PWD")
 if [ "$folder $1" != "dev_slow ${SLOW_STEP-}" ]; then
@@ -819,8 +820,8 @@ if [ "$folder $1" != "dev_slow ${SLOW_STEP-}" ]; then
   if [ "$1" = show ]; then echo '{}'; fi
   exit 0
 fi
-trap 'echo "$folder $1 got INT" >> "$TOFU_LOG"; exit 130' INT
-trap 'echo "$folder $1 got TERM" >> "$TOFU_LOG"; exit 143' TERM
+trap 'echo "$folder $1 got INT" >> "$TOFU_LOG"; [ -n "${IGNORE_SIGNALS-}" ] || exit 130' INT
+trap 'echo "$folder $1 got TERM" >> "$TOFU_LOG"; [ -n "${IGNORE_SIGNALS-}" ] || exit 143' TERM
 echo "$folder $1 started" >> "$TOFU_LOG"
 while [ ! -f "$RELEASE" ]; do sleep 0.01; done
 echo "$folder $1 finished" >> "$TOFU_LOG"
@@ -853,8 +854,10 @@ func TestSignals(t *testing.T) {
 		slowStep         string
 		signal           os.Signal
 		forwardInterrupt bool
-		want             []string
-		wantErr          string
+		// ignore makes the slow step carry on after the signal.
+		ignore  bool
+		want    []string
+		wantErr string
 		// statuses are the statuses of a plan run's instances.
 		statuses []PlanStatus
 	}{
@@ -894,6 +897,19 @@ func TestSignals(t *testing.T) {
 			statuses:         []PlanStatus{PlanFailed, NotPlanned},
 		},
 		{
+			// A plan that ends successfully after a signal is not read: a
+			// "show" would get the signal at once and fail.
+			name:     "terminate before reading a plan",
+			action:   Plan,
+			ids:      []string{"dev/slow", "dev/app"},
+			slowStep: "plan",
+			signal:   syscall.SIGTERM,
+			ignore:   true,
+			want:     []string{"dev_slow init", "dev_slow plan started", "dev_slow plan got TERM", "dev_slow plan finished"},
+			wantErr:  "stopped before reading the plan of dev/slow, because OpenCurdle received terminated",
+			statuses: []PlanStatus{NotPlanned, NotPlanned},
+		},
+		{
 			// A signal during the last step of a run stops nothing, but the
 			// run must not succeed as if it had not come.
 			name:     "interrupt during the last step",
@@ -922,7 +938,11 @@ func TestSignals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			release := filepath.Join(t.TempDir(), "release")
-			h := newHarness(t, signalStacks, "RELEASE="+release, "SLOW_STEP="+tt.slowStep)
+			env := []string{"RELEASE=" + release, "SLOW_STEP=" + tt.slowStep}
+			if tt.ignore {
+				env = append(env, "IGNORE_SIGNALS=1")
+			}
+			h := newHarness(t, signalStacks, env...)
 			h.writeScript("tofu", signalTofu)
 
 			// The channel is unbuffered, so that a send returns only once
@@ -943,12 +963,19 @@ func TestSignals(t *testing.T) {
 
 			waitForLine(t, h.tofuLog, "dev_slow "+tt.slowStep+" started")
 			sigs <- tt.signal
-			// A signal that is not forwarded leaves the step to finish.
-			if tt.signal == os.Interrupt && !tt.forwardInterrupt {
+			// A step finishes when it does not get the signal, or ignores
+			// it.
+			forwarded := tt.signal != os.Interrupt || tt.forwardInterrupt
+			if tt.ignore {
+				waitForLine(t, h.tofuLog, "dev_slow "+tt.slowStep+" got TERM")
+			}
+			if !forwarded {
 				// The run records a signal only after the send returns. A
 				// second send returns once it is ready for another, so the
 				// step cannot end before the run has the first.
 				sigs <- tt.signal
+			}
+			if !forwarded || tt.ignore {
 				if err := os.WriteFile(release, nil, 0o600); err != nil {
 					t.Fatal(err)
 				}

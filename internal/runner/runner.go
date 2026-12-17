@@ -259,7 +259,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 				return finish(err)
 			}
 			if received := sig.received(); received != nil {
-				return finish(fmt.Errorf("stopped before running %s, because OpenCurdle received %s", inst.ID, received))
+				return finish(&stopError{before: "running " + inst.ID, signal: received})
 			}
 			fmt.Fprintf(opts.Stdout, "\nRunning \"%s %s\" for %s in %s.\n", tool.Command(), strings.Join(args, " "), inst.ID, display(dir))
 			if err := runTool(dir, args, environs[inst.ID], opts, sig); err != nil {
@@ -270,8 +270,11 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		if stepErr == nil && action == Plan {
 			stepErr = readPlan(results[i], dir, planFile, environs[inst.ID], opts, sig)
 		}
+		var stop *stopError
 		switch {
 		case stepErr == nil:
+		case errors.As(stepErr, &stop):
+			return finish(stepErr)
 		case action != Plan:
 			return nil, stepErr
 		default:
@@ -350,13 +353,24 @@ func subcommand(args []string) string {
 }
 
 // readPlan reads a saved plan with "show -json", and with "show" for people
-// when the options ask for it, into a result.
+// when the options ask for it, into a result. A signal that arrived since
+// the plan was made stops it before it starts "show", which would get the
+// signal at once and fail, although the plan succeeded.
 func readPlan(result *PlanResult, dir, planFile string, environ []string, opts Options, sig *signals) error {
 	command := filepath.Base(opts.Executable)
+	show := func(args []string, stdout io.Writer) error {
+		if received := sig.received(); received != nil {
+			return &stopError{before: "reading the plan of " + result.Instance.ID, signal: received}
+		}
+		if err := runToolTo(dir, args, environ, stdout, opts, sig); err != nil {
+			return fmt.Errorf("stack instance %s: %s show: %w", result.Instance.ID, command, err)
+		}
+		return nil
+	}
 
 	var data bytes.Buffer
-	if err := runToolTo(dir, []string{"show", "-json", planFile}, environ, &data, opts, sig); err != nil {
-		return fmt.Errorf("stack instance %s: %s show: %w", result.Instance.ID, command, err)
+	if err := show([]string{"show", "-json", planFile}, &data); err != nil {
+		return err
 	}
 	changes, err := parsePlan(data.Bytes())
 	if err != nil {
@@ -365,8 +379,8 @@ func readPlan(result *PlanResult, dir, planFile string, environ []string, opts O
 
 	if opts.PlanText {
 		var text bytes.Buffer
-		if err := runToolTo(dir, []string{"show", "-no-color", planFile}, environ, &text, opts, sig); err != nil {
-			return fmt.Errorf("stack instance %s: %s show: %w", result.Instance.ID, command, err)
+		if err := show([]string{"show", "-no-color", planFile}, &text); err != nil {
+			return err
 		}
 		result.Text = text.String()
 	}
@@ -476,6 +490,16 @@ func runToolTo(dir string, args, environ []string, stdout io.Writer, opts Option
 	defer sig.setProcess(nil)
 
 	return cmd.Wait()
+}
+
+// stopError is the error of a run that a signal stopped before a step.
+type stopError struct {
+	before string
+	signal os.Signal
+}
+
+func (e *stopError) Error() string {
+	return fmt.Sprintf("stopped before %s, because OpenCurdle received %s", e.before, e.signal)
 }
 
 // signals records the signals a run received and forwards them to the
