@@ -107,4 +107,8 @@ These functions only move values around, and can take secrets and outputs:
 `reverse`, `chunklist`, `keys`, `values`, `tolist`, `tomap` and `tostring`;
 `lookup` as the map or the default; `zipmap` as the values; and `format`,
 `formatlist` and `join` as anything but the format or the separator, as in
-`format("Bearer %s", secret.token)`.
+`format("Bearer %s", secret.token)`. `format` and `formatlist` must then have
+a literal format string, in which the verbs for secrets and outputs are a
+plain `%s`: padding, a precision or quoting, as in `%-30s`, `%.3s` or `%q`,
+would act on a value that is not known yet, and `%v` would write a list or an
+object that holds one as JSON.

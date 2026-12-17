@@ -1,10 +1,13 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
 
 // opaqueSource returns a configuration whose api stack reads outputs of the
@@ -72,6 +75,7 @@ func TestOpaqueUsesAreRejected(t *testing.T) {
 		{app, `[for v in [needs.database.a] : upper(v)]`, "The upper function"},
 		{app, `[for v in [needs.database.a] : v if v != ""]`, "A for expression's condition cannot depend on an output of another stack"},
 		{app, `format([needs.database.pattern, "x"]...)`, "The format function"},
+		{app, `format("%.4s", needs.database.name)`, `The format verb "%.4s" cannot be applied to an output of another stack`},
 		{app, `{ (needs.database.a) = "v" }`, "An output of another stack cannot be used as an object key"},
 		{app, `{ for k in local.names : "${k}-${needs.database.a}" => k }`, "An output of another stack cannot be used as an object key"},
 		{app, `{ for v in [needs.database.a] : v => 1 }`, "An output of another stack cannot be used as an object key"},
@@ -153,5 +157,111 @@ func TestOpaqueUsesThatKeepTheReference(t *testing.T) {
 				t.Errorf("unexpected errors:\n%s", formatDiags(loader, diags))
 			}
 		})
+	}
+}
+
+func TestFormatVerbsOnSecretsAndOutputs(t *testing.T) {
+	tests := []struct {
+		// expr is a provider argument, where secrets are available, so the
+		// error is on line 11.
+		expr string
+
+		// detail is a substring of the expected error, or empty when the
+		// expression is valid.
+		detail string
+	}{
+		{expr: `format("%s", secret.token)`},
+		{expr: `format("%[1]s", secret.token)`},
+		{expr: `format("100%% %s", secret.token)`},
+		{expr: `format("%d %s", 1, secret.token)`},
+		{expr: `format("%s %[1]s", secret.token)`},
+		{expr: `formatlist("%s", [secret.token])`},
+		{expr: `format("%s %s", ["a", secret.token]...)`},
+		{expr: `format(local.pattern, "a")`},
+		{expr: `format("%q", secret.token)`, detail: `The format verb "%q" cannot be applied to a secret`},
+		{expr: `format("%v", secret.token)`, detail: `The format verb "%v"`},
+		// %v writes the list as JSON, escaping the placeholder in it, while
+		// the other secret keeps the result's mark backed.
+		{expr: `format("%s %v", secret.token, [secret.token])`, detail: `The format verb "%v"`},
+		{expr: `formatlist("%v", [[secret.token]])`, detail: `The format verb "%v"`},
+		{expr: `format("%#v", secret.token)`, detail: `The format verb "%#v"`},
+		{expr: `format("%.3s", secret.token)`, detail: `The format verb "%.3s"`},
+		{expr: `format("%40s", secret.token)`, detail: `The format verb "%40s"`},
+		{expr: `format("%-30s|", secret.token)`, detail: `The format verb "%-30s"`},
+		{expr: `format("%05s", secret.token)`, detail: `The format verb "%05s"`},
+		{expr: `format("%d %q", 1, secret.token)`, detail: `The format verb "%q"`},
+		{expr: `format("%s %[1]q", secret.token)`, detail: `The format verb "%[1]q"`},
+		{expr: `format("%s %q", ["a", secret.token]...)`, detail: `The format verb "%q"`},
+		{expr: `formatlist("%q", [secret.token])`, detail: `The format verb "%q"`},
+		{expr: `format(local.pattern, secret.token)`, detail: "The format string must be a literal when a secret is formatted"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.expr, func(t *testing.T) {
+			src := strings.Replace(opaqueSource(`"a"`, `"b"`, tt.expr), "m     = {}", "m     = {}\n  pattern = \"%s\"", 1)
+			_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": src})
+			if tt.detail == "" {
+				if diags.HasErrors() {
+					t.Errorf("unexpected errors:\n%s", formatDiags(loader, diags))
+				}
+				return
+			}
+			if len(diags) != 1 || !strings.Contains(diags[0].Detail, tt.detail) || diags[0].Subject.Start.Line != 11 {
+				t.Errorf("want one error with detail %q on line 11, got:\n%s", tt.detail, formatDiags(loader, diags))
+			}
+		})
+	}
+}
+
+// TestScanFormat checks the verbs that scanFormat calls plain against what
+// cty's format function does with a placeholder: a plain verb must insert it
+// as it is, and the verbs rejected for secrets must not.
+func TestScanFormat(t *testing.T) {
+	placeholder := cty.StringVal(SecretPlaceholder("token"))
+	keeps := func(format string) bool {
+		got, err := stdlib.Format(cty.StringVal(format), placeholder)
+		if err != nil {
+			t.Fatalf("format(%q): %s", format, err)
+		}
+		empty, err := stdlib.Format(cty.StringVal(format), cty.StringVal(""))
+		if err != nil {
+			t.Fatalf("format(%q): %s", format, err)
+		}
+		s := got.AsString()
+		return strings.Contains(s, placeholder.AsString()) && strings.Replace(s, placeholder.AsString(), "", 1) == empty.AsString()
+	}
+
+	for _, format := range []string{"%s", "%v", "%[1]s", "%[1]v", "a%sb", "%q", "%#v", "%.3s", "%40s", "%-30s", "%05s"} {
+		verbs, ok := scanFormat(format)
+		if !ok || len(verbs) != 1 {
+			t.Errorf("scanFormat(%q) = %v, %t", format, verbs, ok)
+			continue
+		}
+		if verbs[0].plain && !keeps(format) {
+			t.Errorf("%q is plain, but changes the placeholder", format)
+		}
+		// %v keeps a string intact, but not a list or an object that holds
+		// one, and the type is not known before evaluation.
+		if !verbs[0].plain && keeps(format) && !strings.HasSuffix(format, "v") {
+			t.Errorf("%q is not plain, but keeps the placeholder", format)
+		}
+	}
+	if got, err := stdlib.Format(cty.StringVal("%v"), cty.TupleVal([]cty.Value{placeholder})); err != nil || strings.Contains(got.AsString(), placeholder.AsString()) {
+		t.Errorf(`format("%%v") of a tuple = %#v, %v, want the placeholder changed`, got, err)
+	}
+
+	verbs, ok := scanFormat("%% %d %[3]s %v %*d")
+	if ok {
+		t.Errorf("a * width is accepted: %v", verbs)
+	}
+	verbs, ok = scanFormat("%% %d %[3]s %v")
+	want := []formatVerb{{raw: "%d", arg: 1}, {raw: "%[3]s", arg: 3, plain: true}, {raw: "%v", arg: 4}}
+	if !ok || !slices.Equal(verbs, want) {
+		t.Errorf("scanFormat = %v, %t, want %v", verbs, ok, want)
+	}
+	for _, invalid := range []string{"%", "%-", "%[0]s", "%[1s", "%[]s", "%5"} {
+		if verbs, ok := scanFormat(invalid); ok {
+			t.Errorf("scanFormat(%q) = %v, want it rejected", invalid, verbs)
+		}
 	}
 }

@@ -3,10 +3,12 @@ package config
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // Secrets and outputs of other stacks are not known while stacks are
@@ -211,7 +213,164 @@ func (w *opaqueWalker) checkCall(call *hclsyntax.FunctionCallExpr) hcl.Diagnosti
 		return opaqueDiag(arg.Range(), "The %s function cannot be applied to %s: its value is not known until OpenTofu runs, so the function would act on a placeholder. Use it as it is, or insert it into a string.", call.Name, what)
 	}
 
+	if call.Name == "format" || call.Name == "formatlist" {
+		return w.checkFormat(call)
+	}
+
 	return nil
+}
+
+// checkFormat checks the verbs that format a secret or an output in a call
+// of format or formatlist. Only %s inserts the placeholder as it is: padding,
+// precision and quoting would act on the placeholder's text, and %v writes a
+// list or an object that holds one as JSON, which escapes the placeholder's
+// NUL characters so that it reads as text. The result would still look like
+// a valid string, so the mistake could not always be found afterwards.
+func (w *opaqueWalker) checkFormat(call *hclsyntax.FunctionCallExpr) hcl.Diagnostics {
+	last := len(call.Args) - 1
+	what := ""
+	for _, arg := range call.Args[1:] {
+		if what = w.opaque(arg); what != "" {
+			break
+		}
+	}
+	if what == "" {
+		return nil
+	}
+
+	format, ok := literalString(call.Args[0])
+	if !ok {
+		return opaqueDiag(call.Args[0].Range(), "The format string must be a literal when %s is formatted, so that OpenCurdle can check how it is inserted.", what)
+	}
+
+	verbs, ok := scanFormat(format)
+	if !ok {
+		// cty reports the invalid format string itself.
+		return nil
+	}
+	for _, verb := range verbs {
+		// An argument expanded with "..." spreads over every position from
+		// its own.
+		var arg hclsyntax.Expression
+		switch {
+		case call.ExpandFinal && verb.arg >= last:
+			arg = call.Args[last]
+		case verb.arg < len(call.Args):
+			arg = call.Args[verb.arg]
+		default:
+			continue
+		}
+		if what := w.opaque(arg); what != "" && !verb.plain {
+			return opaqueDiag(arg.Range(), "The format verb %q cannot be applied to %s: its value is not known until OpenTofu runs, so the verb would act on a placeholder. Use %%s.", verb.raw, what)
+		}
+	}
+
+	return nil
+}
+
+// literalString returns the value of a string literal.
+func literalString(expr hclsyntax.Expression) (string, bool) {
+	switch e := expr.(type) {
+	case *hclsyntax.TemplateExpr:
+		if !e.IsStringLiteral() {
+			return "", false
+		}
+		val, diags := e.Value(nil)
+		if diags.HasErrors() || val.Type() != cty.String || val.IsNull() {
+			return "", false
+		}
+		return val.AsString(), true
+	case *hclsyntax.LiteralValueExpr:
+		if e.Val.Type() != cty.String || e.Val.IsNull() {
+			return "", false
+		}
+		return e.Val.AsString(), true
+	default:
+		return "", false
+	}
+}
+
+func isLetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// formatVerb is a verb of a format string.
+type formatVerb struct {
+	raw string
+
+	// arg is the index of the call argument the verb formats, where the
+	// format string itself is argument 0.
+	arg int
+
+	// plain reports that the verb is %s without flags, width or precision,
+	// which inserts a string as it is.
+	plain bool
+}
+
+// scanFormat finds the verbs of a format string with the grammar of cty's
+// format function: "%%" is a percent sign, and a verb is "%" followed by
+// flags, a width, a precision, an argument index such as [2], and a letter.
+// It reports false for a string that cty rejects.
+func scanFormat(s string) ([]formatVerb, bool) {
+	var verbs []formatVerb
+	next := 1
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '%' {
+			i++
+			continue
+		}
+
+		start := i
+		i++
+		digits := func(from int) int {
+			for from < len(s) && s[from] >= '0' && s[from] <= '9' {
+				from++
+			}
+			return from
+		}
+
+		flagsEnd := i
+		for flagsEnd < len(s) && strings.IndexByte("0#+- ", s[flagsEnd]) >= 0 {
+			flagsEnd++
+		}
+		i = flagsEnd
+		widthEnd := i
+		if i < len(s) && s[i] >= '1' && s[i] <= '9' {
+			widthEnd = digits(i)
+		}
+		i = widthEnd
+		precisionEnd := i
+		if i < len(s) && s[i] == '.' {
+			precisionEnd = digits(i + 1)
+		}
+		i = precisionEnd
+
+		arg := next
+		if i < len(s) && s[i] == '[' {
+			end := digits(i + 1)
+			if end == i+1 || s[i+1] == '0' || end >= len(s) || s[end] != ']' {
+				return nil, false
+			}
+			n, err := strconv.Atoi(s[i+1 : end])
+			if err != nil {
+				return nil, false
+			}
+			arg = n
+			i = end + 1
+		}
+
+		if i >= len(s) || !isLetter(s[i]) {
+			return nil, false
+		}
+		plain := flagsEnd == start+1 && precisionEnd == flagsEnd && s[i] == 's'
+		verbs = append(verbs, formatVerb{raw: s[start : i+1], arg: arg, plain: plain})
+		next = arg + 1
+	}
+
+	return verbs, true
 }
 
 // opaque describes the secret or output that expr refers to, or returns ""
