@@ -1049,6 +1049,28 @@ stack "app" {
 			summary: "Unsupported argument",
 			line:    5,
 		},
+		{
+			// local as a whole would hold only the values evaluated
+			// before, which depends on the order of the others.
+			name: "bare local in a local value",
+			src: `locals {
+  b   = 1
+  all = local
+}`,
+			summary: "Reference to all local values",
+			detail:  "A local value can only refer to other local values by name",
+			line:    3,
+		},
+		{
+			name: "local with a computed key in a local value",
+			src: `locals {
+  key  = "b"
+  b    = 1
+  pick = local[local.key]
+}`,
+			summary: "Reference to all local values",
+			line:    4,
+		},
 	}
 
 	for _, tt := range tests {

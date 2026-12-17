@@ -108,8 +108,10 @@ locals {
 
 Named values for use as `local.<name>` everywhere except the `opentofu`
 block and data sources. Locals can refer to data
-sources and to other locals, in any order, but not in a cycle. A name can be
-defined only once across all `locals` blocks.
+sources and to other locals, in any order, but not in a cycle. A local
+refers to another one by name, as in `local.name` or `local["name"]`: `local`
+as a whole, or with a computed key, is only available outside `locals`. A
+name can be defined only once across all `locals` blocks.
 
 ### defaults
 

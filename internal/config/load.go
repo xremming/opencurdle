@@ -525,11 +525,20 @@ func (st *state) loadLocals(blocks []*hcl.Block) {
 	edges := map[string][]string{}
 	for _, name := range names {
 		for _, traversal := range attrs[name].Expr.Variables() {
-			if traversal.RootName() != "local" || len(traversal) < 2 {
+			if traversal.RootName() != "local" {
 				continue
 			}
-			ref, ok := traversalStepName(traversal[1])
+			// Local values are evaluated in the order they refer to each
+			// other, so local as a whole would only hold the ones evaluated
+			// before.
+			var ref string
+			ok := len(traversal) >= 2
+			if ok {
+				ref, ok = traversalStepName(traversal[1])
+			}
 			if !ok {
+				st.errorf(traversal.SourceRange().Ptr(), "Reference to all local values",
+					"A local value can only refer to other local values by name, such as local.name, because local values are evaluated in the order in which they refer to each other.")
 				continue
 			}
 			if attrs[ref] == nil {
