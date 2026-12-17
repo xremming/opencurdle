@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/spf13/cobra"
 )
 
 // TestMain clears the developer's OpenCurdle and OpenTofu settings, such as
@@ -650,6 +652,25 @@ func TestApplyFlags(t *testing.T) {
 	}
 }
 
+// The directives that completion asks for: no file names, and also no space
+// after a prefix such as "prod/" or "labels.", which the user goes on typing.
+const (
+	noFile  = cobra.ShellCompDirectiveNoFileComp
+	noSpace = cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
+)
+
+// completion returns what cobra's hidden __complete command prints for the
+// candidates and the directive.
+func completion(directive cobra.ShellCompDirective, candidates ...string) string {
+	var b strings.Builder
+	for _, c := range candidates {
+		b.WriteString(c + "\n")
+	}
+	fmt.Fprintf(&b, ":%d\n", directive)
+
+	return b.String()
+}
+
 func TestCompleteFilters(t *testing.T) {
 	dir := filepath.Join("..", "..", "internal", "config", "testdata", "acme")
 
@@ -657,13 +678,13 @@ func TestCompleteFilters(t *testing.T) {
 		toComplete string
 		want       string
 	}{
-		{"pr", "prod/\n:6\n"},
-		{"prod/", "prod/\nprod/auth-config\nprod/database\nprod/network\n:4\n"},
-		{"/d", "/database\n/dns\n:4\n"},
-		{"nope", ":4\n"},
-		{"!pr", "!prod/\n:6\n"},
-		{"!prod/n", "!prod/network\n:4\n"},
-		{"!/d", "!/database\n!/dns\n:4\n"},
+		{"pr", completion(noSpace, "prod/")},
+		{"prod/", completion(noFile, "prod/", "prod/auth-config", "prod/database", "prod/network")},
+		{"/d", completion(noFile, "/database", "/dns")},
+		{"nope", completion(noFile)},
+		{"!pr", completion(noSpace, "!prod/")},
+		{"!prod/n", completion(noFile, "!prod/network")},
+		{"!/d", completion(noFile, "!/database", "!/dns")},
 	}
 	for _, tt := range tests {
 		code, stdout, _ := runCommand(t, "__complete", "list", "--dir", dir, tt.toComplete)
@@ -687,15 +708,15 @@ func TestCompleteInstance(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"explain", "pr"}, "prod/\n:6\n"},
-		{[]string{"explain", "/d"}, ":4\n"},
-		{[]string{"console", "prod/n"}, "prod/network\n:4\n"},
-		{[]string{"force-unlock", "prod/"}, "prod/auth-config\nprod/database\nprod/network\n:4\n"},
-		{[]string{"force-unlock", "prod/network", ""}, ":4\n"},
-		{[]string{"explain", "prod/database", "la"}, "labels\n:6\n"},
-		{[]string{"explain", "prod/database", "labels.t"}, "labels.tf-env\nlabels.tf-stack\n:6\n"},
-		{[]string{"explain", "prod/nope", ""}, ":4\n"},
-		{[]string{"explain", "prod/database", "labels", ""}, ":4\n"},
+		{[]string{"explain", "pr"}, completion(noSpace, "prod/")},
+		{[]string{"explain", "/d"}, completion(noFile)},
+		{[]string{"console", "prod/n"}, completion(noFile, "prod/network")},
+		{[]string{"force-unlock", "prod/"}, completion(noFile, "prod/auth-config", "prod/database", "prod/network")},
+		{[]string{"force-unlock", "prod/network", ""}, completion(noFile)},
+		{[]string{"explain", "prod/database", "la"}, completion(noSpace, "labels")},
+		{[]string{"explain", "prod/database", "labels.t"}, completion(noSpace, "labels.tf-env", "labels.tf-stack")},
+		{[]string{"explain", "prod/nope", ""}, completion(noFile)},
+		{[]string{"explain", "prod/database", "labels", ""}, completion(noFile)},
 	}
 	for _, tt := range tests {
 		code, stdout, _ := runCommand(t, append([]string{"__complete", "--dir", dir}, tt.args...)...)
@@ -729,7 +750,7 @@ func TestExcludeFlag(t *testing.T) {
 	}
 
 	code, stdout, _ := runCommand(t, "__complete", "plan", "--dir", dir, "--exclude", "prod/d")
-	if code != 0 || stdout != "prod/database\n:4\n" {
+	if code != 0 || stdout != completion(noFile, "prod/database") {
 		t.Errorf("completing --exclude: code %d, stdout %q", code, stdout)
 	}
 }
