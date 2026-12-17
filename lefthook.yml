@@ -13,7 +13,7 @@ pre-commit:
       glob: "*.go"
       run: mise run lint:go
     actions:
-      glob: ".github/workflows/*.{yml,yaml}"
+      glob: ".github/{workflows/*,dependabot}.{yml,yaml}"
       run: mise run lint:actions
     markdown:
       glob: "*.{md,mdx}"

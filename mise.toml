@@ -31,10 +31,10 @@ description = "Lint and check the formatting of Go code."
 run = "golangci-lint run"
 
 [tasks."lint:actions"]
-description = "Lint the GitHub Actions workflows."
+description = "Lint the GitHub Actions workflows and the Dependabot configuration."
 run = [
   "actionlint",
-  "zizmor --offline --min-severity=low .github/workflows",
+  "zizmor --offline --min-severity=low .github/workflows .github/dependabot.yml",
 ]
 
 [tasks."lint:markdown"]

@@ -1,0 +1,46 @@
+# Dependency updates. Each ecosystem's updates arrive grouped into one pull
+# request a week, so they can be reviewed and merged together, and only after
+# a release has been out for a week, so that a broken or compromised release
+# is likely to be pulled before it gets here.
+#
+# Dependabot does not read mise.toml, so the tools pinned there are updated
+# by hand; see the "Tools" section of CONTRIBUTING.md.
+
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        patterns: ["*"]
+
+  # Keeps the SHA pins in the workflows and their version comments up to
+  # date.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The documentation site. A major Astro or Starlight update often needs
+  # changes to the site, so major updates arrive one per pull request and do
+  # not hold back the rest.
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      docs:
+        patterns: ["*"]
+        update-types: [minor, patch]

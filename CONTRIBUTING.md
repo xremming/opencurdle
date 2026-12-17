@@ -11,6 +11,15 @@ installed, run this in the repository:
 mise install
 ```
 
+[Dependabot](.github/dependabot.yml) opens a pull request each week for the
+Go modules, the GitHub Actions and the documentation site's npm packages. It
+does not read `mise.toml`, so update the tools there by hand: this lists the
+newer releases, and `mise upgrade --bump` writes them to `mise.toml`.
+
+```bash
+mise outdated --bump
+```
+
 ## Checks
 
 Each check is a mise task, and CI runs the same tasks:
@@ -18,7 +27,7 @@ Each check is a mise task, and CI runs the same tasks:
 | Task | What it does |
 |---|---|
 | `mise run lint:go` | golangci-lint: linters from [`.golangci.yml`](.golangci.yml), and gofumpt and goimports formatting. |
-| `mise run lint:actions` | actionlint and zizmor on the GitHub Actions workflows. |
+| `mise run lint:actions` | actionlint and zizmor on the GitHub Actions workflows, and zizmor on the Dependabot configuration. |
 | `mise run lint:markdown` | rumdl on every Markdown file, with [`.rumdl.toml`](.rumdl.toml). |
 | `mise run lint:typos` | typos on code and documentation, with [`_typos.toml`](_typos.toml) for accepted words. |
 | `mise run lint:tofu-fmt` | `tofu fmt -check` on the example's OpenTofu files. |
