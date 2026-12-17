@@ -4,9 +4,14 @@
 
 [!tool] skip 'needs OpenTofu or Terraform'
 
-# Without a lock file, a read-only init fails and writes none.
+# Without a lock file, a read-only init fails and writes none, and so does
+# the init of a plan.
 ! curdle init --backend=false --lockfile=readonly dev/app
 status 1
+! exists stacks/dev_app/.terraform.lock.hcl
+! curdle plan --lockfile=readonly dev/app
+status 1
+stdout 'Running "tofu init -input=false -lockfile=readonly" for dev/app'
 ! exists stacks/dev_app/.terraform.lock.hcl
 
 curdle providers lock
@@ -19,6 +24,7 @@ stdout 'Ran "providers lock" for 2 stack instances\.'
 tf -chdir=stacks/dev_app providers lock -platform=linux_amd64 -platform=darwin_arm64 -platform=windows_amd64
 stdout 'found no need for changes'
 curdle init --backend=false --lockfile=readonly
+curdle plan --lockfile=readonly
 
 # Lock files are not generated files, so check does not report them.
 curdle check

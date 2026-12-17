@@ -732,22 +732,30 @@ func TestInitArguments(t *testing.T) {
 		})
 	}
 
-	// The init flags are init's own: plan and apply run their init as
-	// usual.
-	h := newHarness(t, twoEnvs)
-	_, err := Run(context.Background(), h.cfg, h.instances("dev/slow"), Plan, Options{
-		Executable:   filepath.Join(h.dir, "tofu"),
-		Environ:      h.environ,
-		Stdout:       &strings.Builder{},
-		Stderr:       &strings.Builder{},
-		MigrateState: true,
-		Lockfile:     "readonly",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := h.lines(h.tofuLog); len(got) == 0 || got[0] != "dev_slow init -input=false TF_VAR_token= API_KEY=" {
-		t.Errorf("tofu calls = %v", got)
+	// The other init flags are init's own, but plan and apply keep a
+	// read-only lock file too, so that CI can check it in the same run.
+	// Providers lock exists to change it.
+	for action, want := range map[Action]string{
+		Plan:          "init -input=false -lockfile=readonly",
+		Apply:         "init -input=false -lockfile=readonly",
+		ProvidersLock: "init -input=false -backend=false",
+	} {
+		h := newHarness(t, twoEnvs)
+		_, err := Run(context.Background(), h.cfg, h.instances("dev/slow"), action, Options{
+			Executable:   filepath.Join(h.dir, "tofu"),
+			Environ:      h.environ,
+			Stdout:       &strings.Builder{},
+			Stderr:       &strings.Builder{},
+			AutoApprove:  true,
+			MigrateState: true,
+			Lockfile:     "readonly",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := h.lines(h.tofuLog); len(got) == 0 || got[0] != "dev_slow "+want+" TF_VAR_token= API_KEY=" {
+			t.Errorf("%s: tofu calls = %v", action, got)
+		}
 	}
 }
 

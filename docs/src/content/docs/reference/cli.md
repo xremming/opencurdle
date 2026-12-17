@@ -293,8 +293,9 @@ curdle graph --json | jq -r '.edges[] | select(.from == "prod/database") | .to'
 curdle init  [filters] [--with-deps] [--backend=false] [--upgrade]
              [--reconfigure | --migrate-state [--force-copy]] [--lockfile=readonly]
 curdle plan  [filters] [--with-deps] [--summary FORMAT] [--fail-on-destroy]
-             [--detailed-exitcode] [--lock-timeout DURATION]
+             [--detailed-exitcode] [--lock-timeout DURATION] [--lockfile=readonly]
 curdle apply [filters] [--with-deps] [--auto-approve] [--lock-timeout DURATION]
+             [--lockfile=readonly]
 ```
 
 These commands run OpenTofu, or Terraform with a [`terraform`
@@ -348,7 +349,9 @@ of its own.
 ### Init flags
 
 `init` takes flags of its own, which it passes to `tofu init` in every
-selected stack. `plan` and `apply` run their `init` without them.
+selected stack. `plan` and `apply` run their `init` without them, except
+for `--lockfile=readonly`, which they take too, so that CI can plan with
+the committed lock files in a single run.
 
 | Flag | Effect |
 |---|---|
@@ -622,7 +625,9 @@ curdle providers lock
 ```
 
 In CI, `curdle init --lockfile=readonly` then fails when a lock file is not
-complete for the runner's platform.
+complete for the runner's platform. So does
+`curdle plan --lockfile=readonly`, whose `init` otherwise completes the lock
+files quietly.
 
 ## explain
 

@@ -62,7 +62,8 @@ type Options struct {
 	// tool can ask before copying state.
 	MigrateState, ForceCopy bool
 
-	// Lockfile is the mode passed as -lockfile, or empty for none.
+	// Lockfile is the mode that the init of every action but providers lock
+	// passes as -lockfile, or empty for none.
 	Lockfile string
 
 	// Platforms are the platforms a providers lock run passes as -platform.
@@ -351,12 +352,16 @@ func initArgs(action Action, opts Options) []string {
 			// passing both says so in the logged command.
 			{opts.MigrateState || opts.ForceCopy, "-migrate-state"},
 			{opts.ForceCopy, "-force-copy"},
-			{opts.Lockfile != "", "-lockfile=" + opts.Lockfile},
 		} {
 			if flag.set {
 				args = append(args, flag.name)
 			}
 		}
+	}
+	// Providers lock exists to change the lock file, so a read-only one
+	// would only make it fail.
+	if action != ProvidersLock && opts.Lockfile != "" {
+		args = append(args, "-lockfile="+opts.Lockfile)
 	}
 
 	return args

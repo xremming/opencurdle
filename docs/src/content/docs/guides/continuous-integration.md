@@ -132,6 +132,12 @@ that run the stacks, such as `["linux_amd64", "darwin_arm64"]`, and run
 [`curdle providers lock`](/reference/cli/#providers-lock) after adding or
 upgrading a provider, so that the committed lock files pass this job.
 
+A job that plans should keep the lock files as committed too: `curdle plan`
+runs `tofu init` in every stack, which adds a missing provider or checksum
+to the lock file without complaint. `curdle plan --lockfile=readonly`, and
+likewise `curdle apply --lockfile=readonly`, fail instead, with no separate
+`init` run needed.
+
 ## Planning pull requests
 
 A job can post the plan of every stack as a pull request comment, with
@@ -155,11 +161,8 @@ the jobs above, it needs the backends' credentials and the secrets:
 
       - uses: jdx/mise-action@v5
 
-      - name: Install providers and modules
-        run: curdle init --lockfile=readonly --dir infra
-
       - name: Plan
-        run: curdle plan --dir infra --summary markdown --fail-on-destroy --lock-timeout 5m > plan.md
+        run: curdle plan --dir infra --lockfile=readonly --summary markdown --fail-on-destroy --lock-timeout 5m > plan.md
 
       - name: Comment the plan
         if: always()

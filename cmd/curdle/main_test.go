@@ -616,6 +616,30 @@ func TestInitFlags(t *testing.T) {
 	if want := "app init -input=false -migrate-state -force-copy -lockfile=readonly\n"; string(content) != want {
 		t.Errorf("tofu calls = %q, want %q", content, want)
 	}
+
+	// Plan and apply take --lockfile for their init, and check it as init
+	// does, along with their other flags.
+	for _, args := range [][]string{{"plan", "--lockfile=strict"}, {"apply", "--lockfile=strict"}} {
+		if code, _, stderr := runCommand(t, args...); code != 1 || !strings.Contains(stderr, `--lockfile must be readonly, but got "strict"`) {
+			t.Errorf("%q: code %d, stderr %q", args, code, stderr)
+		}
+	}
+	if code, _, stderr := runCommand(t, "plan", "--lockfile=readonly", "--lock-timeout=5x"); code != 1 || !strings.Contains(stderr, "--lock-timeout must be") {
+		t.Errorf("plan --lock-timeout=5x: code %d, stderr %q", code, stderr)
+	}
+	if err := os.Remove(log); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCommand(t, "apply", "--dir", dir, "--auto-approve", "--lockfile=readonly"); code != 0 {
+		t.Fatalf("apply: code %d, stderr %q", code, stderr)
+	}
+	content, err = os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "app init -input=false -lockfile=readonly\napp apply -input=false -auto-approve\n"; string(content) != want {
+		t.Errorf("tofu calls = %q, want %q", content, want)
+	}
 }
 
 func TestPlanDetailedExitcode(t *testing.T) {

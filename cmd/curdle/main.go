@@ -364,6 +364,9 @@ Terraform asks in every stack before copying, unless --force-copy is given.
 `+runHelp,
 		func() error {
 			ropts.NoBackend = !backend
+			if err := checkLockfile(ropts.Lockfile); err != nil {
+				return err
+			}
 			if err := checkInitFlags(ropts); err != nil {
 				return err
 			}
@@ -375,8 +378,7 @@ Terraform asks in every stack before copying, unless --force-copy is given.
 	flags.BoolVar(&ropts.Reconfigure, "reconfigure", false, "configure the backend afresh, ignoring the saved backend configuration and any existing state")
 	flags.BoolVar(&ropts.MigrateState, "migrate-state", false, "copy the existing state into a changed backend, asking in every stack first")
 	flags.BoolVar(&ropts.ForceCopy, "force-copy", false, "copy the existing state into a changed backend without asking; implies --migrate-state")
-	flags.StringVar(&ropts.Lockfile, "lockfile", "", "set the lock file `MODE`; readonly fails instead of changing .terraform.lock.hcl")
-	_ = cmd.RegisterFlagCompletionFunc("lockfile", cobra.FixedCompletions([]string{"readonly"}, cobra.ShellCompDirectiveNoFileComp))
+	addLockfileFlag(cmd, &ropts.Lockfile)
 
 	return cmd
 }
@@ -404,6 +406,9 @@ and the output of the run goes to stderr.
 			if err := checkLockTimeout(ropts.LockTimeout); err != nil {
 				return err
 			}
+			if err := checkLockfile(ropts.Lockfile); err != nil {
+				return err
+			}
 			return exitCode(runSelected(c, &sel, runner.Plan, ropts, plan))
 		})
 	cmd.Flags().StringVar(&plan.summary, "summary", "text", "print the summary as `FORMAT`: text, json or markdown (for a pull request comment)")
@@ -411,6 +416,7 @@ and the output of the run goes to stderr.
 	cmd.Flags().BoolVar(&plan.failOnDestroy, "fail-on-destroy", false, "exit with status 1 when a plan destroys or replaces a resource")
 	cmd.Flags().BoolVar(&plan.detailedExitcode, "detailed-exitcode", false, "exit with status 2 when every plan succeeded and any of them has changes")
 	addLockTimeoutFlag(cmd, &ropts.LockTimeout)
+	addLockfileFlag(cmd, &ropts.Lockfile)
 
 	return cmd
 }
@@ -428,10 +434,14 @@ order. OpenTofu or Terraform asks for approval in every stack unless
 			if err := checkLockTimeout(ropts.LockTimeout); err != nil {
 				return err
 			}
+			if err := checkLockfile(ropts.Lockfile); err != nil {
+				return err
+			}
 			return exitCode(runSelected(c, &sel, runner.Apply, ropts, planOptions{}))
 		})
 	cmd.Flags().BoolVar(&ropts.AutoApprove, "auto-approve", false, "apply without asking for approval in every stack")
 	addLockTimeoutFlag(cmd, &ropts.LockTimeout)
+	addLockfileFlag(cmd, &ropts.Lockfile)
 
 	return cmd
 }
@@ -580,13 +590,25 @@ func forceUnlockArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// addLockfileFlag adds the --lockfile flag of the init that cmd runs in
+// every stack.
+func addLockfileFlag(cmd *cobra.Command, mode *string) {
+	cmd.Flags().StringVar(mode, "lockfile", "", "set the lock file `MODE` of init; readonly fails instead of changing .terraform.lock.hcl")
+	_ = cmd.RegisterFlagCompletionFunc("lockfile", cobra.FixedCompletions([]string{"readonly"}, cobra.ShellCompDirectiveNoFileComp))
+}
+
+// checkLockfile rejects a --lockfile mode that the tools do not know.
+func checkLockfile(mode string) error {
+	if mode != "" && mode != "readonly" {
+		return fmt.Errorf("--lockfile must be readonly, but got %q", mode)
+	}
+
+	return nil
+}
+
 // checkInitFlags rejects combinations of init's flags that OpenTofu and
 // Terraform refuse, before any stack runs.
 func checkInitFlags(ropts runner.Options) error {
-	if ropts.Lockfile != "" && ropts.Lockfile != "readonly" {
-		return fmt.Errorf("--lockfile must be readonly, but got %q", ropts.Lockfile)
-	}
-
 	var backendFlags []string
 	for _, flag := range []struct {
 		name string
