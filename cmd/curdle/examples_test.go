@@ -49,7 +49,7 @@ func TestExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, orphan := range orphans {
-		t.Errorf("examples/multi-env/stacks/%s matches no stack instance; remove it", orphan)
+		t.Errorf("examples/multi-env/stacks/%s matches no stack instance; remove it", orphan.Dir)
 	}
 }
 

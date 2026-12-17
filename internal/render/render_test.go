@@ -789,13 +789,25 @@ func TestOrphans(t *testing.T) {
 	write("hand-written/config.tf.json", []byte(`{"terraform": {}}`))
 	write("not-json/config.tf.json", []byte("not json"))
 	write("dev/app/.terraform/modules/x/config.tf.json", generated)
+	// A stack that moved from dev into dev/db leaves its old files around
+	// the new folder.
+	write("dev/config.tf.json", generated)
+	write("dev/db/config.tf.json", generated)
 
-	files := []File{{Path: "dev/app/config.tf.json", Content: generated}}
+	files := []File{
+		{Path: "dev/app/config.tf.json", Content: generated},
+		{Path: "dev/db/config.tf.json", Content: generated},
+	}
 	orphans, err := Orphans(dir, files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff([]string{"dev/old", "removed_stack"}, orphans); diff != "" {
+	want := []Orphan{
+		{Dir: "dev", Stacks: []string{"dev/app", "dev/db"}},
+		{Dir: "dev/old"},
+		{Dir: "removed_stack"},
+	}
+	if diff := cmp.Diff(want, orphans); diff != "" {
 		t.Errorf("Orphans (-want +got):\n%s", diff)
 	}
 
