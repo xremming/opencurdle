@@ -63,9 +63,13 @@ stack "api" {
 		summary string
 		detail  string
 
-		// line is the line the error's subject must start on, or 0 to skip
-		// the check.
+		// line is the line the error's subject must start on.
 		line int
+
+		// others lists the summaries of the other errors the case expects,
+		// which are reported before the one checked. A case has no other
+		// errors without it, so that follow-up errors of a mistake fail.
+		others []string
 	}{
 		{
 			name: "version in a provider block",
@@ -264,10 +268,11 @@ stack "api" {
 			line:    2,
 		},
 		{
-			name:   "reference in a terraform block",
-			src:    "locals {\n  v = \"1.9\"\n}\nterraform {\n  version = local.v\n}",
-			detail: "the terraform block",
-			line:   5,
+			name:    "reference in a terraform block",
+			src:     "locals {\n  v = \"1.9\"\n}\nterraform {\n  version = local.v\n}",
+			summary: "Reference not allowed here",
+			detail:  "local cannot be referenced in the terraform block.",
+			line:    5,
 		},
 		{
 			name:    "null value for a non-nullable variable",
@@ -359,7 +364,9 @@ stack "app" {
   }
 }`,
 			summary: "Invalid provider address",
+			detail:  `"aws.a.b" is not a provider address.`,
 			line:    13,
+			others:  []string{"Invalid stack folder"},
 		},
 		{
 			name: "two versions of a provider in one stack",
@@ -396,6 +403,8 @@ stack "app" {
   source = "hashicorp/aws"
 }`,
 			summary: "Missing required argument",
+			detail:  `The argument "version" is required`,
+			line:    1,
 		},
 		{
 			name: "provider where a required provider is expected",
@@ -497,6 +506,8 @@ env "dev" {}`,
 			name:    "invalid env name",
 			src:     `env "my env" {}`,
 			summary: "Invalid env name",
+			detail:  `"my env" is not a valid env name.`,
+			line:    1,
 		},
 		{
 			name: "env order cycle",
@@ -504,11 +515,14 @@ env "dev" {}`,
 env "b" { after = [envs.a] }`,
 			summary: "Cycle in env order",
 			detail:  "a → b → a",
+			line:    1,
 		},
 		{
 			name:    "env after itself",
 			src:     `env "a" { after = [envs.a] }`,
 			summary: "Env ordered after itself",
+			detail:  `The env "a" cannot list itself in after.`,
+			line:    1,
 		},
 		{
 			name: "local value cycle",
@@ -518,6 +532,7 @@ env "b" { after = [envs.a] }`,
 }`,
 			summary: "Cycle in local values",
 			detail:  "a → b → a",
+			line:    2,
 		},
 		{
 			name: "undeclared local",
@@ -534,6 +549,7 @@ env "b" { after = [envs.a] }`,
 }`,
 			summary: "Reference not allowed here",
 			detail:  "env cannot be referenced in local values",
+			line:    2,
 		},
 		{
 			name:    "var copied from OpenTofu",
@@ -586,6 +602,7 @@ stack "app" {
 }`,
 			summary: "Reference not allowed here",
 			detail:  "stack.labels cannot be referenced in labels",
+			line:    5,
 		},
 		{
 			name: "secret outside provider configuration",
@@ -613,6 +630,8 @@ stack "app" {
   needs = [stacks.missing]
 }`,
 			summary: "Unsupported attribute",
+			detail:  `This object does not have an attribute named "missing".`,
+			line:    4,
 		},
 		{
 			name: "needs wrong kind",
@@ -623,6 +642,7 @@ stack "app" {
 }`,
 			summary: "Invalid reference",
 			detail:  "but got a reference to an env",
+			line:    4,
 		},
 		{
 			name: "needs itself",
@@ -632,12 +652,16 @@ stack "app" {
   needs = [stack]
 }`,
 			summary: "Stack depends on itself",
+			detail:  "The stack instance dev/app cannot list itself in needs.",
+			line:    4,
 		},
 		{
 			name: "stack without envs",
 			src: `stack "app" {
 }`,
 			summary: "Missing required argument",
+			detail:  `The argument "envs" is required`,
+			line:    1,
 		},
 		{
 			name: "stack with empty envs",
@@ -646,6 +670,7 @@ stack "app" {
 }`,
 			summary: "Invalid value",
 			detail:  "at least one env",
+			line:    2,
 		},
 		{
 			name: "duplicate stack folder",
@@ -694,6 +719,8 @@ stack "app" {
   dir  = "../elsewhere"
 }`,
 			summary: "Invalid stack folder",
+			detail:  `The folder "../elsewhere" must be a relative path inside the stacks folder.`,
+			line:    4,
 		},
 		{
 			name: "stacks folder as a stack folder",
@@ -796,6 +823,8 @@ stack "inner" {
   path = "x.yaml"
 }`,
 			summary: "Unsupported data source type",
+			detail:  `The data source type "yaml" is not supported.`,
+			line:    1,
 		},
 		{
 			name: "missing data file",
@@ -803,6 +832,8 @@ stack "inner" {
   path = "missing.json"
 }`,
 			summary: "Failed to read data source",
+			detail:  "missing.json",
+			line:    2,
 		},
 		{
 			name: "absolute data source path",
@@ -837,6 +868,8 @@ stack "app" {
   version = "1.0"
 }`,
 			summary: "Missing required argument",
+			detail:  `The argument "source" is required`,
+			line:    1,
 		},
 		{
 			name: "undeclared provider reference",
@@ -846,6 +879,8 @@ stack "app" {
   providers = [provider.google]
 }`,
 			summary: "Unsupported attribute",
+			detail:  `This object does not have an attribute named "google".`,
+			line:    4,
 		},
 		{
 			name: "app without source",
@@ -855,6 +890,8 @@ stack "app" {
   app {}
 }`,
 			summary: "Missing required argument",
+			detail:  `The argument "source" is required`,
+			line:    4,
 		},
 		{
 			name: "non-string label",
@@ -866,6 +903,8 @@ stack "app" {
   }
 }`,
 			summary: "Invalid label value",
+			detail:  `The label "count" must be a known string, but it is number.`,
+			line:    5,
 		},
 		{
 			name: "hand-built env reference in envs",
@@ -874,6 +913,7 @@ stack "app" {
 }`,
 			summary: "Reference to undeclared env",
 			detail:  "ghost",
+			line:    2,
 		},
 		{
 			name: "hand-built env reference in after",
@@ -882,6 +922,7 @@ stack "app" {
 }`,
 			summary: "Reference to undeclared env",
 			detail:  "ghost",
+			line:    2,
 		},
 		{
 			name: "hand-built secret source reference",
@@ -890,6 +931,8 @@ stack "app" {
   key    = "TOKEN"
 }`,
 			summary: "Reference to undeclared secret source",
+			detail:  `No secret source named "ghost" has been declared.`,
+			line:    2,
 		},
 		{
 			name: "unused secret with an undeclared source",
@@ -917,6 +960,8 @@ secret "unused" {
   b = local.a
 }`,
 			summary: "Cycle in local values",
+			detail:  "a → b → a",
+			line:    2,
 		},
 		{
 			name: "non-string label in a lower layer",
@@ -1078,13 +1123,12 @@ stack "app" {
 stack "app" {
   envs = [envs.dev]
   app {
-    source  = "./app"
+    source  = "acme/vendor/null"
     version = "1.0.0"
   }
   override "dev" {
     app {
       unset = [
-        "debug",
         "version",
       ]
     }
@@ -1092,7 +1136,7 @@ stack "app" {
 }`,
 			summary: "Invalid unset",
 			detail:  `"version" is a setting of the app itself, not a module argument or an output, so it cannot be unset.`,
-			line:    12,
+			line:    11,
 		},
 		{
 			name: "unsupported block in app",
@@ -1145,6 +1189,8 @@ stack "app" {
   }
 }`,
 			summary: "Missing required argument",
+			detail:  `The argument "value" is required`,
+			line:    4,
 		},
 		{
 			name: "reserved secret name",
@@ -1269,18 +1315,25 @@ stack "app" {
 				t.Errorf("expected no config when there are errors")
 			}
 
+			// A mistake is reported once, without follow-up errors.
+			var errs hcl.Diagnostics
 			for _, diag := range diags {
-				if diag.Severity != hcl.DiagError || !strings.Contains(diag.Summary, tt.summary) || !strings.Contains(diag.Detail, tt.detail) {
-					continue
+				if diag.Severity == hcl.DiagError {
+					errs = append(errs, diag)
 				}
-				if tt.line != 0 && (diag.Subject == nil || diag.Subject.Start.Line != tt.line) {
-					continue
-				}
-				return
 			}
-
-			t.Errorf("no error with summary %q, detail containing %q and line %d among:\n%s",
-				tt.summary, tt.detail, tt.line, formatDiags(loader, diags))
+			var summaries []string
+			for _, diag := range errs {
+				summaries = append(summaries, diag.Summary)
+			}
+			if !slices.Equal(summaries, append(slices.Clone(tt.others), tt.summary)) {
+				t.Fatalf("want the errors %q, got:\n%s", append(tt.others, tt.summary), formatDiags(loader, diags))
+			}
+			diag := errs[len(errs)-1]
+			if !strings.Contains(diag.Detail, tt.detail) || diag.Subject == nil || diag.Subject.Start.Line != tt.line {
+				t.Errorf("want the error %q with detail containing %q on line %d, got:\n%s",
+					tt.summary, tt.detail, tt.line, formatDiags(loader, diags))
+			}
 		})
 	}
 }
