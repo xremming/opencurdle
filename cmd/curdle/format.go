@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -21,22 +22,29 @@ func formatCommand(c *cli, checkOnly bool) int {
 	loader := config.NewLoader()
 	files := map[string]*hcl.File{}
 	diagWriter := c.diagnosticWriter(func() map[string]*hcl.File { return files })
+	// Failures are diagnostics too, so that tools that read --diagnostics
+	// see every one of them in the format they read.
+	failed := false
+	report := func(diags hcl.Diagnostics) {
+		if err := diagWriter.write(diags); err != nil {
+			fmt.Fprintf(c.stderr, "Failed to write diagnostics: %s.\n", err)
+		}
+		failed = failed || diags.HasErrors()
+	}
 
 	dir, diags := configDir(loader, c.dir)
+	report(diags)
 	if diags.HasErrors() {
-		_ = diagWriter.write(diags)
 		return 1
 	}
-	_ = diagWriter.write(diags)
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		fmt.Fprintf(c.stderr, "Failed to read %s: %s.\n", dir, err)
+		report(fileError("read", "configuration directory", dir, err))
 		return 1
 	}
 
 	var unformatted []string
-	failed := false
 	for _, entry := range entries {
 		// Only the files the loader reads are formatted, so other tools'
 		// files, such as .tflint.hcl, are left alone.
@@ -46,8 +54,7 @@ func formatCommand(c *cli, checkOnly bool) int {
 		name := filepath.Join(dir, entry.Name())
 		src, err := os.ReadFile(name)
 		if err != nil {
-			fmt.Fprintf(c.stderr, "Failed to read %s: %s.\n", name, err)
-			failed = true
+			report(fileError("read", "configuration file", name, err))
 			continue
 		}
 
@@ -56,8 +63,7 @@ func formatCommand(c *cli, checkOnly bool) int {
 		file, diags := hclsyntax.ParseConfig(src, name, hcl.Pos{Line: 1, Column: 1})
 		files[name] = file
 		if diags.HasErrors() {
-			_ = diagWriter.write(diags)
-			failed = true
+			report(diags)
 			continue
 		}
 
@@ -75,19 +81,31 @@ func formatCommand(c *cli, checkOnly bool) int {
 		}
 		info, err := entry.Info()
 		if err != nil {
-			fmt.Fprintf(c.stderr, "Failed to read %s: %s.\n", name, err)
-			failed = true
+			report(fileError("read", "configuration file", name, err))
 			continue
 		}
 		if err := os.WriteFile(name, formatted, info.Mode().Perm()); err != nil {
-			fmt.Fprintf(c.stderr, "Failed to write %s: %s.\n", name, err)
-			failed = true
+			report(fileError("write", "configuration file", name, err))
 			continue
 		}
 		fmt.Fprintf(c.stdout, "Formatted %s.\n", name)
 	}
 
 	if checkOnly && len(unformatted) > 0 {
+		// Tools get a diagnostic for each file, which GitHub shows on its
+		// first unformatted line, while people get the summary.
+		if c.diagnostics != "text" {
+			for _, name := range unformatted {
+				report(hcl.Diagnostics{{
+					Severity: hcl.DiagError,
+					Summary:  "File is not formatted",
+					Detail:   `Run "curdle fmt" to format it.`,
+					Subject:  firstChange(name, files[name].Bytes, hclwrite.Format(files[name].Bytes)).Ptr(),
+				}})
+			}
+			return 1
+		}
+
 		verb, pronoun := "are", "them"
 		if len(unformatted) == 1 {
 			verb, pronoun = "is", "it"
@@ -101,6 +119,32 @@ func formatCommand(c *cli, checkOnly bool) int {
 	}
 
 	return 0
+}
+
+// fileError returns the diagnostic for a file or folder that could not be
+// read or written, worded as the loader words its own: action is "read" or
+// "write", and what is "configuration file" or "configuration directory".
+func fileError(action, what, name string, err error) hcl.Diagnostics {
+	return hcl.Diagnostics{{
+		Severity: hcl.DiagError,
+		Summary:  fmt.Sprintf("Failed to %s %s", action, what),
+		Detail:   fmt.Sprintf("Could not %s %s: %s.", action, name, err),
+	}}
+}
+
+// firstChange returns the range of the first line of src that formatting
+// changes.
+func firstChange(name string, src, formatted []byte) hcl.Range {
+	pos := hcl.Pos{Line: 1, Column: 1}
+	for i := 0; i < len(src) && i < len(formatted) && src[i] == formatted[i]; i++ {
+		if src[i] == '\n' {
+			pos = hcl.Pos{Line: pos.Line + 1, Column: 1, Byte: i + 1}
+		}
+	}
+	line, _, _ := bytes.Cut(src[pos.Byte:], []byte("\n"))
+	end := hcl.Pos{Line: pos.Line, Column: 1 + utf8.RuneCount(line), Byte: pos.Byte + len(line)}
+
+	return hcl.Range{Filename: name, Start: pos, End: end}
 }
 
 // validate loads the configuration, builds the dependency graph and renders

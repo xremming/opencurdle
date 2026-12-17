@@ -191,7 +191,11 @@ indentation and aligned `=` signs. Files with syntax errors are reported and
 left alone, and so are dotfiles such as `.tflint.hcl`.
 
 With `--check`, nothing is written. Every file that is not formatted is
-printed with a diff, and the exit status is 1 if there are any.
+printed with a diff, and the exit status is 1 if there are any. With
+`--diagnostics` other than `text`, each such file is also reported as a "File
+is not formatted" error on its first unformatted line, so that it shows up as
+an annotation in CI. Files that cannot be read or written are reported as
+diagnostics in every format.
 
 ## list
 

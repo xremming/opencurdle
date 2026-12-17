@@ -59,7 +59,7 @@ jobs:
         run: curdle validate --dir infra --diagnostics github
 
       - name: Check the formatting of the configuration
-        run: curdle fmt --check --dir infra
+        run: curdle fmt --check --dir infra --diagnostics github
 
       - name: Check the generated stack folders
         run: curdle check --dir infra
@@ -71,7 +71,8 @@ it, so that a new release cannot change the generated files unexpectedly.
 `check` fails on the same configuration errors as `validate`, but only
 `validate` can report them with `--diagnostics`. With `--diagnostics github`,
 configuration errors appear as annotations on the lines of the pull request
-that caused them; see [Diagnostics](/reference/cli/#diagnostics).
+that caused them, and `fmt --check` annotates every file that is not
+formatted; see [Diagnostics](/reference/cli/#diagnostics).
 
 ## Installing providers for static checks
 

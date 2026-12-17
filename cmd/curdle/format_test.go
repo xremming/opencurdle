@@ -60,6 +60,39 @@ func TestFormat(t *testing.T) {
 	}
 }
 
+// TestFormatDiagnostics checks that fmt reports unformatted files and
+// failures in the format chosen with --diagnostics.
+func TestFormatDiagnostics(t *testing.T) {
+	dir := writeConfig(t, map[string]string{"curdle.hcl": "env \"dev\" {}\nstack \"api\" {\n  envs = [envs.dev]\n  dir = \"api\"\n}\n"})
+	file := filepath.Join(dir, "curdle.hcl")
+
+	tests := []struct {
+		format, stdout, stderr string
+	}{
+		{format: "compact", stderr: file + ":4:1: error: File is not formatted: Run \"curdle fmt\" to format it.\n"},
+		{format: "json", stderr: `{"severity":"error","summary":"File is not formatted","detail":"Run \"curdle fmt\" to format it.",` +
+			`"range":{"filename":"` + file + `","start":{"line":4,"column":1,"byte":47},"end":{"line":4,"column":14,"byte":60}}}` + "\n"},
+		{format: "github", stdout: "::error file=" + githubProperty(file) + ",line=4,col=1,endLine=4,endColumn=14,title=File is not formatted::Run \"curdle fmt\" to format it.\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.format, func(t *testing.T) {
+			code, stdout, stderr := runCommand(t, "fmt", "--check", "--dir", dir, "--diagnostics", tt.format)
+			// The diff is printed before any workflow command.
+			_, stdout, _ = strings.Cut(stdout, "\n\n")
+			if code != 1 || stdout != tt.stdout || stderr != tt.stderr {
+				t.Errorf("code %d\nstdout %q\nwant   %q\nstderr %q\nwant   %q", code, stdout, tt.stdout, stderr, tt.stderr)
+			}
+		})
+	}
+
+	missing := filepath.Join(dir, "missing")
+	code, _, stderr := runCommand(t, "fmt", "--dir", missing, "--diagnostics", "json")
+	want := `{"severity":"error","summary":"Failed to read configuration directory","detail":"Could not read ` + missing + `: open ` + missing + `: no such file or directory."}` + "\n"
+	if code != 1 || stderr != want {
+		t.Errorf("fmt of a missing folder: code %d\nstderr %q\nwant   %q", code, stderr, want)
+	}
+}
+
 func TestFormatLeavesSyntaxErrorsAlone(t *testing.T) {
 	broken := "stack \"api\" {\n  envs = [\n"
 	dir := writeConfig(t, map[string]string{"curdle.hcl": broken})
