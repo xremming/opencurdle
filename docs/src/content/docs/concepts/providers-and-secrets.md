@@ -351,6 +351,8 @@ Which secrets are read depends on the command:
 | `plan`, `apply` | Every secret the selected instances use. |
 | `init` | Only the secrets of `environment` blocks, which can carry backend credentials or registry tokens. `tofu init` never configures providers, so their secrets are not needed. |
 | `init --backend=false` | None. Environment variables that use secrets are not set, and a note names them. |
+| `force-unlock` | Only the secrets of `environment` blocks, as for `init`, since releasing a lock needs the backend's credentials. |
+| `providers lock` | None, as for `init --backend=false`. |
 | Every other command | None. |
 
 Values already in your environment win, which is how CI passes its own

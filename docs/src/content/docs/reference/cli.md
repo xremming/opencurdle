@@ -751,7 +751,7 @@ shown as it is.
 | Variable | Used by | Description |
 |---|---|---|
 | `CURDLE_DIR` | every command | The configuration folder, when `--dir` is not given. See [Finding the configuration](#finding-the-configuration). |
-| `CURDLE_TOFU` | `init`, `plan`, `apply` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
-| `CURDLE_TERRAFORM` | `init`, `plan`, `apply` | The Terraform executable, used instead with a [`terraform` block](/reference/configuration/#terraform). |
-| `TF_PLUGIN_CACHE_DIR` | `init`, `plan`, `apply` | When set, even to an empty value, OpenTofu uses it and OpenCurdle does not set up its [provider plugin cache](#provider-plugin-cache). |
-| `TF_VAR_<secret>` | `init`, `plan`, `apply` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |
+| `CURDLE_TOFU` | `init`, `plan`, `apply`, `force-unlock`, `providers lock` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
+| `CURDLE_TERRAFORM` | `init`, `plan`, `apply`, `force-unlock`, `providers lock` | The Terraform executable, used instead with a [`terraform` block](/reference/configuration/#terraform). |
+| `TF_PLUGIN_CACHE_DIR` | `init`, `plan`, `apply`, `force-unlock`, `providers lock` | When set, even to an empty value, OpenTofu uses it and OpenCurdle does not set up its [provider plugin cache](#provider-plugin-cache). |
+| `TF_VAR_<secret>` | `init`, `plan`, `apply`, `force-unlock` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |
