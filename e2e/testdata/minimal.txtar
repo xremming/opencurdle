@@ -19,9 +19,11 @@ cmp stdout want/list.txt
 curdle fmt --check
 ! stdout .
 
-# Empty lists in inspect's JSON are [], never null.
+# Empty lists in inspect's JSON are [], never null. An instance names its
+# stack as every other JSON output does.
 curdle inspect
 stdout '"needs": \[\]'
+stdout '"stack": "hello"'
 ! stdout 'null'
 
 # Generating again changes nothing.

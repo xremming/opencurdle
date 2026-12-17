@@ -169,7 +169,7 @@ variable "replicas"
   value = 3  env "prod" (curdle.hcl:9), replaces defaults (curdle.hcl:23)
 -- want/dev-web-bucket.json --
 {
-  "instance": "dev/web",
+  "id": "dev/web",
   "settings": [
     {
       "path": [

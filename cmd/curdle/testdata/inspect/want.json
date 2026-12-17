@@ -27,7 +27,6 @@
       "id": "dev/database",
       "include_with_dependents": false,
       "labels": {},
-      "name": "database",
       "needs": [],
       "parallelism": true,
       "params": {},
@@ -35,6 +34,7 @@
       "reads": [],
       "required_providers": [],
       "secrets": [],
+      "stack": "database",
       "variables": {}
     },
     {
@@ -79,7 +79,6 @@
       "labels": {
         "team": "api"
       },
-      "name": "api",
       "needs": [
         "dev/database"
       ],
@@ -173,6 +172,7 @@
           "source": "vault"
         }
       ],
+      "stack": "api",
       "variables": {
         "password": {
           "nullable": false,

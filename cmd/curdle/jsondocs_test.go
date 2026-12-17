@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/xremming/opencurdle/internal/config"
+	"github.com/xremming/opencurdle/internal/runner"
 )
 
 // The JSON outputs are a documented contract, so every field they print must
@@ -33,18 +35,23 @@ func cliSection(t *testing.T, heading string) string {
 	return section
 }
 
-// jsonContract returns the part of the JSON output section that documents
-// one output, under a "### " heading.
+// jsonContract returns the parts of the JSON output section that document
+// one output: its own, under a "### " heading, and the fields that every
+// output shares.
 func jsonContract(t *testing.T, heading string) string {
 	t.Helper()
 
-	_, section, found := strings.Cut(cliSection(t, "JSON output"), "\n### "+heading+"\n")
-	if !found {
-		t.Fatalf("the JSON output section has no %q heading", heading)
+	var parts []string
+	for _, h := range []string{"Stack instance fields", heading} {
+		_, section, found := strings.Cut(cliSection(t, "JSON output"), "\n### "+h+"\n")
+		if !found {
+			t.Fatalf("the JSON output section has no %q heading", h)
+		}
+		section, _, _ = strings.Cut(section, "\n### ")
+		parts = append(parts, section)
 	}
-	section, _, _ = strings.Cut(section, "\n### ")
 
-	return section
+	return strings.Join(parts, "\n")
 }
 
 // collectKeys adds the keys of every object in value to keys, under the name
@@ -219,4 +226,84 @@ func TestPlanSummaryFieldsAreDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDocumented(t, jsonContract(t, "Output of plan"), b.String())
+}
+
+// instanceFields are the fields that describe a stack instance alike in
+// every JSON output, so that a script can join the outputs on them.
+var instanceFields = []string{"id", "env", "stack", "needs"}
+
+// TestJSONOutputsDescribeInstancesAlike checks that every output that has a
+// field of a stack instance gives it the same value as inspect does.
+func TestJSONOutputsDescribeInstancesAlike(t *testing.T) {
+	run := func(args ...string) any {
+		t.Helper()
+		code, stdout, stderr := runCommand(t, append(args, "--dir", exampleDir)...)
+		if code != 0 {
+			t.Fatalf("%q: code %d, stderr %q", args, code, stderr)
+		}
+		var value any
+		if err := json.Unmarshal([]byte(stdout), &value); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return value
+	}
+
+	want := map[string]map[string]any{}
+	for _, inst := range run("inspect").(map[string]any)["instances"].([]any) {
+		inst := inst.(map[string]any)
+		want[inst["id"].(string)] = inst
+	}
+
+	cfg := loadConfig(t, exampleDir)
+	var results []*runner.PlanResult
+	for _, inst := range cfg.Instances {
+		results = append(results, &runner.PlanResult{Instance: inst, Status: runner.Planned})
+	}
+	var summary strings.Builder
+	if err := writeJSON(&summary, planSummary(cfg, results)); err != nil {
+		t.Fatal(err)
+	}
+	var plan any
+	if err := json.Unmarshal([]byte(summary.String()), &plan); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each output must have every field in instanceFields but the ones it
+	// leaves out by design, so that a renamed field fails the test rather
+	// than being skipped as missing.
+	outputs := []struct {
+		name    string
+		entries []any
+		without []string
+	}{
+		{"list --json", run("list", "--json").([]any), nil},
+		// The graph has every dependency in its edges rather than needs.
+		{"graph --json", run("graph", "--json").(map[string]any)["nodes"].([]any), []string{"needs"}},
+		{"plan --summary json", plan.(map[string]any)["instances"].([]any), []string{"needs"}},
+		// explain describes one instance, named by its ID.
+		{"explain --json", []any{run("explain", "--json", "prod/api")}, []string{"env", "stack", "needs"}},
+	}
+	for _, out := range outputs {
+		for _, entry := range out.entries {
+			entry := entry.(map[string]any)
+			id, _ := entry["id"].(string)
+			inst := want[id]
+			if inst == nil {
+				t.Errorf("%s has an instance %v that inspect does not", out.name, entry["id"])
+				continue
+			}
+			for _, field := range instanceFields {
+				got, ok := entry[field]
+				if !ok {
+					if !slices.Contains(out.without, field) {
+						t.Errorf("%s gives %s no %s", out.name, id, field)
+					}
+					continue
+				}
+				if !reflect.DeepEqual(got, inst[field]) {
+					t.Errorf("%s gives %s the %s %v, but inspect %v", out.name, id, field, got, inst[field])
+				}
+			}
+		}
+	}
 }

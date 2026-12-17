@@ -741,6 +741,17 @@ contract, documented field by field below:
 - Errors still go to stderr as diagnostics, and the exit status is the same
   as without `--json`, so nothing but the JSON reaches stdout.
 
+### Stack instance fields
+
+Every output that describes a stack instance names the same things alike:
+
+| Field | Meaning |
+|---|---|
+| `id` | The instance ID, `<env>/<stack>`. |
+| `env` | The ID of the instance's env. |
+| `stack` | The name of the instance's stack. |
+| `needs` | The IDs of the instances in the instance's `needs`. Env order is not included; `graph --json` has every dependency in its `edges`. |
+
 ### Output of list
 
 `list --json` prints an array of the selected instances, in run order:
@@ -760,10 +771,9 @@ contract, documented field by field below:
 
 | Field | Meaning |
 |---|---|
-| `id`, `env`, `stack` | The instance ID, its env and its stack. |
+| `id`, `env`, `stack`, `needs` | As in [Stack instance fields](#stack-instance-fields). |
 | `dir` | The instance's folder, relative to the working folder, so that it can be passed straight to `cd` or `tofu -chdir`. |
 | `selected` | `false` for an instance that only runs as a dependency of a selected one, through `include_with_dependents` or `--with-deps`. Without filters, every instance is selected. |
-| `needs` | The instances listed in the instance's `needs`. Env order is not included; `graph --json` has every dependency. |
 
 ### Output of graph
 
@@ -814,7 +824,7 @@ instance in `instances`, in run order:
 
 ### Output of explain
 
-`explain --json` prints an object with the `instance` ID and its `settings`.
+`explain --json` prints an object with the instance's `id` and its `settings`.
 Each setting has its `path` as a list of parts, such as `["labels", "team"]`,
 its `value` when the instance keeps one, a `definition` with the `layer`, the
 source `range` and the `expression` as written, and the `replaced`
@@ -838,9 +848,9 @@ Each instance has:
 
 | Field | Meaning |
 |---|---|
-| `id`, `env`, `name` | The instance ID, its env and its stack. |
+| `id`, `env`, `stack`, `needs` | As in [Stack instance fields](#stack-instance-fields). |
 | `dir` | The folder inside the stacks folder. |
-| `needs`, `reads` | The instances in `needs`, and those whose outputs it reads. |
+| `reads` | The instances whose outputs it reads. |
 | `parallelism`, `include_with_dependents` | The settings of the same name. |
 | `params`, `labels`, `environment` | Maps of the merged blocks of the same name. |
 | `variables` | Every root module variable by name, with its `value`, its `type`, `description` and `sensitive` when set, and `"nullable": false` when it is not nullable. |

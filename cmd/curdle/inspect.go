@@ -34,7 +34,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 		out := map[string]any{
 			"id":                      inst.ID,
 			"env":                     inst.Env,
-			"name":                    inst.Name,
+			"stack":                   inst.Name,
 			"dir":                     inst.Dir,
 			"needs":                   orEmpty(inst.Needs),
 			"reads":                   reads(inst),

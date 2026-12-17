@@ -274,7 +274,7 @@ func joinWords(items []string) string {
 }
 
 type explainJSON struct {
-	Instance string        `json:"instance"`
+	ID       string        `json:"id"`
 	Settings []settingJSON `json:"settings"`
 }
 
@@ -297,7 +297,7 @@ type definitionJSON struct {
 }
 
 func writeExplainJSON(w io.Writer, inst *config.Instance, settings []*config.Setting, files map[string]*hcl.File) error {
-	out := explainJSON{Instance: inst.ID, Settings: []settingJSON{}}
+	out := explainJSON{ID: inst.ID, Settings: []settingJSON{}}
 	for _, s := range settings {
 		entry := settingJSON{Path: s.Path, Block: s.Block, Definition: definitionJSONOf(s.Definition, files)}
 		if plain, ok := settingValue(inst, s); ok {

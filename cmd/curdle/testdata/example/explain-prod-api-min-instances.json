@@ -1,5 +1,5 @@
 {
-  "instance": "prod/api",
+  "id": "prod/api",
   "settings": [
     {
       "path": [
