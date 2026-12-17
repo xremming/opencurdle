@@ -61,14 +61,27 @@ diff:
 go run ./cmd/curdle generate --dir examples/multi-env
 ```
 
-The output of `curdle list`, `graph` and `explain` for the example, and the
-plan summaries of a made-up run, are compared with the files in
-[`cmd/curdle/testdata`](cmd/curdle/testdata). After an intended change to
-them, or to the example's configuration, rewrite them and review the diff:
+Two more sets of golden files are rewritten by the tests themselves:
+
+- The output of `curdle list`, `graph` and `explain` for the example, and the
+  plan summaries of a made-up run, in
+  [`cmd/curdle/testdata`](cmd/curdle/testdata).
+- The files generated for the configuration in
+  [`internal/config/testdata/acme`](internal/config/testdata/acme), the
+  fixture that many unit tests load, in
+  [`internal/render/testdata/golden`](internal/render/testdata/golden).
+
+After an intended change to the output, or to either configuration, rewrite
+them and review the diff:
 
 ```bash
-go test ./cmd/curdle -update
+go test ./cmd/curdle ./internal/render -update
 ```
+
+The list of functions in the
+[expressions reference](docs/src/content/docs/reference/expressions.md) is
+checked against the functions that expressions can call, so a function added
+or removed needs a change to it too.
 
 ## End-to-end tests
 

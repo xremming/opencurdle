@@ -1,8 +1,15 @@
 package config
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -97,5 +104,37 @@ func TestCoalesceWithoutArguments(t *testing.T) {
 	_, diags = expr.Value(&hcl.EvalContext{Functions: functions()})
 	if !diags.HasErrors() || !strings.Contains(diags.Error(), "at least one argument is required") {
 		t.Errorf("want an error that asks for an argument, got %v", diags)
+	}
+}
+
+// TestDocumentedFunctions checks that the list of functions in the
+// expressions reference names exactly the functions that expressions can
+// call, since nothing else would notice when one is added or removed.
+func TestDocumentedFunctions(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "src", "content", "docs", "reference", "expressions.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The list is the paragraph after the one that introduces it.
+	const intro = "These functions are available"
+	_, rest, ok := strings.Cut(string(doc), intro)
+	if !ok {
+		t.Fatalf("expressions.md has no paragraph starting with %q", intro)
+	}
+	paragraphs := strings.Split(rest, "\n\n")
+	if len(paragraphs) < 2 {
+		t.Fatalf("expressions.md has no list after %q", intro)
+	}
+
+	var documented []string
+	for _, m := range regexp.MustCompile("`([a-z0-9_]+)`").FindAllStringSubmatch(paragraphs[1], -1) {
+		documented = append(documented, m[1])
+	}
+	slices.Sort(documented)
+
+	available := slices.Sorted(maps.Keys(functions()))
+	if diff := cmp.Diff(available, documented); diff != "" {
+		t.Errorf("functions listed in expressions.md (-available +documented):\n%s", diff)
 	}
 }
