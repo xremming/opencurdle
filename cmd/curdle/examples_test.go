@@ -59,13 +59,15 @@ func TestExampleOrder(t *testing.T) {
 		t.Fatalf("list failed: %s", stderr)
 	}
 
-	// Layer by layer: shared infrastructure and stacks without dependencies
-	// first, then each deployment env after the one before it.
+	// Layer by layer: the projects stack first, since everything else runs
+	// in the projects it creates, then the rest of the shared
+	// infrastructure, and then each deployment env after the one before it.
 	want := []string{
-		"global/dns", "global/projects", "local/identity",
-		"backups/backup-storage", "dev/network", "local/identity-config", "tools/ci-runners", "tools/monitoring",
-		"dev/database", "local/api",
-		"dev/identity",
+		"global/projects",
+		"global/dns",
+		"backups/backup-storage", "dev/network", "local/identity", "tools/ci-runners", "tools/monitoring",
+		"dev/database", "local/identity-config",
+		"dev/identity", "local/api",
 		"dev/identity-config",
 		"dev/api",
 		"staging/network",
@@ -83,11 +85,14 @@ func TestExampleOrder(t *testing.T) {
 		t.Errorf("run order (-want +got):\n%s", diff)
 	}
 
-	// Planning one prod stack pulls in the projects stack through the env
-	// order, because it sets include_with_dependents.
-	code, stdout, _ = runCommand(t, "list", "--dir", exampleDir, "prod/api")
-	if code != 0 || stdout != "global/projects\nprod/api\n" {
-		t.Errorf("list prod/api: code %d, stdout %q", code, stdout)
+	// Planning one stack pulls in the projects stack, because it sets
+	// include_with_dependents: through the env order for other envs, and
+	// through needs for global/dns.
+	for _, id := range []string{"prod/api", "local/identity", "global/dns"} {
+		code, stdout, _ = runCommand(t, "list", "--dir", exampleDir, id)
+		if code != 0 || stdout != "global/projects\n"+id+"\n" {
+			t.Errorf("list %s: code %d, stdout %q", id, code, stdout)
+		}
 	}
 }
 

@@ -19,8 +19,8 @@ digraph curdle {
 
   subgraph "cluster_global" {
     label="global";
-    "global/dns" [color=grey, fontcolor=grey];
     "global/projects" [peripheries=2, style="filled,dashed", fillcolor="#eef4fa"];
+    "global/dns" [color=grey, fontcolor=grey];
   }
 
   subgraph "cluster_local" {
@@ -54,11 +54,12 @@ digraph curdle {
     "tools/monitoring" [color=grey, fontcolor=grey];
   }
 
-  "local/identity" -> "local/identity-config";
+  "global/projects" -> "global/dns";
   "dev/network" -> "dev/database";
+  "local/identity" -> "local/identity-config";
+  "dev/database" -> "dev/identity";
   "global/dns" -> "local/api";
   "local/identity-config" -> "local/api";
-  "dev/database" -> "dev/identity";
   "dev/identity" -> "dev/identity-config";
   "dev/database" -> "dev/api";
   "dev/identity-config" -> "dev/api";
@@ -76,8 +77,9 @@ digraph curdle {
   "prod/database" -> "prod/api";
   "prod/identity-config" -> "prod/api";
   "dev/network" -> "staging/network" [ltail="cluster_dev", lhead="cluster_staging", style=dashed];
-  "global/dns" -> "backups/backup-storage" [ltail="cluster_global", lhead="cluster_backups", style=dashed];
-  "global/dns" -> "dev/network" [ltail="cluster_global", lhead="cluster_dev", style=dashed];
-  "global/dns" -> "tools/ci-runners" [ltail="cluster_global", lhead="cluster_tools", style=dashed];
+  "global/projects" -> "backups/backup-storage" [ltail="cluster_global", lhead="cluster_backups", style=dashed];
+  "global/projects" -> "dev/network" [ltail="cluster_global", lhead="cluster_dev", style=dashed];
+  "global/projects" -> "local/identity" [ltail="cluster_global", lhead="cluster_local", style=dashed];
+  "global/projects" -> "tools/ci-runners" [ltail="cluster_global", lhead="cluster_tools", style=dashed];
   "staging/network" -> "prod/network" [ltail="cluster_staging", lhead="cluster_prod", style=dashed];
 }

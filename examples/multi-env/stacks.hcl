@@ -20,8 +20,11 @@ stack "projects" {
   }
 }
 
+# Env order runs the projects stack before the stacks of every other env, but
+# within global, dns has to list it in needs.
 stack "dns" {
   envs      = [envs.global]
+  needs     = [stacks.projects]
   providers = [provider.google, provider.cloudflare]
 
   environment {

@@ -39,9 +39,12 @@ env "backups" {
   }
 }
 
+# Developer machines keep their state on disk, but still use a cloud project
+# that the global env creates.
 env "local" {
   name        = "Local"
   description = "Developer machines, with state on disk."
+  after       = [envs.global]
 
   backend "local" {}
 

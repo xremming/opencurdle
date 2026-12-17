@@ -1,19 +1,21 @@
 [
   {
-    "id": "global/dns",
-    "env": "global",
-    "stack": "dns",
-    "dir": "stacks/global_dns",
-    "selected": false,
-    "needs": []
-  },
-  {
     "id": "global/projects",
     "env": "global",
     "stack": "projects",
     "dir": "stacks/global_projects",
     "selected": false,
     "needs": []
+  },
+  {
+    "id": "global/dns",
+    "env": "global",
+    "stack": "dns",
+    "dir": "stacks/global_dns",
+    "selected": false,
+    "needs": [
+      "global/projects"
+    ]
   },
   {
     "id": "dev/network",

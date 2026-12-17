@@ -14,7 +14,8 @@ output, and CI fails when generating it again gives a different result.
 - Stacks that run in several envs, with per-env overrides: more subnets and a
   larger database in prod, and different `needs` on developer machines.
 - `include_with_dependents` on the `projects` stack, which every other stack
-  needs.
+  needs: those of the other envs through env order, and `dns`, in the same
+  env, through `needs`.
 - Secrets in provider configuration (`keycloak`) and in `environment` blocks
   (`dns`, `ci-runners`), read with `pass` when OpenTofu runs.
 - A JSON data file, `data/tenants.json`, that every stack receives as a typed

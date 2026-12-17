@@ -12,14 +12,14 @@
         "range": {
           "filename": "stacks.hcl",
           "start": {
-            "line": 221,
+            "line": 224,
             "column": 7,
-            "byte": 4404
+            "byte": 4560
           },
           "end": {
-            "line": 221,
+            "line": 224,
             "column": 24,
-            "byte": 4421
+            "byte": 4577
           }
         },
         "expression": "2"
@@ -30,14 +30,14 @@
           "range": {
             "filename": "stacks.hcl",
             "start": {
-              "line": 207,
+              "line": 210,
               "column": 5,
-              "byte": 4150
+              "byte": 4306
             },
             "end": {
-              "line": 207,
+              "line": 210,
               "column": 22,
-              "byte": 4167
+              "byte": 4323
             }
           },
           "expression": "0"
