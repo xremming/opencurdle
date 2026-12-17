@@ -66,6 +66,17 @@ func TestFormatValue(t *testing.T) {
 		{"output", output, `"${needs["global/dns"].zones["a b"]}"`},
 		{"dollar before secret", cty.StringVal("$$" + config.SecretPlaceholder("token")), `"${"$$"}${secret.token}"`},
 		{"marked collection", cty.TupleVal([]cty.Value{secret}).Mark("other"), "[\n  \"${secret.token}\",\n]"},
+		{
+			// tolist moves the marks of its elements onto the list.
+			"list of strings with a reference",
+			cty.ListVal([]cty.Value{cty.StringVal(config.SecretPlaceholder("token")), cty.StringVal("a$")}).Mark(config.SecretRef{Name: "token"}),
+			"tolist([\n  \"${secret.token}\",\n  \"a$\",\n])",
+		},
+		{
+			"key with template sequences",
+			cty.ObjectVal(map[string]cty.Value{"${k}": output}),
+			"{\n  \"$${k}\" = \"${needs[\"global/dns\"].zones[\"a b\"]}\"\n}",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
