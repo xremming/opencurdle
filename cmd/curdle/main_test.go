@@ -4,11 +4,28 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
 )
+
+// TestMain clears the developer's OpenCurdle and OpenTofu settings, such as
+// CURDLE_DIR or TF_PLUGIN_CACHE_DIR, which the commands under test would
+// otherwise pick up from the shell. Tests that need one set it themselves.
+func TestMain(m *testing.M) {
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "TF_") || slices.Contains([]string{"CURDLE_DIR", "CURDLE_TOFU", "CURDLE_TERRAFORM"}, name) {
+			if err := os.Unsetenv(name); err != nil {
+				panic(err)
+			}
+		}
+	}
+
+	os.Exit(m.Run())
+}
 
 // fixture copies the example configuration into a temporary directory, so
 // that commands can write next to it.
