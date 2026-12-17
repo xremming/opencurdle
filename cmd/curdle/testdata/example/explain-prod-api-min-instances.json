@@ -1,0 +1,48 @@
+{
+  "instance": "prod/api",
+  "settings": [
+    {
+      "path": [
+        "app",
+        "min_instances"
+      ],
+      "value": 2,
+      "definition": {
+        "layer": "override \"prod\"",
+        "range": {
+          "filename": "stacks.hcl",
+          "start": {
+            "line": 221,
+            "column": 7,
+            "byte": 4404
+          },
+          "end": {
+            "line": 221,
+            "column": 24,
+            "byte": 4421
+          }
+        },
+        "expression": "2"
+      },
+      "replaced": [
+        {
+          "layer": "stack \"api\"",
+          "range": {
+            "filename": "stacks.hcl",
+            "start": {
+              "line": 207,
+              "column": 5,
+              "byte": 4150
+            },
+            "end": {
+              "line": 207,
+              "column": 22,
+              "byte": 4167
+            }
+          },
+          "expression": "0"
+        }
+      ]
+    }
+  ]
+}

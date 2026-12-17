@@ -1,0 +1,643 @@
+{
+  "nodes": [
+    {
+      "id": "global/dns",
+      "env": "global",
+      "stack": "dns",
+      "dir": "stacks/global_dns",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "global/projects",
+      "env": "global",
+      "stack": "projects",
+      "dir": "stacks/global_projects",
+      "selected": false,
+      "included": true,
+      "include_with_dependents": true
+    },
+    {
+      "id": "local/identity",
+      "env": "local",
+      "stack": "identity",
+      "dir": "stacks/local_identity",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "backups/backup-storage",
+      "env": "backups",
+      "stack": "backup-storage",
+      "dir": "stacks/backups_backup-storage",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "dev/network",
+      "env": "dev",
+      "stack": "network",
+      "dir": "stacks/dev_network",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "local/identity-config",
+      "env": "local",
+      "stack": "identity-config",
+      "dir": "stacks/local_identity-config",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "tools/ci-runners",
+      "env": "tools",
+      "stack": "ci-runners",
+      "dir": "stacks/tools_ci-runners",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "tools/monitoring",
+      "env": "tools",
+      "stack": "monitoring",
+      "dir": "stacks/tools_monitoring",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "dev/database",
+      "env": "dev",
+      "stack": "database",
+      "dir": "stacks/dev_database",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "local/api",
+      "env": "local",
+      "stack": "api",
+      "dir": "stacks/local_api",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "dev/identity",
+      "env": "dev",
+      "stack": "identity",
+      "dir": "stacks/dev_identity",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "dev/identity-config",
+      "env": "dev",
+      "stack": "identity-config",
+      "dir": "stacks/dev_identity-config",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "dev/api",
+      "env": "dev",
+      "stack": "api",
+      "dir": "stacks/dev_api",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "staging/network",
+      "env": "staging",
+      "stack": "network",
+      "dir": "stacks/staging_network",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "staging/database",
+      "env": "staging",
+      "stack": "database",
+      "dir": "stacks/staging_database",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "staging/identity",
+      "env": "staging",
+      "stack": "identity",
+      "dir": "stacks/staging_identity",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "staging/identity-config",
+      "env": "staging",
+      "stack": "identity-config",
+      "dir": "stacks/staging_identity-config",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "staging/api",
+      "env": "staging",
+      "stack": "api",
+      "dir": "stacks/staging_api",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/network",
+      "env": "prod",
+      "stack": "network",
+      "dir": "stacks/prod_network",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/database",
+      "env": "prod",
+      "stack": "database",
+      "dir": "stacks/prod_database",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/identity",
+      "env": "prod",
+      "stack": "identity",
+      "dir": "stacks/prod_identity",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/identity-config",
+      "env": "prod",
+      "stack": "identity-config",
+      "dir": "stacks/prod_identity-config",
+      "selected": false,
+      "included": false,
+      "include_with_dependents": false
+    },
+    {
+      "id": "prod/api",
+      "env": "prod",
+      "stack": "api",
+      "dir": "stacks/prod_api",
+      "selected": true,
+      "included": true,
+      "include_with_dependents": false
+    }
+  ],
+  "edges": [
+    {
+      "from": "global/dns",
+      "to": "backups/backup-storage",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "backups/backup-storage",
+      "reason": "after"
+    },
+    {
+      "from": "global/dns",
+      "to": "dev/network",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/network",
+      "reason": "after"
+    },
+    {
+      "from": "local/identity",
+      "to": "local/identity-config",
+      "reason": "needs"
+    },
+    {
+      "from": "global/dns",
+      "to": "tools/ci-runners",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "tools/ci-runners",
+      "reason": "after"
+    },
+    {
+      "from": "global/dns",
+      "to": "tools/monitoring",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "tools/monitoring",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "dev/database",
+      "reason": "needs"
+    },
+    {
+      "from": "global/dns",
+      "to": "dev/database",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/database",
+      "reason": "after"
+    },
+    {
+      "from": "global/dns",
+      "to": "local/api",
+      "reason": "needs"
+    },
+    {
+      "from": "local/identity-config",
+      "to": "local/api",
+      "reason": "needs"
+    },
+    {
+      "from": "dev/database",
+      "to": "dev/identity",
+      "reason": "needs"
+    },
+    {
+      "from": "global/dns",
+      "to": "dev/identity",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/identity",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity",
+      "to": "dev/identity-config",
+      "reason": "needs"
+    },
+    {
+      "from": "global/dns",
+      "to": "dev/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "dev/api",
+      "reason": "needs"
+    },
+    {
+      "from": "dev/identity-config",
+      "to": "dev/api",
+      "reason": "needs"
+    },
+    {
+      "from": "global/dns",
+      "to": "dev/api",
+      "reason": "needs"
+    },
+    {
+      "from": "global/projects",
+      "to": "dev/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/api",
+      "to": "staging/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "staging/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity",
+      "to": "staging/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity-config",
+      "to": "staging/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "staging/network",
+      "reason": "after"
+    },
+    {
+      "from": "dev/api",
+      "to": "staging/database",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "staging/database",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity",
+      "to": "staging/database",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity-config",
+      "to": "staging/database",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "staging/database",
+      "reason": "after"
+    },
+    {
+      "from": "staging/network",
+      "to": "staging/database",
+      "reason": "needs"
+    },
+    {
+      "from": "dev/api",
+      "to": "staging/identity",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "staging/identity",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity",
+      "to": "staging/identity",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity-config",
+      "to": "staging/identity",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "staging/identity",
+      "reason": "after"
+    },
+    {
+      "from": "staging/database",
+      "to": "staging/identity",
+      "reason": "needs"
+    },
+    {
+      "from": "dev/api",
+      "to": "staging/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "staging/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity",
+      "to": "staging/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity-config",
+      "to": "staging/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "staging/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity",
+      "to": "staging/identity-config",
+      "reason": "needs"
+    },
+    {
+      "from": "dev/api",
+      "to": "staging/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/database",
+      "to": "staging/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity",
+      "to": "staging/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/identity-config",
+      "to": "staging/api",
+      "reason": "after"
+    },
+    {
+      "from": "dev/network",
+      "to": "staging/api",
+      "reason": "after"
+    },
+    {
+      "from": "global/dns",
+      "to": "staging/api",
+      "reason": "needs"
+    },
+    {
+      "from": "staging/database",
+      "to": "staging/api",
+      "reason": "needs"
+    },
+    {
+      "from": "staging/identity-config",
+      "to": "staging/api",
+      "reason": "needs"
+    },
+    {
+      "from": "staging/api",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "staging/database",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity-config",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "staging/network",
+      "to": "prod/network",
+      "reason": "after"
+    },
+    {
+      "from": "prod/network",
+      "to": "prod/database",
+      "reason": "needs"
+    },
+    {
+      "from": "staging/api",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "staging/database",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity-config",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "staging/network",
+      "to": "prod/database",
+      "reason": "after"
+    },
+    {
+      "from": "prod/database",
+      "to": "prod/identity",
+      "reason": "needs"
+    },
+    {
+      "from": "staging/api",
+      "to": "prod/identity",
+      "reason": "after"
+    },
+    {
+      "from": "staging/database",
+      "to": "prod/identity",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity",
+      "to": "prod/identity",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity-config",
+      "to": "prod/identity",
+      "reason": "after"
+    },
+    {
+      "from": "staging/network",
+      "to": "prod/identity",
+      "reason": "after"
+    },
+    {
+      "from": "prod/identity",
+      "to": "prod/identity-config",
+      "reason": "needs"
+    },
+    {
+      "from": "staging/api",
+      "to": "prod/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "staging/database",
+      "to": "prod/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity",
+      "to": "prod/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity-config",
+      "to": "prod/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "staging/network",
+      "to": "prod/identity-config",
+      "reason": "after"
+    },
+    {
+      "from": "global/dns",
+      "to": "prod/api",
+      "reason": "needs"
+    },
+    {
+      "from": "prod/database",
+      "to": "prod/api",
+      "reason": "needs"
+    },
+    {
+      "from": "prod/identity-config",
+      "to": "prod/api",
+      "reason": "needs"
+    },
+    {
+      "from": "staging/api",
+      "to": "prod/api",
+      "reason": "after"
+    },
+    {
+      "from": "staging/database",
+      "to": "prod/api",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity",
+      "to": "prod/api",
+      "reason": "after"
+    },
+    {
+      "from": "staging/identity-config",
+      "to": "prod/api",
+      "reason": "after"
+    },
+    {
+      "from": "staging/network",
+      "to": "prod/api",
+      "reason": "after"
+    }
+  ]
+}

@@ -91,6 +91,37 @@ func TestExampleOrder(t *testing.T) {
 	}
 }
 
+// TestExampleOutputs compares the output that programs and people read for
+// the example with golden files: the JSON of list and graph is a documented
+// contract, and explain shows where every setting comes from. Run with
+// -update to accept an intended change.
+func TestExampleOutputs(t *testing.T) {
+	tests := []struct {
+		golden string
+		args   []string
+	}{
+		{"example/list-prod-api.json", []string{"list", "--json", "--with-deps", "prod/api"}},
+		{"example/graph-prod-api.json", []string{"graph", "--json", "prod/api"}},
+		{"example/graph-prod.dot", []string{"graph", "prod/"}},
+		{"example/explain-prod-api.txt", []string{"explain", "prod/api"}},
+		{"example/explain-prod-api-min-instances.json", []string{"explain", "--json", "prod/api", "app.min_instances"}},
+		{"example/explain-dev-api-variable.txt", []string{"explain", "dev/api", "variable.tenants"}},
+	}
+	// The commands run in the example's folder, since they show the paths
+	// of files outside the working folder relative to it only inside a git
+	// repository, which a copy of the source may not be.
+	t.Chdir(exampleDir)
+	for _, tt := range tests {
+		t.Run(tt.golden, func(t *testing.T) {
+			code, stdout, stderr := runCommand(t, tt.args...)
+			if code != 0 || stderr != "" {
+				t.Fatalf("%q: code %d, stderr %q", tt.args, code, stderr)
+			}
+			golden(t, tt.golden, stdout)
+		})
+	}
+}
+
 // TestCompareWithExistingOutput compares OpenCurdle's output for a private
 // configuration with files another generator produced, to check a migration
 // without committing either. It only runs when CURDLE_COMPARE_CONFIG

@@ -60,6 +60,15 @@ diff:
 go run ./cmd/curdle generate --dir examples/multi-env
 ```
 
+The output of `curdle list`, `graph` and `explain` for the example, and the
+plan summaries of a made-up run, are compared with the files in
+[`cmd/curdle/testdata`](cmd/curdle/testdata). After an intended change to
+them, or to the example's configuration, rewrite them and review the diff:
+
+```bash
+go test ./cmd/curdle -update
+```
+
 ## End-to-end tests
 
 The tests in [`e2e`](e2e) build the `curdle` binary and run the scripts in

@@ -1,0 +1,168 @@
+[
+  {
+    "id": "global/dns",
+    "env": "global",
+    "stack": "dns",
+    "dir": "stacks/global_dns",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "global/projects",
+    "env": "global",
+    "stack": "projects",
+    "dir": "stacks/global_projects",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "dev/network",
+    "env": "dev",
+    "stack": "network",
+    "dir": "stacks/dev_network",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "dev/database",
+    "env": "dev",
+    "stack": "database",
+    "dir": "stacks/dev_database",
+    "selected": false,
+    "needs": [
+      "dev/network"
+    ]
+  },
+  {
+    "id": "dev/identity",
+    "env": "dev",
+    "stack": "identity",
+    "dir": "stacks/dev_identity",
+    "selected": false,
+    "needs": [
+      "dev/database"
+    ]
+  },
+  {
+    "id": "dev/identity-config",
+    "env": "dev",
+    "stack": "identity-config",
+    "dir": "stacks/dev_identity-config",
+    "selected": false,
+    "needs": [
+      "dev/identity"
+    ]
+  },
+  {
+    "id": "dev/api",
+    "env": "dev",
+    "stack": "api",
+    "dir": "stacks/dev_api",
+    "selected": false,
+    "needs": [
+      "dev/database",
+      "dev/identity-config",
+      "global/dns"
+    ]
+  },
+  {
+    "id": "staging/network",
+    "env": "staging",
+    "stack": "network",
+    "dir": "stacks/staging_network",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "staging/database",
+    "env": "staging",
+    "stack": "database",
+    "dir": "stacks/staging_database",
+    "selected": false,
+    "needs": [
+      "staging/network"
+    ]
+  },
+  {
+    "id": "staging/identity",
+    "env": "staging",
+    "stack": "identity",
+    "dir": "stacks/staging_identity",
+    "selected": false,
+    "needs": [
+      "staging/database"
+    ]
+  },
+  {
+    "id": "staging/identity-config",
+    "env": "staging",
+    "stack": "identity-config",
+    "dir": "stacks/staging_identity-config",
+    "selected": false,
+    "needs": [
+      "staging/identity"
+    ]
+  },
+  {
+    "id": "staging/api",
+    "env": "staging",
+    "stack": "api",
+    "dir": "stacks/staging_api",
+    "selected": false,
+    "needs": [
+      "staging/database",
+      "staging/identity-config",
+      "global/dns"
+    ]
+  },
+  {
+    "id": "prod/network",
+    "env": "prod",
+    "stack": "network",
+    "dir": "stacks/prod_network",
+    "selected": false,
+    "needs": []
+  },
+  {
+    "id": "prod/database",
+    "env": "prod",
+    "stack": "database",
+    "dir": "stacks/prod_database",
+    "selected": false,
+    "needs": [
+      "prod/network"
+    ]
+  },
+  {
+    "id": "prod/identity",
+    "env": "prod",
+    "stack": "identity",
+    "dir": "stacks/prod_identity",
+    "selected": false,
+    "needs": [
+      "prod/database"
+    ]
+  },
+  {
+    "id": "prod/identity-config",
+    "env": "prod",
+    "stack": "identity-config",
+    "dir": "stacks/prod_identity-config",
+    "selected": false,
+    "needs": [
+      "prod/identity"
+    ]
+  },
+  {
+    "id": "prod/api",
+    "env": "prod",
+    "stack": "api",
+    "dir": "stacks/prod_api",
+    "selected": true,
+    "needs": [
+      "prod/database",
+      "prod/identity-config",
+      "global/dns"
+    ]
+  }
+]

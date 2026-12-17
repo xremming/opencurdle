@@ -1,0 +1,83 @@
+digraph curdle {
+  compound=true;
+  rankdir=LR;
+  node [shape=box];
+
+  subgraph "cluster_backups" {
+    label="backups";
+    "backups/backup-storage" [color=grey, fontcolor=grey];
+  }
+
+  subgraph "cluster_dev" {
+    label="dev";
+    "dev/network" [color=grey, fontcolor=grey];
+    "dev/database" [color=grey, fontcolor=grey];
+    "dev/identity" [color=grey, fontcolor=grey];
+    "dev/identity-config" [color=grey, fontcolor=grey];
+    "dev/api" [color=grey, fontcolor=grey];
+  }
+
+  subgraph "cluster_global" {
+    label="global";
+    "global/dns" [color=grey, fontcolor=grey];
+    "global/projects" [peripheries=2, style="filled,dashed", fillcolor="#eef4fa"];
+  }
+
+  subgraph "cluster_local" {
+    label="local";
+    "local/identity" [color=grey, fontcolor=grey];
+    "local/identity-config" [color=grey, fontcolor=grey];
+    "local/api" [color=grey, fontcolor=grey];
+  }
+
+  subgraph "cluster_prod" {
+    label="prod";
+    "prod/network" [style=filled, fillcolor="#dbe8f5"];
+    "prod/database" [style=filled, fillcolor="#dbe8f5"];
+    "prod/identity" [style=filled, fillcolor="#dbe8f5"];
+    "prod/identity-config" [style=filled, fillcolor="#dbe8f5"];
+    "prod/api" [style=filled, fillcolor="#dbe8f5"];
+  }
+
+  subgraph "cluster_staging" {
+    label="staging";
+    "staging/network" [color=grey, fontcolor=grey];
+    "staging/database" [color=grey, fontcolor=grey];
+    "staging/identity" [color=grey, fontcolor=grey];
+    "staging/identity-config" [color=grey, fontcolor=grey];
+    "staging/api" [color=grey, fontcolor=grey];
+  }
+
+  subgraph "cluster_tools" {
+    label="tools";
+    "tools/ci-runners" [color=grey, fontcolor=grey];
+    "tools/monitoring" [color=grey, fontcolor=grey];
+  }
+
+  "local/identity" -> "local/identity-config";
+  "dev/network" -> "dev/database";
+  "global/dns" -> "local/api";
+  "local/identity-config" -> "local/api";
+  "dev/database" -> "dev/identity";
+  "dev/identity" -> "dev/identity-config";
+  "dev/database" -> "dev/api";
+  "dev/identity-config" -> "dev/api";
+  "global/dns" -> "dev/api";
+  "staging/network" -> "staging/database";
+  "staging/database" -> "staging/identity";
+  "staging/identity" -> "staging/identity-config";
+  "global/dns" -> "staging/api";
+  "staging/database" -> "staging/api";
+  "staging/identity-config" -> "staging/api";
+  "prod/network" -> "prod/database";
+  "prod/database" -> "prod/identity";
+  "prod/identity" -> "prod/identity-config";
+  "global/dns" -> "prod/api";
+  "prod/database" -> "prod/api";
+  "prod/identity-config" -> "prod/api";
+  "dev/network" -> "staging/network" [ltail="cluster_dev", lhead="cluster_staging", style=dashed];
+  "global/dns" -> "backups/backup-storage" [ltail="cluster_global", lhead="cluster_backups", style=dashed];
+  "global/dns" -> "dev/network" [ltail="cluster_global", lhead="cluster_dev", style=dashed];
+  "global/dns" -> "tools/ci-runners" [ltail="cluster_global", lhead="cluster_tools", style=dashed];
+  "staging/network" -> "prod/network" [ltail="cluster_staging", lhead="cluster_prod", style=dashed];
+}

@@ -1,0 +1,39 @@
+prod/api
+
+dir                     = "prod_api"                                defaults (curdle.hcl:27)
+needs                   = ["prod/database","prod/identity-config","global/dns"]
+                                                                    stack "api" (stacks.hcl:196)
+providers               = ["google","google.shared"]                stack "api" (stacks.hcl:197)
+parallelism             = true                                      built-in default
+include_with_dependents = false                                     built-in default
+params
+  cidr                  = "10.30.0.0/16"                            env "prod" (envs.hcl:87)
+  cloud_project         = "acme-prod"                               env "prod" (envs.hcl:84)
+  domain                = "example.com"                             env "prod" (envs.hcl:86)
+  region                = "europe-west1"                            env "prod" (envs.hcl:85)
+labels
+  criticality           = "high"                                    env "prod" (envs.hcl:91)
+  env                   = "prod"                                    defaults (curdle.hcl:36)
+  managed-by            = "opencurdle"                              defaults (curdle.hcl:35)
+  stack                 = "api"                                     defaults (curdle.hcl:37)
+variables
+  env                   = "prod"                                    defaults (curdle.hcl:41)
+  project               = "acme-prod"                               defaults (curdle.hcl:42)
+  region                = "europe-west1"                            defaults (curdle.hcl:43)
+variable "tenants"
+  description           = "Every tenant, keyed by ID."              defaults (curdle.hcl:47)
+  type                  = map(object({domains=list(string),name=string,plan=string}))
+                                                                    defaults (curdle.hcl:49)
+  value                 = {"acme":{"domains":["example.com","www.example.com"],"name":"Acme","plan":"enterprise"},"globex":{"domains":["globex.example.org"],"name":"Globex","plan":"standard"},"initech":{"domains":["initech.example.net"],"name":"Initech","plan":"standard"}}
+                                                                    defaults (curdle.hcl:48)
+backend "gcs"
+  bucket                = "acme-tofu-state"                         defaults (curdle.hcl:30)
+  prefix                = "prod_api"                                defaults (curdle.hcl:31)
+app
+  dns_zone_id           = "${needs[\"global/dns\"].zone_id}"        stack "api" (stacks.hcl:204)
+  hostname              = "api.example.com"                         stack "api" (stacks.hcl:206)
+  min_instances         = 2                                         override "prod" (stacks.hcl:221), replaces stack "api" (stacks.hcl:207)
+  source                = "./apps/api"                              stack "api" (stacks.hcl:200)
+  tenant_ids            = ["acme","globex","initech"]               stack "api" (stacks.hcl:208)
+  outputs
+    url                 = "The public URL of the API."              stack "api" (stacks.hcl:211)
