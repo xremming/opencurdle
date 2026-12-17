@@ -981,7 +981,7 @@ stack "app" {
 			line:    4,
 		},
 		{
-			name: "variable set in both a variables block and a variable block",
+			name: "variable set in both a variables block and a variable block of one layer",
 			src: `env "dev" {}
 stack "app" {
   envs = [envs.dev]
@@ -993,7 +993,37 @@ stack "app" {
   }
 }`,
 			summary: "Duplicate variable",
+			detail:  `The variable "x" is also declared in a variable block at`,
+			line:    5,
+		},
+		{
+			name: "two variables blocks in one layer",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variables {
+    x = 1
+  }
+  variables {
+    y = 2
+  }
+}`,
+			summary: "Duplicate block",
+			detail:  `Only one "variables" block is allowed here.`,
 			line:    7,
+		},
+		{
+			name: "variable block with no value in any layer",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  variable "x" {
+    type = string
+  }
+}`,
+			summary: "Missing required argument",
+			detail:  `The argument "value" is required`,
+			line:    4,
 		},
 		{
 			name: "reserved variable name",
@@ -1368,6 +1398,35 @@ stack "app" { envs = [envs.dev, envs.prod] }
 		}
 		if want := "the stack instances dev/app and prod/app."; !strings.Contains(diags[0].Detail, want) {
 			t.Errorf("detail %q does not contain %q", diags[0].Detail, want)
+		}
+	})
+
+	// The attributes of a variables block are checked as the variable
+	// blocks they stand for, before any instance is evaluated.
+	t.Run("variables", func(t *testing.T) {
+		_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `env "dev" {}
+env "prod" {}
+defaults {
+  variables {
+    count = 1
+    x     = 1
+  }
+  variable "x" {
+    type = number
+  }
+}
+stack "app" { envs = [envs.dev, envs.prod] }
+`})
+		var summaries []string
+		for _, diag := range diags {
+			summaries = append(summaries, diag.Summary)
+			if strings.Contains(diag.Detail, "stack instance") {
+				t.Errorf("the error %q names stack instances: %s", diag.Summary, diag.Detail)
+			}
+		}
+		slices.Sort(summaries)
+		if want := []string{"Duplicate variable", "Reserved variable name"}; !slices.Equal(summaries, want) {
+			t.Errorf("want the errors %q, got:\n%s", want, formatDiags(loader, diags))
 		}
 	})
 }

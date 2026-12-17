@@ -726,7 +726,7 @@ func (st *state) loadEnvs(blocks []*hcl.Block) {
 		}
 
 		st.envOrder = append(st.envOrder, env.ID)
-		st.envs[env.ID] = &envDecl{env: env, body: remain}
+		st.envs[env.ID] = &envDecl{env: env, body: expandVariables(remain)}
 	}
 }
 
@@ -1081,7 +1081,7 @@ func (st *state) loadDefaults(blocks []*hcl.Block) {
 				"Only one defaults block is allowed. Another one was already defined at %s.", blocks[0].DefRange)
 			continue
 		}
-		st.defaults = block.Body
+		st.defaults = expandVariables(block.Body)
 	}
 }
 
@@ -1101,7 +1101,7 @@ func (st *state) loadStacks(blocks []*hcl.Block) {
 
 		stack := &stackDecl{
 			name:      block.Labels[0],
-			body:      remain,
+			body:      expandVariables(remain),
 			overrides: map[string]hcl.Body{},
 			declRange: block.DefRange,
 		}
@@ -1137,7 +1137,7 @@ func (st *state) loadStacks(blocks []*hcl.Block) {
 					"An override for the env %q was already defined at %s.", env, overrideRanges[env])
 			default:
 				overrideRanges[env] = override.DefRange
-				stack.overrides[env] = override.Body
+				stack.overrides[env] = expandVariables(override.Body)
 			}
 		}
 
@@ -1174,7 +1174,7 @@ func (st *state) validateLayers() {
 
 		for _, block := range content.Blocks {
 			switch block.Type {
-			case "params", "labels", "environment", "variables":
+			case "params", "labels", "environment":
 				_, diags := block.Body.JustAttributes()
 				st.diags = append(st.diags, diags...)
 			case "variable":
@@ -1197,7 +1197,9 @@ func (st *state) validateLayers() {
 }
 
 // validateVariableBlock checks a variable block's name and type once, since
-// neither depends on the instance.
+// neither depends on the instance. The attributes of variables blocks are
+// checked here too, as the variable blocks they stand for (see
+// expandVariables).
 func (st *state) validateVariableBlock(block *hcl.Block) {
 	name := block.Labels[0]
 	rng := block.LabelRanges[0]

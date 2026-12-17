@@ -379,13 +379,6 @@ func blockLookups(inst *Instance, typ string) (valueLookup, map[string]valueLook
 		}, nil
 	case "environment":
 		return mapLookup(inst.Environment), nil
-	case "variables":
-		return func(name string) cty.Value {
-			if v := inst.Variables[name]; v != nil {
-				return v.Value
-			}
-			return cty.NilVal
-		}, nil
 	case "app":
 		return appLookups(inst.App)
 	}

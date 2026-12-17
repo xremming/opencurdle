@@ -1,6 +1,8 @@
 # explain shows where each setting of a stack instance comes from: the
 # layer that set it, the layers it replaced, partial merges of blocks, a
-# backend that replaces another type, and secrets as references.
+# backend that replaces another type, and secrets as references. A variable
+# is one setting whether a layer sets it in a variables block or in a
+# variable block.
 
 curdle explain prod/database
 cmp stdout want/prod-database.txt
@@ -9,6 +11,9 @@ cmp stdout want/prod-database.txt
 # A path limits the output to one block or setting.
 curdle explain prod/database labels
 cmp stdout want/prod-database-labels.txt
+
+curdle explain prod/database variable.replicas.value
+cmp stdout want/prod-database-replicas.txt
 
 curdle explain dev/web backend.s3.bucket --json
 cmp stdout want/dev-web-bucket.json
@@ -19,6 +24,14 @@ stdout '"block": true'
 ! curdle explain prod/database labels.missing
 status 1
 stderr 'The stack instance prod/database has no setting "labels.missing"\.'
+! stderr 'Use the path'
+
+# A path into a variables block, as earlier versions listed it, names the
+# path that explain uses now.
+! curdle explain prod/database variables.replicas
+status 1
+stderr 'The stack instance prod/database has no setting "variables.replicas"\.'
+stderr 'Use the path "variable\.replicas\.value" instead\.'
 
 ! curdle explain prod/web
 status 1
@@ -51,6 +64,10 @@ defaults {
     team       = "platform"
   }
 
+  variables {
+    replicas = 1
+  }
+
   backend "local" {
     path = "state/${env.id}_${stack.name}.tfstate"
   }
@@ -74,6 +91,11 @@ stack "database" {
 
   environment {
     API_TOKEN = secret.token
+  }
+
+  variable "replicas" {
+    type        = number
+    description = "How many replicas run."
   }
 
   app {
@@ -114,30 +136,37 @@ output "address" {
 prod/database
 
 dir                     = "prod_database"                 defaults (curdle.hcl:14)
-parallelism             = false                           override "prod" (curdle.hcl:57), replaces defaults (curdle.hcl:15)
+parallelism             = false                           override "prod" (curdle.hcl:66), replaces defaults (curdle.hcl:15)
 include_with_dependents = false                           built-in default
 labels
   criticality           = "high"                          env "prod" (curdle.hcl:5)
   managed-by            = "opencurdle"                    defaults (curdle.hcl:18)
-  team                  = "data"                          stack "database" (curdle.hcl:40), replaces defaults (curdle.hcl:19)
+  team                  = "data"                          stack "database" (curdle.hcl:44), replaces defaults (curdle.hcl:19)
 environment
-  API_TOKEN             = "${secret.token}"               stack "database" (curdle.hcl:44)
-variables
-  replicas              = 3                               env "prod" (curdle.hcl:9)
+  API_TOKEN             = "${secret.token}"               stack "database" (curdle.hcl:48)
+variable "replicas"
+  description           = "How many replicas run."        stack "database" (curdle.hcl:53)
+  type                  = number                          stack "database" (curdle.hcl:52)
+  value                 = 3                               env "prod" (curdle.hcl:9), replaces defaults (curdle.hcl:23)
 backend "local"
-  path                  = "state/prod_database.tfstate"   defaults (curdle.hcl:23)
+  path                  = "state/prod_database.tfstate"   defaults (curdle.hcl:27)
 app
-  source                = "./apps/database"               stack "database" (curdle.hcl:48)
-  tier                  = "large"                         override "prod" (curdle.hcl:60), replaces stack "database" (curdle.hcl:49)
+  source                = "./apps/database"               stack "database" (curdle.hcl:57)
+  tier                  = "large"                         override "prod" (curdle.hcl:69), replaces stack "database" (curdle.hcl:58)
   outputs
-    address             = "The address of the database."  stack "database" (curdle.hcl:52)
+    address             = "The address of the database."  stack "database" (curdle.hcl:61)
 -- want/prod-database-labels.txt --
 prod/database
 
 labels
   criticality = "high"        env "prod" (curdle.hcl:5)
   managed-by  = "opencurdle"  defaults (curdle.hcl:18)
-  team        = "data"        stack "database" (curdle.hcl:40), replaces defaults (curdle.hcl:19)
+  team        = "data"        stack "database" (curdle.hcl:44), replaces defaults (curdle.hcl:19)
+-- want/prod-database-replicas.txt --
+prod/database
+
+variable "replicas"
+  value = 3  env "prod" (curdle.hcl:9), replaces defaults (curdle.hcl:23)
 -- want/dev-web-bucket.json --
 {
   "instance": "dev/web",
@@ -153,14 +182,14 @@ labels
         "range": {
           "filename": "curdle.hcl",
           "start": {
-            "line": 69,
+            "line": 78,
             "column": 5,
-            "byte": 874
+            "byte": 1007
           },
           "end": {
-            "line": 69,
+            "line": 78,
             "column": 26,
-            "byte": 895
+            "byte": 1028
           }
         },
         "expression": "\"acme-state\""

@@ -312,7 +312,7 @@ func (ev *instanceEval) run() *Instance {
 	ev.evalSettings(inst, content.Attributes)
 	ev.outputs.setNeeds(inst.Needs, ev.needsFailed)
 
-	inst.Variables = ev.evalVariables(blocks["variables"], variableBlocks)
+	inst.Variables = ev.evalVariables(variableBlocks)
 
 	if block := blocks["backend"]; block != nil {
 		backendScope := layerScope.with("backend configuration")
@@ -464,37 +464,15 @@ func stackDirProblem(dir string) string {
 	return ""
 }
 
-// evalVariables combines the variables block, whose types are inferred, with
-// the variable blocks, which can declare a type and other settings.
-func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Block) map[string]*Variable {
+// evalVariables evaluates the variable blocks, which include the attributes
+// of variables blocks (see expandVariables).
+func (ev *instanceEval) evalVariables(variableBlocks []*hcl.Block) map[string]*Variable {
 	out := map[string]*Variable{}
 	ev.variableRanges = map[string]hcl.Range{}
-
-	values, attrs, ok := ev.attributeMap(block, layerScope)
-	if ok {
-		// Attributes are visited in source order so that diagnostics come
-		// out in the same order on every run.
-		for _, attr := range sortedAttributes(attrs) {
-			name, val := attr.Name, values[attr.Name]
-			if reservedVariableNames[name] {
-				ev.errorf(attrs[name].NameRange.Ptr(), "Reserved variable name",
-					"OpenTofu does not allow a variable named %q, because it is a meta-argument of module blocks.", name)
-				continue
-			}
-			out[name] = &Variable{Value: val, Type: cty.NilType}
-			ev.variableRanges[name] = attrs[name].NameRange
-		}
-	}
 
 	ctx := ev.ctx(nil)
 	for _, block := range variableBlocks {
 		name := block.Labels[0]
-		if attr := attrs[name]; attr != nil {
-			ev.errorf(block.LabelRanges[0].Ptr(), "Duplicate variable",
-				"The variable %q is also set in a variables block at %s. Set it in one place only.", name, attr.NameRange)
-			continue
-		}
-
 		content, diags := block.Body.Content(variableSchema)
 		if !ev.append(diags) {
 			continue
@@ -1064,7 +1042,7 @@ func (ev *instanceEval) evalSecrets(inst *Instance, providerSecrets, envSecrets 
 }
 
 // attributeMap evaluates the attributes of an attributes-only block such as
-// params, labels or variables. A missing block yields an empty map. The
+// params, labels or environment. A missing block yields an empty map. The
 // attributes are returned too, so that later checks can point at the
 // attribute in whichever layer defined it.
 func (ev *instanceEval) attributeMap(block *hcl.Block, s scope) (map[string]cty.Value, hcl.Attributes, bool) {

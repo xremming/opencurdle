@@ -2,7 +2,8 @@
 # with defaults, reach OpenTofu and Terraform with the values the
 # configuration gives, and non-nullable variables stay non-nullable. An
 # object with keys that are not identifiers becomes a map, also inside a
-# tuple, since a type constraint cannot name such attributes.
+# tuple, since a type constraint cannot name such attributes. A variables
+# block sets the value of a variable that a lower layer declares.
 
 curdle generate
 cmp stacks/dev_settings/config.tf.json want/config.tf.json
@@ -32,6 +33,12 @@ env "dev" {}
 
 defaults {
   dir = "${env.id}_${stack.name}"
+
+  variable "replicas" {
+    type        = number
+    description = "How many replicas run."
+    value       = 1
+  }
 }
 
 stack "settings" {
@@ -107,6 +114,7 @@ convert({ day = "sunday" }, object({day=string,hour=optional(number, 3),notify=o
       "type": "list(string)"
     },
     "replicas": {
+      "description": "How many replicas run.",
       "type": "number"
     },
     "secret_free": {

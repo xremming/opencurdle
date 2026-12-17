@@ -50,6 +50,9 @@ func explain(c *cli, id string, path []string, jsonOutput bool) int {
 		})
 		if len(settings) == 0 {
 			fmt.Fprintf(c.stderr, "The stack instance %s has no setting %q.\n", inst.ID, strings.Join(path, "."))
+			if hint := variablesPathHint(path); hint != "" {
+				fmt.Fprintln(c.stderr, hint)
+			}
 			return 1
 		}
 	}
@@ -67,6 +70,21 @@ func explain(c *cli, id string, path []string, jsonOutput bool) int {
 	}
 
 	return 0
+}
+
+// variablesPathHint points a path into a variables block at the variable
+// blocks that explain lists instead. Earlier versions listed such variables
+// under "variables", so scripts written for them would otherwise fail with
+// no clue where the setting went.
+func variablesPathHint(path []string) string {
+	switch {
+	case len(path) == 1 && path[0] == "variables":
+		return `Variables are listed as variable blocks, whichever form sets them. Use the path "variable" instead.`
+	case len(path) == 2 && path[0] == "variables":
+		return fmt.Sprintf(`An attribute of a variables block is listed as the value of its variable block. Use the path "variable.%s.value" instead.`, path[1])
+	}
+
+	return ""
 }
 
 // pathKeys turns a setting's path into the keys that a path argument such
