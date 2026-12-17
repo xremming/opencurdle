@@ -84,8 +84,10 @@ layer 0, and every other instance is one layer above its highest dependency.
 Instances run layer by layer, and alphabetically by ID within a layer.
 `curdle list` prints this order, and `curdle graph` draws the graph.
 
-`init`, `plan` and `apply` currently run one stack instance at a time, and
-stop at the first failure.
+`init`, `plan` and `apply` currently run one stack instance at a time.
+`init` and `apply` stop at the first failure. `plan` changes nothing, so it
+goes on with the next instance and reports every instance in its
+[summary](/reference/cli/#plan-summary).
 
 ## Selecting instances
 
