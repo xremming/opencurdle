@@ -41,6 +41,15 @@ func TestCompare(t *testing.T) {
 			want: []string{`/a~1b/c~0d: 1 became 2`},
 		},
 		{
+			name: "numbers that differ beyond the precision of a float",
+			old:  `{"a": 12345678901234567890123, "b": 0.1000000000000000000001, "c": 1e2}`,
+			new:  `{"a": 12345678901234567890124, "b": 0.1, "c": 100.0}`,
+			want: []string{
+				`/a: 12345678901234567890123 became 12345678901234567890124`,
+				`/b: 0.1000000000000000000001 became 0.1`,
+			},
+		},
+		{
 			name: "whole document",
 			old:  `1`,
 			new:  `"1"`,
@@ -66,7 +75,12 @@ func TestCompare(t *testing.T) {
 }
 
 func TestCompareInvalid(t *testing.T) {
-	if _, err := Compare([]byte(`{`), []byte(`{}`)); err == nil {
-		t.Error("expected an error for invalid JSON")
+	for _, doc := range []string{`{`, `{"a": 1} {"b": 2}`, `{"a": 1} x`} {
+		if _, err := Compare([]byte(doc), []byte(`{"a": 1}`)); err == nil {
+			t.Errorf("Compare(%s) returned no error", doc)
+		}
+	}
+	if _, err := Compare([]byte("{\"a\": 1}\n"), []byte(`{"a": 1}`)); err != nil {
+		t.Errorf("a trailing newline is not an error: %v", err)
 	}
 }

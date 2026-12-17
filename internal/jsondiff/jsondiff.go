@@ -5,7 +5,9 @@ package jsondiff
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"slices"
 	"strconv"
@@ -66,7 +68,8 @@ func Compare(oldJSON, newJSON []byte) ([]Difference, error) {
 }
 
 // decode keeps numbers as json.Number, so that large or precise numbers are
-// compared exactly.
+// compared exactly. Data after the first value is an error, since a
+// document that holds more than one value is not valid JSON.
 func decode(data []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -74,6 +77,9 @@ func decode(data []byte) (any, error) {
 	var v any
 	if err := decoder.Decode(&v); err != nil {
 		return nil, err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("data after the first value at offset %d", decoder.InputOffset())
 	}
 
 	return v, nil
@@ -134,10 +140,12 @@ func compare(path string, oldValue, newValue any, diffs *[]Difference) {
 	*diffs = append(*diffs, Difference{Path: path, Old: oldValue, New: newValue})
 }
 
-// numbersEqual compares numbers by value, so that 1 and 1.0 are equal.
+// numbersEqual compares numbers by value, so that 1 and 1.0 are equal. A
+// rational holds every JSON number exactly, unlike a float, whose precision
+// would make numbers that differ only in later digits equal.
 func numbersEqual(a, b json.Number) bool {
-	x, okX := new(big.Float).SetString(a.String())
-	y, okY := new(big.Float).SetString(b.String())
+	x, okX := new(big.Rat).SetString(a.String())
+	y, okY := new(big.Rat).SetString(b.String())
 	if !okX || !okY {
 		return a == b
 	}
