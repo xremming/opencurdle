@@ -15,6 +15,8 @@ cmp stdout want/list-prod-api-with-deps.txt
 curdle list /api
 cmp stdout want/list-api.txt
 
+# The graph fills what the filter selects, and draws dependencies that
+# run along with it, such as global/projects, dashed.
 curdle graph prod/
 cmp stdout want/graph.dot
 
@@ -411,7 +413,7 @@ digraph curdle {
   subgraph "cluster_global" {
     label="global";
     "global/dns" [color=grey, fontcolor=grey];
-    "global/projects" [peripheries=2, style=filled, fillcolor="#dbe8f5"];
+    "global/projects" [peripheries=2, style="filled,dashed", fillcolor="#eef4fa"];
   }
 
   subgraph "cluster_prod" {

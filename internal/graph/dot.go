@@ -14,9 +14,12 @@ import (
 // is a cluster, and env order is drawn as one dashed edge between clusters
 // instead of an edge for every pair of instances.
 //
-// When selected is not nil, the selected instances are filled and the others
-// are grey. Stacks that set include_with_dependents have a double border.
-func (g *Graph) WriteDOT(w io.Writer, selected []string) error {
+// When selected is not nil, it holds the instances a run would include, as
+// Select returns them. Those that matched holds, which the filters select by
+// themselves, are filled, the dependencies that only run along with them
+// have a lighter fill and a dashed border, and the others are grey. Stacks
+// that set include_with_dependents have a double border.
+func (g *Graph) WriteDOT(w io.Writer, selected []string, matched map[string]bool) error {
 	var b strings.Builder
 	b.WriteString("digraph curdle {\n")
 	b.WriteString("  compound=true;\n")
@@ -44,10 +47,12 @@ func (g *Graph) WriteDOT(w io.Writer, selected []string) error {
 			}
 			switch {
 			case selected == nil:
-			case slices.Contains(selected, id):
+			case !slices.Contains(selected, id):
+				attrs = append(attrs, "color=grey", "fontcolor=grey")
+			case matched[id]:
 				attrs = append(attrs, "style=filled", `fillcolor="#dbe8f5"`)
 			default:
-				attrs = append(attrs, "color=grey", "fontcolor=grey")
+				attrs = append(attrs, `style="filled,dashed"`, `fillcolor="#eef4fa"`)
 			}
 			fmt.Fprintf(&b, "    %q%s;\n", id, attrList(attrs))
 		}

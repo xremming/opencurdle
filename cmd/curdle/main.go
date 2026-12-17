@@ -323,7 +323,7 @@ func newGraphCommand(c *cli) *cobra.Command {
 	var jsonOutput bool
 	cmd := selectingCommand(c, &sel, "graph",
 		"Print the dependencies between stack instances as DOT",
-		"Print the dependencies between stack instances in Graphviz's DOT language.\nWith filters, the selected instances are highlighted. With --json, the graph\nis printed as nodes and edges instead.\n"+filtersHelp,
+		"Print the dependencies between stack instances in Graphviz's DOT language.\nWith filters, the instances they select are filled, the dependencies that\nrun along with them are dashed, and the others are grey. With --json, the\ngraph is printed as nodes and edges instead.\n"+filtersHelp,
 		func() error { return exitCode(graphCommand(c, &sel, jsonOutput)) })
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the graph as JSON nodes and edges")
 

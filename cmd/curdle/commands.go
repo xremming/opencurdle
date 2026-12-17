@@ -373,7 +373,7 @@ func graphCommand(c *cli, sel *selection, jsonOutput bool) int {
 	if len(sel.filters) == 0 {
 		selected = nil
 	}
-	if err := g.WriteDOT(c.stdout, selected); err != nil {
+	if err := g.WriteDOT(c.stdout, selected, matchedIDs(g, sel.filters)); err != nil {
 		fmt.Fprintf(c.stderr, "Failed to write the graph: %s.\n", err)
 		return 1
 	}

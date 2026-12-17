@@ -367,8 +367,10 @@ func TestMatched(t *testing.T) {
 func TestWriteDOT(t *testing.T) {
 	g := fixture(t)
 
+	selected := []string{"prod/network", "prod/database"}
+	matched := map[string]bool{"prod/database": true}
 	var first strings.Builder
-	if err := g.WriteDOT(&first, []string{"prod/database"}); err != nil {
+	if err := g.WriteDOT(&first, selected, matched); err != nil {
 		t.Fatal(err)
 	}
 	out := first.String()
@@ -377,7 +379,10 @@ func TestWriteDOT(t *testing.T) {
 		`subgraph "cluster_prod" {`,
 		`"prod/network" -> "prod/database";`,
 		`[ltail="cluster_staging", lhead="cluster_prod", style=dashed]`,
-		`"prod/database" [style=filled`,
+		`"prod/database" [style=filled, fillcolor="#dbe8f5"]`,
+		// A dependency that only runs along with what the filters select
+		// is drawn apart from it.
+		`"prod/network" [style="filled,dashed", fillcolor="#eef4fa"]`,
 		`"global/projects" [peripheries=2, color=grey`,
 	} {
 		if !strings.Contains(out, want) {
@@ -387,7 +392,7 @@ func TestWriteDOT(t *testing.T) {
 
 	for range 5 {
 		var again strings.Builder
-		if err := g.WriteDOT(&again, []string{"prod/database"}); err != nil {
+		if err := g.WriteDOT(&again, selected, matched); err != nil {
 			t.Fatal(err)
 		}
 		if again.String() != out {

@@ -239,8 +239,10 @@ curdle graph [filters] [--with-deps] [--json]
 Prints the dependency graph in [Graphviz](https://graphviz.org)'s DOT
 language. Each env is a cluster, `needs` are solid arrows, env order is a
 dashed arrow between clusters, and stacks with `include_with_dependents` have
-a double border. With filters, the selected instances are highlighted and the
-others are grey.
+a double border. With filters, the instances that the filters select are
+filled, the dependencies that run along with them, through
+`include_with_dependents` or `--with-deps`, have a lighter fill and a dashed
+border, and the others are grey.
 
 ```bash
 curdle graph prod/api | dot -Tsvg > graph.svg
