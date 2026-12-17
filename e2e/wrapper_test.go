@@ -33,7 +33,7 @@ func TestWrapper(t *testing.T) {
 		{[]string{"-chdir=stacks/dev_app", "destroy"}, false},
 		{[]string{"refresh"}, false},
 		{[]string{"test"}, false},
-		{[]string{"workspace", "new", "other"}, false},
+		{[]string{"-chdir=stacks/dev_app", "workspace", "new", "staging"}, true},
 		{[]string{"state", "rm", "terraform_data.app"}, false},
 		{[]string{"force-unlock", "-force", "id"}, false},
 		{[]string{"login"}, false},

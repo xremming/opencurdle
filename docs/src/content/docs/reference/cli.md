@@ -792,4 +792,5 @@ shown as it is.
 | `CURDLE_TOFU` | `init`, `plan`, `apply`, `force-unlock`, `providers lock` | The OpenTofu executable, as a name to look up in `PATH` or a path. |
 | `CURDLE_TERRAFORM` | `init`, `plan`, `apply`, `force-unlock`, `providers lock` | The Terraform executable, used instead with a [`terraform` block](/reference/configuration/#terraform). |
 | `TF_PLUGIN_CACHE_DIR` | `init`, `plan`, `apply`, `force-unlock`, `providers lock` | When set, even to an empty value, OpenTofu uses it and OpenCurdle does not set up its [provider plugin cache](#provider-plugin-cache). |
+| `TF_WORKSPACE` | `init`, `plan`, `apply`, `force-unlock`, `providers lock` | Must be unset or `default`, or the run fails before reading secrets: every stack instance uses only the default workspace. See [Envs, not workspaces](/concepts/envs-and-stacks/#envs-not-workspaces). |
 | `TF_VAR_<secret>` | `init`, `plan`, `apply`, `force-unlock` | A value for a secret, used wherever the secret appears in provider configuration or an `environment` block; when set, the secret is not read. |

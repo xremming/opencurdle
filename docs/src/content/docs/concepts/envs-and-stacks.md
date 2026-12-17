@@ -94,6 +94,25 @@ defaults {
 Two instances cannot share a folder, not even one whose name differs only in
 case, and `dir` must stay inside the stacks folder.
 
+## Envs, not workspaces
+
+OpenTofu workspaces keep several states for one configuration. OpenCurdle
+does not use them: every copy of a stack is an instance in an env of its
+own, with its own folder and a single state in the default workspace. The
+generated configuration reads the outputs of other stacks from their
+default workspace, so a stack run in another workspace would combine its own
+state with theirs.
+
+`init`, `plan` and `apply` therefore fail before running anything when
+`TF_WORKSPACE` names a workspace other than `default`, or when
+`tofu workspace select` chose one in a stack folder. An `environment` block
+cannot set `TF_WORKSPACE` either.
+
+A stack folder with a hand-written `cloud` block is the exception. A
+`cloud` block has no default workspace, so its `init` selects the one the
+block names, and OpenCurdle never reads the outputs of a stack whose state a
+hand-written block configures.
+
 ## Instances refer to each other
 
 Expressions in a stack instance can reach other instances:

@@ -1006,6 +1006,14 @@ func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) ma
 						"The environment variable %s would replace the secret %q, which OpenCurdle passes to provider configuration as %s. Rename the variable or the secret.", attr.Name, name, attr.Name)
 					continue
 				}
+				// Other stacks read an instance's outputs from its default
+				// workspace, so a stack run in another one would combine
+				// two states.
+				if attr.Name == "TF_WORKSPACE" {
+					ev.errorf(attr.NameRange.Ptr(), "Unsupported environment variable",
+						"TF_WORKSPACE would run the stack in another workspace, but every stack instance uses only the default workspace, which other stacks read its outputs from. Make each copy of the stack an instance in an env of its own instead.")
+					continue
+				}
 				val, diags := evalExpr(attr.Expr, ctx, environmentScope, cty.String)
 				if !ev.append(diags) {
 					continue

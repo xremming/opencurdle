@@ -284,10 +284,11 @@ func usesTool(file string) (bool, error) {
 // safeCommands are the commands of OpenTofu and Terraform that the wrappers
 // let through. They leave state and real infrastructure alone: an allowlist,
 // so that a command the tools add later, or one that is easy to overlook,
-// such as refresh, test or workspace new, is refused until someone checks it.
-// init stays, since scripts need it; it changes only the work folder's
-// backend and the state in it.
-var safeCommands = []string{"console", "fmt", "get", "graph", "init", "metadata", "output", "plan", "providers", "show", "validate", "version"}
+// such as refresh or test, is refused until someone checks it. init and
+// workspace stay, since scripts need them; they change only the work
+// folder's backend and which of its states is selected, and the scripts use
+// local backends only.
+var safeCommands = []string{"console", "fmt", "get", "graph", "init", "metadata", "output", "plan", "providers", "show", "validate", "version", "workspace"}
 
 func writeWrapper(path, tool, binary string) error {
 	wrapper := fmt.Sprintf(`#!/bin/sh

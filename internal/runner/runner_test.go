@@ -1477,3 +1477,110 @@ func awaitRun(t *testing.T, done <-chan outcome, release string) outcome {
 		return outcome{}
 	}
 }
+
+func TestWorkspaces(t *testing.T) {
+	run := func(h *harness) error {
+		_, err := Run(context.Background(), h.cfg, h.instances("dev/app", "dev/slow"), Plan, Options{
+			Executable: filepath.Join(h.dir, "tofu"),
+			Environ:    h.environ,
+			Stdout:     &strings.Builder{},
+			Stderr:     &strings.Builder{},
+		})
+		return err
+	}
+
+	// The default workspace is the one every stack uses anyway.
+	for _, env := range []string{"TF_WORKSPACE=", "TF_WORKSPACE=default"} {
+		if err := run(newHarness(t, twoEnvs, env)); err != nil {
+			t.Errorf("%s: %v", env, err)
+		}
+	}
+
+	// Another one fails before any secret is read.
+	h := newHarness(t, twoEnvs, "TF_WORKSPACE=staging")
+	err := run(h)
+	if want := `TF_WORKSPACE selects the workspace "staging", but every stack instance uses only the default workspace`; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("error = %v, want it to start with %q", err, want)
+	}
+	if got := h.lines(h.secretLog); len(got) != 0 {
+		t.Errorf("secrets were read: %v", got)
+	}
+
+	// So does a workspace selected in a stack folder, in the data folder
+	// that TF_DATA_DIR may move.
+	for _, tt := range []struct {
+		env     []string
+		dataDir string
+	}{
+		{nil, ".terraform"},
+		{[]string{"TF_DATA_DIR=.data"}, ".data"},
+	} {
+		h := newHarness(t, twoEnvs, tt.env...)
+		dataDir := filepath.Join(h.cfg.StacksDir, "dev_slow", tt.dataDir)
+		if err := os.MkdirAll(dataDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("staging"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := run(h)
+		if want := `stack instance dev/slow: the workspace "staging" is selected in `; err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), `run "tofu workspace select default" there`) {
+			t.Errorf("%v: error = %v", tt.env, err)
+		}
+		if got := h.lines(h.tofuLog); len(got) != 0 {
+			t.Errorf("%v: tofu ran: %v", tt.env, got)
+		}
+
+		if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("default"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(h); err != nil {
+			t.Errorf("%v: default workspace: %v", tt.env, err)
+		}
+	}
+
+	// A cloud block has no default workspace, so its init selects the one
+	// the block names. TF_WORKSPACE, which can only be default here, wins
+	// over a selection.
+	for _, tt := range []struct {
+		name  string
+		env   []string
+		state string
+	}{
+		{"cloud block", nil, `{"version": 3, "backend": {"type": "cloud", "config": {}}}`},
+		{"TF_WORKSPACE", []string{"TF_WORKSPACE=default"}, ""},
+	} {
+		h := newHarness(t, twoEnvs, tt.env...)
+		dataDir := filepath.Join(h.cfg.StacksDir, "dev_slow", ".terraform")
+		if err := os.MkdirAll(dataDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("app-dev"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if tt.state != "" {
+			if err := os.WriteFile(filepath.Join(dataDir, "terraform.tfstate"), []byte(tt.state), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := run(h); err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+	}
+
+	// Any other backend has a default workspace.
+	h = newHarness(t, twoEnvs)
+	dataDir := filepath.Join(h.cfg.StacksDir, "dev_slow", ".terraform")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("staging"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "terraform.tfstate"), []byte(`{"version": 3, "backend": {"type": "s3", "config": {}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(h); err == nil || !strings.Contains(err.Error(), `the workspace "staging" is selected`) {
+		t.Errorf("s3 backend: error = %v", err)
+	}
+}

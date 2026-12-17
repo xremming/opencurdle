@@ -1817,6 +1817,13 @@ stack "app" {
 			line:    15,
 		},
 		{
+			name:    "TF_WORKSPACE in the environment",
+			src:     withSecret("", `environment { TF_WORKSPACE = "staging" }`),
+			summary: "Unsupported environment variable",
+			detail:  "TF_WORKSPACE would run the stack in another workspace, but every stack instance uses only the default workspace",
+			line:    15,
+		},
+		{
 			name: "TF_VAR_ of a secret only in the environment",
 			src:  withSecret("", `environment { TF_VAR_token = secret.token }`),
 		},

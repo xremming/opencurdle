@@ -158,6 +158,9 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		scope = environmentSecrets
 	}
 	resolver := newSecretResolver(cfg, opts)
+	if err := checkWorkspaceVar(resolver.base); err != nil {
+		return nil, err
+	}
 	environs := map[string][]string{}
 	var errs []error
 	var omitted []string
@@ -190,6 +193,16 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	display := opts.Display
 	if display == nil {
 		display = func(path string) string { return path }
+	}
+	var workspaceErrs []error
+	for _, inst := range instances {
+		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
+		if err := checkSelectedWorkspace(inst, tool, dir, environs[inst.ID], display); err != nil {
+			workspaceErrs = append(workspaceErrs, err)
+		}
+	}
+	if len(workspaceErrs) > 0 {
+		return nil, errors.Join(workspaceErrs...)
 	}
 	var results []*PlanResult
 	var planDir string

@@ -288,7 +288,7 @@ stack instance.
 | `include_with_dependents` | `false` | Select this instance whenever a selected instance depends on it. See [Selecting instances](/concepts/dependencies/#selecting-instances). |
 | `params { }` | | Values for use as `params.<name>`. |
 | `labels { }` | | String values for use as `stack.labels`. |
-| `environment { }` | | Environment variables for the instance's OpenTofu commands. Can use secrets. Never written to files. See [Secrets in environment variables](/concepts/providers-and-secrets/#secrets-in-environment-variables). |
+| `environment { }` | | Environment variables for the instance's OpenTofu commands. Can use secrets. Never written to files. `TF_WORKSPACE` is not allowed; see [Envs, not workspaces](/concepts/envs-and-stacks/#envs-not-workspaces). See [Secrets in environment variables](/concepts/providers-and-secrets/#secrets-in-environment-variables). |
 | `variables { }` | | Root variables with inferred types. |
 | [`variable "<name>" { }`](#variable) | | A root variable with an explicit type or settings. |
 | [`backend "<type>" { }`](#backend) | | The state backend. |

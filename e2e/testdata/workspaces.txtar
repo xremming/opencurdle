@@ -1,0 +1,38 @@
+# Every stack instance uses only the default workspace, which other stacks
+# read its outputs from, so a run fails before it starts when another
+# workspace is selected, by TF_WORKSPACE or in a stack folder.
+
+[!tool] skip 'needs OpenTofu or Terraform'
+
+env TF_WORKSPACE=staging
+! curdle plan
+status 1
+stderr 'The run failed: TF_WORKSPACE selects the workspace "staging", but every stack instance uses only the default workspace'
+! stdout 'Running'
+
+env TF_WORKSPACE=default
+curdle init
+
+env TF_WORKSPACE=
+tf -chdir=stacks/dev_app workspace new staging
+! curdle plan
+status 1
+stderr 'The run failed: stack instance dev/app: the workspace "staging" is selected in stacks/dev_app, but every stack instance uses only the default workspace, which the outputs of other stacks are read from; run "tofu workspace select default" there\.'
+! stdout 'Running'
+
+tf -chdir=stacks/dev_app workspace select default
+curdle plan
+stdout '^  dev/app  1 to add$'
+
+-- curdle.hcl --
+env "dev" {}
+
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+
+stack "app" {
+  envs = [envs.dev]
+}
+-- stacks/dev_app/main.tf --
+resource "terraform_data" "app" {}
