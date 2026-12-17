@@ -92,11 +92,18 @@ type Options struct {
 	PlanText bool
 
 	// Signals delivers the signals OpenCurdle received. After any of them
-	// the run stops before its next step. Every signal except os.Interrupt
-	// is also forwarded to the running OpenTofu process. An interrupt from
-	// Ctrl-C already reaches OpenTofu through the terminal, and a second one
-	// would make it shut down without releasing state locks. It may be nil.
+	// the run stops before its next step, and fails even when no step
+	// follows. Every signal except os.Interrupt is also forwarded to the
+	// running OpenTofu process. An interrupt from Ctrl-C already reaches
+	// OpenTofu through the terminal, and a second one would make it shut
+	// down without releasing state locks. It may be nil.
 	Signals <-chan os.Signal
+
+	// ForwardInterrupt forwards os.Interrupt as well. Set it when OpenCurdle
+	// does not run in the foreground of a terminal, since an interrupt then
+	// comes from a process such as a CI runner that signals only
+	// OpenCurdle, and would otherwise never reach OpenTofu.
+	ForwardInterrupt bool
 }
 
 // Run runs action in the folder of each instance, in the given order. The
@@ -126,7 +133,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 	opts.Executable = executable
 
-	sig := &signals{}
+	sig := &signals{forwardInterrupt: opts.ForwardInterrupt}
 	if opts.Signals != nil {
 		done := make(chan struct{})
 		defer close(done)
@@ -184,9 +191,21 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		}
 		defer os.RemoveAll(planDir)
 	}
+	// interrupted fails a run that received a signal during its last step.
+	// No step follows to stop before, but the step may have been cut short,
+	// or ignored the signal, so the run must not look complete.
+	interrupted := func() error {
+		if received := sig.received(); received != nil {
+			return fmt.Errorf("OpenCurdle received %s while running %s", received, instances[len(instances)-1].ID)
+		}
+		return nil
+	}
 	// finish completes the results of a plan run that ends with err.
 	finish := func(err error) ([]*PlanResult, error) {
 		markWaits(results)
+		if err == nil {
+			err = interrupted()
+		}
 		return results, err
 	}
 
@@ -255,7 +274,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 
 	if action != Plan {
-		return nil, nil
+		return nil, interrupted()
 	}
 	if len(failed) > 0 {
 		return finish(fmt.Errorf("planning failed for %s", strings.Join(failed, ", ")))
@@ -452,6 +471,10 @@ type signals struct {
 	mu      sync.Mutex
 	process *os.Process
 	last    os.Signal
+
+	// forwardInterrupt forwards os.Interrupt too, for runs outside a
+	// terminal.
+	forwardInterrupt bool
 }
 
 func (s *signals) watch(ch <-chan os.Signal, done <-chan struct{}) {
@@ -463,7 +486,7 @@ func (s *signals) watch(ch <-chan os.Signal, done <-chan struct{}) {
 			s.mu.Lock()
 			s.last = received
 			if s.process != nil {
-				forward(s.process, received)
+				s.forward(s.process, received)
 			}
 			s.mu.Unlock()
 		}
@@ -478,7 +501,7 @@ func (s *signals) setProcess(p *os.Process) {
 
 	s.process = p
 	if p != nil && s.last != nil {
-		forward(p, s.last)
+		s.forward(p, s.last)
 	}
 }
 
@@ -489,8 +512,8 @@ func (s *signals) received() os.Signal {
 	return s.last
 }
 
-func forward(p *os.Process, sig os.Signal) {
-	if sig != os.Interrupt {
+func (s *signals) forward(p *os.Process, sig os.Signal) {
+	if sig != os.Interrupt || s.forwardInterrupt {
 		// The process may have exited already, which is fine.
 		_ = p.Signal(sig)
 	}

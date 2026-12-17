@@ -718,40 +718,89 @@ stack "api" {
 // slowTofu logs when it starts, finishes or receives SIGTERM, and runs long
 // enough for a test to signal it.
 const slowTofu = `#!/bin/sh
+trap 'echo "$1 got INT" >> "$TOFU_LOG"; exit 130' INT
 trap 'echo "$1 got TERM" >> "$TOFU_LOG"; exit 143' TERM
 echo "$1 started" >> "$TOFU_LOG"
 sleep 1 &
 wait $!
 echo "$1 finished" >> "$TOFU_LOG"
+if [ "$1" = show ]; then echo '{}'; fi
+`
+
+// slowShowTofu is quick, except for "show", which is a plan run's last step.
+const slowShowTofu = `#!/bin/sh
+if [ "$1" != show ]; then exit 0; fi
+trap 'echo "$1 got INT" >> "$TOFU_LOG"; exit 130' INT
+echo "$1 started" >> "$TOFU_LOG"
+sleep 1 &
+wait $!
+echo "$1 finished" >> "$TOFU_LOG"
+echo '{}'
 `
 
 func TestSignals(t *testing.T) {
 	tests := []struct {
-		name    string
-		signal  os.Signal
-		want    []string
-		wantErr string
+		name             string
+		action           Action
+		script           string
+		signal           os.Signal
+		forwardInterrupt bool
+		want             []string
+		wantErr          string
 	}{
 		{
 			// The terminal delivers Ctrl-C to OpenTofu itself, so the step
 			// finishes and the run stops before the next one.
 			name:    "interrupt",
+			action:  Plan,
+			script:  slowTofu,
 			signal:  os.Interrupt,
 			want:    []string{"init started", "init finished"},
 			wantErr: "stopped before running dev/slow",
 		},
 		{
 			name:    "terminate",
+			action:  Plan,
+			script:  slowTofu,
 			signal:  syscall.SIGTERM,
 			want:    []string{"init started", "init got TERM"},
 			wantErr: "tofu init",
+		},
+		{
+			// Outside a terminal, nothing else delivers the interrupt to
+			// OpenTofu.
+			name:             "interrupt without a terminal",
+			action:           Plan,
+			script:           slowTofu,
+			signal:           os.Interrupt,
+			forwardInterrupt: true,
+			want:             []string{"init started", "init got INT"},
+			wantErr:          "tofu init",
+		},
+		{
+			// A signal during the only step of a run stops nothing, but the
+			// run must not succeed as if it had not come.
+			name:    "interrupt during the last step",
+			action:  Init,
+			script:  slowTofu,
+			signal:  os.Interrupt,
+			want:    []string{"init started", "init finished"},
+			wantErr: "OpenCurdle received interrupt while running dev/slow",
+		},
+		{
+			name:    "interrupt during the last step of a plan",
+			action:  Plan,
+			script:  slowShowTofu,
+			signal:  os.Interrupt,
+			want:    []string{"show started", "show finished"},
+			wantErr: "OpenCurdle received interrupt while running dev/slow",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t, twoEnvs)
-			h.writeScript("tofu", slowTofu)
+			h.writeScript("tofu", tt.script)
 
 			var slow []*config.Instance
 			for _, inst := range h.cfg.Instances {
@@ -763,18 +812,19 @@ func TestSignals(t *testing.T) {
 			sigs := make(chan os.Signal, 1)
 			result := make(chan error, 1)
 			go func() {
-				_, err := Run(context.Background(), h.cfg, slow, Plan, Options{
-					Executable: filepath.Join(h.dir, "tofu"),
-					Environ:    h.environ,
-					Stdout:     &strings.Builder{},
-					Stderr:     &strings.Builder{},
-					Signals:    sigs,
+				_, err := Run(context.Background(), h.cfg, slow, tt.action, Options{
+					Executable:       filepath.Join(h.dir, "tofu"),
+					Environ:          h.environ,
+					Stdout:           &strings.Builder{},
+					Stderr:           &strings.Builder{},
+					Signals:          sigs,
+					ForwardInterrupt: tt.forwardInterrupt,
 				})
 				result <- err
 			}()
 
 			deadline := time.Now().Add(5 * time.Second)
-			for !slices.Contains(h.lines(h.tofuLog), "init started") {
+			for !slices.Contains(h.lines(h.tofuLog), tt.want[0]) {
 				if time.Now().After(deadline) {
 					t.Fatal("OpenTofu did not start")
 				}

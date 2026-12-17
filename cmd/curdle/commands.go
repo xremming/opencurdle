@@ -425,6 +425,10 @@ func runInstances(opts *options, cfg *config.Config, action runner.Action, insta
 	}
 
 	ropts.Signals = sigs
+	// Ctrl-C in a terminal reaches OpenTofu itself, and passing it on as
+	// well would interrupt OpenTofu twice, which stops it without releasing
+	// state locks. Any other interrupt was sent to OpenCurdle alone.
+	ropts.ForwardInterrupt = !inForeground()
 	ropts.Executable = executable
 	ropts.AutoApprove = opts.autoApprove
 	ropts.NoBackend = opts.noBackend

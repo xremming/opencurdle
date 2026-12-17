@@ -337,8 +337,12 @@ OpenTofu is the `CURDLE_TOFU` environment variable if it is set, and
 
 Pressing Ctrl-C lets the current OpenTofu command handle the interruption as
 usual and then stops the run before the next OpenTofu command, including the
-next command of the same instance. A `SIGTERM` is passed
-on to the running OpenTofu process.
+next command of the same instance. A `SIGTERM` is passed on to the running
+OpenTofu process. When OpenCurdle does not run in the foreground of a
+terminal, as in CI or in the background, a `SIGINT` is passed on too, since
+it was sent to OpenCurdle alone, for example by `kill -INT` or a CI runner
+cancelling the job. A run that receives either signal always fails, even
+when the OpenTofu command it interrupted was the last one and finished.
 
 ### Plan summary
 
