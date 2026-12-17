@@ -414,11 +414,21 @@ func (st *state) loadData(blocks []*hcl.Block) {
 		if !st.relativePath(path, attr.Expr.Range(), "A data source path") {
 			continue
 		}
+		written := path
 		path = filepath.Join(filepath.Dir(block.DefRange.Filename), filepath.FromSlash(path))
 
 		val, err := readJSON(path)
 		if err != nil {
 			st.errorf(attr.Expr.Range().Ptr(), "Failed to read data source", "Could not read %s: %s.", path, err)
+			continue
+		}
+		if at, found := findNUL(val); found {
+			if at == "" {
+				at = "its top level"
+			}
+			st.errorf(attr.Expr.Range().Ptr(), "Invalid character in data source",
+				"The JSON file %s contains a NUL character at %s. OpenCurdle uses NUL characters to stand for secrets and outputs of other stacks, so data cannot contain them.",
+				written, at)
 			continue
 		}
 
@@ -456,6 +466,39 @@ func readJSON(path string) (cty.Value, error) {
 	}
 
 	return ctyjson.Unmarshal(buf, ty)
+}
+
+// findNUL returns the path of the first string or object key in val that
+// contains a NUL character.
+func findNUL(val cty.Value) (string, bool) {
+	var found cty.Path
+	_ = cty.Walk(val, func(path cty.Path, v cty.Value) (bool, error) {
+		if found != nil {
+			return false, nil
+		}
+		if len(path) > 0 {
+			var key string
+			switch step := path[len(path)-1].(type) {
+			case cty.GetAttrStep:
+				key = step.Name
+			case cty.IndexStep:
+				if step.Key.Type() == cty.String {
+					key = step.Key.AsString()
+				}
+			}
+			if strings.Contains(key, "\x00") {
+				found = path.Copy()
+				return false, nil
+			}
+		}
+		if v.Type() == cty.String && v.IsKnown() && !v.IsNull() && strings.Contains(v.AsString(), "\x00") {
+			found = path.Copy()
+			return false, nil
+		}
+		return true, nil
+	})
+
+	return formatPath(found), found != nil
 }
 
 func (st *state) loadLocals(blocks []*hcl.Block) {

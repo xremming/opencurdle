@@ -1285,3 +1285,28 @@ stack "app" {
 		t.Errorf("x = %#v", x)
 	}
 }
+
+func TestDataSourceWithNUL(t *testing.T) {
+	tests := []struct {
+		json string
+		at   string
+	}{
+		{`{"tenants": [{"name": "a"}, {"name": "b\u0000"}]}`, `at ["tenants"][1]["name"]`},
+		{`{"tenants": {"a\u0000b": 1}}`, `at ["tenants"]["a\u0000b"]`},
+		{`"\u0000curdle-secret:token\u0000"`, "at its top level"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.at, func(t *testing.T) {
+			_, diags, loader := loadSource(t, map[string]string{
+				"curdle.hcl":   "data \"json\" \"tenants\" {\n  path = \"tenants.json\"\n}\n",
+				"tenants.json": tt.json,
+			})
+			want := "The JSON file tenants.json contains a NUL character " + tt.at + "."
+			if len(diags) != 1 || diags[0].Summary != "Invalid character in data source" ||
+				!strings.Contains(diags[0].Detail, want) || diags[0].Subject.Start.Line != 2 {
+				t.Errorf("want one error on line 2 with detail %q, got:\n%s", want, formatDiags(loader, diags))
+			}
+		})
+	}
+}

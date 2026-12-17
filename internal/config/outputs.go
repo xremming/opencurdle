@@ -262,6 +262,29 @@ func quoteHCL(s string) string {
 	return EscapeTemplate(quoted)
 }
 
+// formatPath writes a path into a value as HCL index steps, such as
+// ["tenants"][0]["name"], or "" for the value itself.
+func formatPath(path cty.Path) string {
+	var b strings.Builder
+	for _, step := range path {
+		switch s := step.(type) {
+		case cty.GetAttrStep:
+			b.WriteString("[" + quoteHCL(s.Name) + "]")
+		case cty.IndexStep:
+			switch {
+			case s.Key.Type() == cty.String && s.Key.IsKnown() && !s.Key.IsNull():
+				b.WriteString("[" + quoteHCL(s.Key.AsString()) + "]")
+			case s.Key.Type() == cty.Number && s.Key.IsKnown() && !s.Key.IsNull():
+				b.WriteString("[" + s.Key.AsBigFloat().Text('f', -1) + "]")
+			default:
+				b.WriteString("[?]")
+			}
+		}
+	}
+
+	return b.String()
+}
+
 func hclIdentifier(s string) bool {
 	if s == "" {
 		return false

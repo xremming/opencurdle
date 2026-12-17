@@ -89,7 +89,9 @@ data "json" "tenants" {
 
 Reads a JSON file, relative to the file that declares the data source. The
 content is available as `data.json.<name>`; JSON objects become objects and
-arrays become tuples. `json` is the only type.
+arrays become tuples. `json` is the only type. A string or key in the file
+cannot contain a NUL character (`\u0000`), which OpenCurdle uses to stand for
+secrets and outputs of other stacks.
 
 | Argument | Description |
 |---|---|
