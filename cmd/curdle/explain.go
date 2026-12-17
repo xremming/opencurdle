@@ -123,16 +123,21 @@ func writeExplainText(w io.Writer, inst *config.Instance, settings []*config.Set
 		lines = append(lines, explainLine{indent: len(parents), name: last, value: settingText(inst, s, files), origin: origin(s)})
 	}
 
-	nameWidth, valueWidth := 0, 0
+	nameWidth, valueWidth, headerWidth := 0, 0, 0
 	for _, line := range lines {
-		if line.header {
-			continue
+		switch {
+		case !line.header:
+			nameWidth = max(nameWidth, 2*line.indent+len(line.name))
+			valueWidth = max(valueWidth, min(len(line.value), maxValueWidth))
+		case line.origin != "":
+			headerWidth = max(headerWidth, 2*line.indent+len(line.name))
 		}
-		nameWidth = max(nameWidth, 2*line.indent+len(line.name))
-		valueWidth = max(valueWidth, min(len(line.value), maxValueWidth))
 	}
 
-	originColumn := nameWidth + 3 + valueWidth + 2
+	// A block header with an origin can be wider than the settings below
+	// it, such as when a path limits the output to one block, and its
+	// origin must not be glued to it.
+	originColumn := max(nameWidth+3+valueWidth, headerWidth) + 2
 	var b strings.Builder
 	b.WriteString(inst.ID + "\n\n")
 	for _, line := range lines {
@@ -147,7 +152,8 @@ func writeExplainText(w io.Writer, inst *config.Instance, settings []*config.Set
 			// its own, where it stays in the origin column.
 			fmt.Fprintf(&b, "%-*s = %s\n%*s%s", nameWidth, name, line.value, originColumn, "", line.origin)
 		default:
-			fmt.Fprintf(&b, "%-*s = %-*s  %s", nameWidth, name, valueWidth, line.value, line.origin)
+			setting := fmt.Sprintf("%-*s = %s", nameWidth, name, line.value)
+			fmt.Fprintf(&b, "%-*s%s", originColumn, setting, line.origin)
 		}
 		b.WriteString("\n")
 	}
