@@ -535,6 +535,29 @@ env "b" { after = [envs.a] }`,
 			detail:  "env cannot be referenced in local values",
 		},
 		{
+			name:    "var copied from OpenTofu",
+			src:     appArgument(`var.region`),
+			summary: "Unknown variable",
+			detail:  "Use params for values that differ between envs and stacks",
+			line:    8,
+		},
+		{
+			name: "path.module copied from OpenTofu",
+			src: `locals {
+  a = "${path.module}/files"
+}`,
+			summary: "Unknown variable",
+			detail:  "Paths in the configuration are relative to the file that sets them.",
+			line:    2,
+		},
+		{
+			name:    "module output copied from OpenTofu",
+			src:     appArgument(`module.network.vpc_id`),
+			summary: "Unknown variable",
+			detail:  "refer to needs.<stack>.<output>",
+			line:    8,
+		},
+		{
 			name: "params referencing params",
 			src: `env "dev" {
   params {

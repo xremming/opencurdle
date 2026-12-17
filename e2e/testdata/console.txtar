@@ -21,6 +21,7 @@ cmp stdout want/errors.txt
 stderr 'Error: Stack not in needs'
 stderr '1: needs.database.url'
 stderr 'Error: Invalid use of a secret or output'
+stderr 'There is no variable named "var"\. var only exists when OpenTofu runs'
 ! stderr 'should-never-run'
 
 stdin global-errors.txt
@@ -93,6 +94,7 @@ keys(envs)
 "api.${params.domain}"
 needs.database.url
 upper(secret.token)
+var.region
 -- global-errors.txt --
 "api.${params.domain}"
 -- want/instance.txt --

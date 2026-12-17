@@ -27,6 +27,11 @@ configuration.
 | `secret.<name>` | A [secret](/concepts/providers-and-secrets/#secrets). |
 | `secret_source.<name>` | A secret source, for a secret's `source`. |
 
+OpenTofu's own names, such as `var`, `path`, `terraform`, `each`, `count`,
+`self` and `module`, only exist when OpenTofu runs, so OpenCurdle
+expressions cannot use them. Using one is an error that names the
+alternative, such as `params` for `var` or `needs` for `module`.
+
 ## Where names can be used
 
 Settings are evaluated in a fixed order, and each can only use names that are

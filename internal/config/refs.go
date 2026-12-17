@@ -29,6 +29,19 @@ var namespaces = map[string]string{
 	"secret_source":     "",
 }
 
+// opentofuNames explains the top-level names of OpenTofu that do not exist in
+// OpenCurdle, which users write when they copy configuration from OpenTofu
+// and which HCL would report as unknown, or even suggest data instead of.
+var opentofuNames = map[string]string{
+	"var":       "var only exists when OpenTofu runs, in hand-written .tf files that read the root variables of a variables block. Use params for values that differ between envs and stacks, or local values for shared ones.",
+	"path":      "path.module and the other values of path only exist when OpenTofu runs. Paths in the configuration are relative to the file that sets them.",
+	"terraform": "terraform.workspace and the other values of terraform only exist when OpenTofu runs. Stack instances take the place of workspaces, so use env or stack instead.",
+	"each":      "each only exists in OpenTofu resources and modules with for_each. Use a for expression to compute a value for each element.",
+	"count":     "count only exists in OpenTofu resources and modules with count. Use a for expression to compute a value for each element.",
+	"self":      "self only exists in OpenTofu provisioners and connection blocks.",
+	"module":    "Outputs of modules only exist when OpenTofu runs. To use an output of another stack, list the stack in needs and refer to needs.<stack>.<output>.",
+}
+
 // scope describes which namespaces an expression may reference.
 type scope struct {
 	// what names the place being evaluated, for diagnostics.
@@ -87,6 +100,16 @@ func (s scope) check(expr hcl.Expression) hcl.Diagnostics {
 				Severity: hcl.DiagError,
 				Summary:  "Reference not allowed here",
 				Detail:   fmt.Sprintf("%s cannot be referenced in %s.%s", root, s.what, hint),
+				Subject:  &rng,
+			})
+			continue
+		}
+
+		if hint, ok := opentofuNames[root]; ok && !allowed {
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Unknown variable",
+				Detail:   fmt.Sprintf("There is no variable named %q. %s", root, hint),
 				Subject:  &rng,
 			})
 			continue
