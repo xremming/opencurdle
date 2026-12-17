@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -115,5 +116,63 @@ func TestFindDirErrors(t *testing.T) {
 				t.Errorf("got %q: %s", diags[0].Summary, diags[0].Detail)
 			}
 		})
+	}
+}
+
+// TestFindDirStopsAtHome checks that outside a repository the search does
+// not look in the home folder, where .config/curdle.hcl is the user's own
+// settings rather than a pointer, or in the folders above it.
+func TestFindDirStopsAtHome(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"curdle.hcl":              "",
+		"home/.config/curdle.hcl": `dir = "infra"`,
+		"home/infra/curdle.hcl":   "",
+		"home/scratch/a/":         "",
+	})
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(root, "home"))
+
+	_, diags := NewLoader().FindDir(filepath.Join(root, "home", "scratch", "a"))
+	if !diags.HasErrors() || !strings.Contains(diags[0].Detail, "does not look in your home folder") {
+		t.Errorf("got %s", diags.Error())
+	}
+
+	// A configuration below the home folder is still found.
+	infra := filepath.Join(root, "home", "infra")
+	if got, diags := NewLoader().FindDir(infra); diags.HasErrors() || got != infra {
+		t.Errorf("got %s: %s", got, diags.Error())
+	}
+}
+
+// TestFindDirSkipsSharedFolders checks that the search does not look in a
+// folder that other users can add files to, such as /tmp, where anyone could
+// plant a configuration. A folder of the user's own that every user can
+// write to is still searched, as checkouts on Windows drives under WSL or in
+// some CI containers have every folder writable by all.
+func TestFindDirSkipsSharedFolders(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no permission bit for every user")
+	}
+
+	root := writeTree(t, map[string]string{
+		"shared/curdle.hcl": "",
+		"shared/mine/a/":    "",
+	})
+	shared := filepath.Join(root, "shared")
+	start := filepath.Join(shared, "mine", "a")
+
+	if err := os.Chmod(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if got, diags := NewLoader().FindDir(start); diags.HasErrors() || got != shared {
+		t.Errorf("own folder writable by all: got %s: %s", got, diags.Error())
+	}
+
+	if err := os.Chmod(shared, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	_, diags := NewLoader().FindDir(start)
+	if !diags.HasErrors() || !strings.Contains(diags[0].Detail, "because other users can add files to it") {
+		t.Errorf("folder with the sticky bit: got %s", diags.Error())
 	}
 }

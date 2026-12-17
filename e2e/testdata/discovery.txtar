@@ -1,0 +1,43 @@
+# Outside a repository, the search for the configuration does not look in a
+# folder that other users can add files to, where anyone could plant one, or
+# in the home folder, whose .config/curdle.hcl is not a pointer.
+
+[windows] skip 'Windows has no permission bit for every user'
+
+# A folder of one's own that every user can write to is still searched, as
+# checkouts on Windows drives under WSL have every folder writable by all.
+chmod 0777 shared
+cd shared/mine/work
+curdle list
+stdout '^dev/planted$'
+
+# A folder with the sticky bit, like /tmp, is not. testscript's chmod only
+# sets permission bits.
+exec chmod 1777 $WORK/shared
+! curdle list
+status 1
+stderr 'No configuration found'
+stderr 'because other users can add files to it'
+! stdout planted
+
+# --dir still reads a configuration there.
+curdle list --dir $WORK/shared
+stdout '^dev/planted$'
+
+env HOME=$WORK/home
+cd $WORK/home/scratch
+! curdle list
+stderr 'does not look in your home folder'
+
+-- shared/curdle.hcl --
+env "dev" {}
+
+stack "planted" {
+  envs = [envs.dev]
+}
+-- shared/mine/work/.keep --
+-- home/.config/curdle.hcl --
+dir = "infra"
+-- home/infra/curdle.hcl --
+env "dev" {}
+-- home/scratch/.keep --

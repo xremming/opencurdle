@@ -32,14 +32,35 @@ var pointerSchema = &hcl.BodySchema{
 // and it points to the configuration when it has a pointer file, whose dir is
 // relative to the folder holding it. The search stops at the repository root,
 // the first folder with a .git entry, or at the filesystem root.
+//
+// Outside a repository, the search would otherwise reach folders that other
+// people control. So it never looks in the home folder or above it, where
+// .config/curdle.hcl would be the user's own settings rather than a pointer,
+// nor in a folder that other users can add files to, such as /tmp, where
+// anyone could plant a configuration whose commands curdle would then run.
 func (l *Loader) FindDir(start string) (string, hcl.Diagnostics) {
 	dir, err := filepath.Abs(start)
 	if err != nil {
 		return "", errorDiag("Failed to find the configuration", "Could not resolve %s: %s.", start, err)
 	}
 	from := dir
+	home := homeDir()
 
+	// last is the last folder searched, for the error when nothing is found.
+	var last, stop string
 	for {
+		info, err := os.Stat(dir)
+		switch {
+		case err == nil && home != nil && os.SameFile(info, home):
+			stop = " The search does not look in your home folder or above it."
+		case err == nil && sharedFolder(info):
+			stop = fmt.Sprintf(" The search does not look in %s, because other users can add files to it.", dir)
+		}
+		if stop != "" {
+			break
+		}
+		last = dir
+
 		if exists(filepath.Join(dir, MarkerFile)) {
 			return dir, nil
 		}
@@ -61,12 +82,34 @@ func (l *Loader) FindDir(start string) (string, hcl.Diagnostics) {
 
 		parent := filepath.Dir(dir)
 		if exists(filepath.Join(dir, ".git")) || parent == dir {
-			return "", errorDiag("No configuration found",
-				"No folder from %s up to %s has %s, %s or %s. Run curdle inside the configuration folder, add a pointer file, or name the folder with --dir.",
-				from, dir, MarkerFile, pointerFiles[0], pointerFiles[1])
+			break
 		}
 		dir = parent
 	}
+
+	if last == "" {
+		return "", errorDiag("No configuration found",
+			"No folder was searched for %s, %s or %s.%s Run curdle inside the configuration folder, or name the folder with --dir.",
+			MarkerFile, pointerFiles[0], pointerFiles[1], stop)
+	}
+
+	return "", errorDiag("No configuration found",
+		"No folder from %s up to %s has %s, %s or %s.%s Run curdle inside the configuration folder, add a pointer file, or name the folder with --dir.",
+		from, last, MarkerFile, pointerFiles[0], pointerFiles[1], stop)
+}
+
+// homeDir returns the user's home folder, or nil when there is none.
+func homeDir() os.FileInfo {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	info, err := os.Stat(home)
+	if err != nil {
+		return nil
+	}
+
+	return info
 }
 
 // followPointer reads a pointer file and returns the configuration folder it
