@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -134,7 +136,7 @@ func githubDiagnostic(diag *hcl.Diagnostic) string {
 	var props []string
 	if rng := diag.Subject; rng != nil {
 		props = append(props,
-			"file="+githubProperty(rng.Filename),
+			"file="+githubProperty(githubPath(rng.Filename)),
 			fmt.Sprintf("line=%d", rng.Start.Line),
 			fmt.Sprintf("col=%d", rng.Start.Column),
 			fmt.Sprintf("endLine=%d", rng.End.Line),
@@ -149,6 +151,32 @@ func githubDiagnostic(diag *hcl.Diagnostic) string {
 	}
 
 	return "::" + severity(diag) + " " + strings.Join(props, ",") + "::" + githubData(message)
+}
+
+// githubPath returns filename relative to the root of its repository, which
+// is what GitHub resolves the file of an annotation against. File names are
+// relative to the working directory, or absolute, so a job that runs in a
+// subfolder would otherwise annotate files that do not exist. Without a
+// repository, as in a checkout without .git, the root is GITHUB_WORKSPACE.
+// Other files keep their name.
+func githubPath(filename string) string {
+	abs, err := filepath.Abs(filename)
+	if err != nil {
+		return filename
+	}
+	root := repositoryRoot(filepath.Dir(abs))
+	if root == "" {
+		root = os.Getenv("GITHUB_WORKSPACE")
+	}
+	if root == "" {
+		return filename
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || isOutside(rel) {
+		return filename
+	}
+
+	return filepath.ToSlash(rel)
 }
 
 // githubData escapes the message of a workflow command.

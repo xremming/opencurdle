@@ -81,8 +81,10 @@ commands print them as text; [`validate`](#validate) and [`fmt`](#fmt) take
 `compact` is what editor linters and problem matchers usually expect, such as
 Vim's quickfix list, nvim-lint or a VS Code task. Run [`curdle
 validate`](#validate) from the editor when a file is saved. File names are
-relative to the current folder, so run OpenCurdle from the repository root in
-CI for GitHub to match annotations to files.
+relative to the current folder. In the `github` format they are relative to
+the repository root instead, or to `GITHUB_WORKSPACE` outside a repository,
+since that is where GitHub looks for the files of annotations, so a job can
+run OpenCurdle from any folder.
 
 ## Exit codes
 

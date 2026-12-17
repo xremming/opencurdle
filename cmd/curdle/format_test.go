@@ -161,6 +161,53 @@ stack "api" {
 	}
 }
 
+// TestGithubPaths checks that annotations name files relative to the
+// repository root, which GitHub resolves them against, from any folder.
+func TestGithubPaths(t *testing.T) {
+	t.Setenv("GITHUB_WORKSPACE", "")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	infra := filepath.Join(root, "infra")
+	if err := os.MkdirAll(infra, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(infra, "curdle.hcl"), []byte("stack \"x\" {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct{ wd, dir string }{
+		{root, "infra"},
+		{infra, ""},
+		{t.TempDir(), infra},
+	} {
+		t.Chdir(tt.wd)
+		args := []string{"validate", "--diagnostics", "github"}
+		if tt.dir != "" {
+			args = append(args, "--dir", tt.dir)
+		}
+		code, stdout, stderr := runCommand(t, args...)
+		if code != 1 || !strings.HasPrefix(stdout, "::error file=infra/curdle.hcl,line=1,") {
+			t.Errorf("validate from %s with --dir %q: code %d, stdout %q, stderr %q", tt.wd, tt.dir, code, stdout, stderr)
+		}
+	}
+
+	// Without a repository, GITHUB_WORKSPACE is the root, and files outside
+	// it keep their name.
+	if err := os.Remove(filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GITHUB_WORKSPACE", root)
+	if got := githubPath(filepath.Join(infra, "curdle.hcl")); got != "infra/curdle.hcl" {
+		t.Errorf("githubPath in GITHUB_WORKSPACE = %q", got)
+	}
+	outside := filepath.Join(t.TempDir(), "curdle.hcl")
+	if got := githubPath(outside); got != outside {
+		t.Errorf("githubPath outside GITHUB_WORKSPACE = %q", got)
+	}
+}
+
 func TestGithubEscaping(t *testing.T) {
 	if got := githubProperty("a:b,c%d\ne"); got != "a%3Ab%2Cc%25d%0Ae" {
 		t.Errorf("githubProperty = %q", got)
