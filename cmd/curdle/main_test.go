@@ -361,15 +361,7 @@ func TestPlanCommand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "stacks", ".terraform", "plugin-cache")); err != nil {
 		t.Errorf("plugin cache: %v", err)
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, "stacks"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	if strings.Join(names, ",") != ".terraform,dev_database,global_projects" {
+	if names := stackFolders(t, dir); strings.Join(names, ",") != ".terraform,dev_database,global_projects" {
 		t.Errorf("generated folders = %v", names)
 	}
 }
@@ -492,6 +484,97 @@ func fakeTool(t *testing.T, plan string) string {
 	t.Setenv("TF_PLUGIN_CACHE_DIR", "")
 
 	return log
+}
+
+// stackFolders returns the names of the folders in a configuration's stacks
+// folder.
+func stackFolders(t *testing.T, dir string) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(filepath.Join(dir, "stacks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+
+	return names
+}
+
+func TestApplyCommand(t *testing.T) {
+	t.Run("auto-approve", func(t *testing.T) {
+		dir := fixture(t)
+		log := fakeTool(t, "{}")
+		code, stdout, stderr := runCommand(t, "apply", "--dir", dir, "--auto-approve", "--lock-timeout=5m", "prod/database")
+		if code != 0 {
+			t.Fatalf("apply: code %d, stderr %q", code, stderr)
+		}
+		// Apply has no summary, only a closing line.
+		if !strings.HasSuffix(stdout, "\nRan \"apply\" for 2 stack instances.\n") || strings.Contains(stdout, "summary") {
+			t.Errorf("stdout = %q", stdout)
+		}
+		content, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "global_projects init -input=false\n" +
+			"global_projects apply -input=false -auto-approve -lock-timeout=5m\n" +
+			"prod_database init -input=false\n" +
+			"prod_database apply -input=false -auto-approve -lock-timeout=5m -parallelism=1\n"
+		if string(content) != want {
+			t.Errorf("tofu calls = %q, want %q", content, want)
+		}
+		// Only the selected stacks were generated.
+		if got := strings.Join(stackFolders(t, dir), ","); got != "global_projects,prod_database" {
+			t.Errorf("stack folders = %s", got)
+		}
+	})
+
+	t.Run("asking", func(t *testing.T) {
+		log := fakeTool(t, "{}")
+		if code, _, stderr := runCommand(t, "apply", "--dir", fixture(t), "global/projects"); code != 0 {
+			t.Fatalf("apply: code %d, stderr %q", code, stderr)
+		}
+		content, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Without --auto-approve the tool asks, so it may read the input.
+		if want := "global_projects init -input=false\nglobal_projects apply\n"; string(content) != want {
+			t.Errorf("tofu calls = %q, want %q", content, want)
+		}
+	})
+
+	t.Run("failure", func(t *testing.T) {
+		dir := fixture(t)
+		log := fakeTool(t, "{}")
+		// The fake tool fails to apply the first instance.
+		failing := filepath.Join(t.TempDir(), "tofu")
+		script := "#!/bin/sh\n\"" + os.Getenv("CURDLE_TOFU") + "\" \"$@\"\n" +
+			"if [ \"$1\" = apply ] && [ \"$(basename \"$PWD\")\" = global_projects ]; then exit 3; fi\n"
+		if err := os.WriteFile(failing, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CURDLE_TOFU", failing)
+
+		code, stdout, stderr := runCommand(t, "apply", "--dir", dir, "--auto-approve", "prod/database")
+		if code != 1 {
+			t.Errorf("apply: code %d, want 1", code)
+		}
+		if !strings.Contains(stderr, "The run failed: stack instance global/projects: tofu apply: exit status 3.") || strings.Contains(stdout, "Ran \"apply\"") {
+			t.Errorf("stdout %q, stderr %q", stdout, stderr)
+		}
+		content, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The run stops at the failure: prod/database is never applied.
+		if want := "global_projects init -input=false\nglobal_projects apply -input=false -auto-approve\n"; string(content) != want {
+			t.Errorf("tofu calls = %q, want %q", content, want)
+		}
+	})
 }
 
 func TestInitFlags(t *testing.T) {
