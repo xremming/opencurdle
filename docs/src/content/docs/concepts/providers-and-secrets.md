@@ -292,6 +292,11 @@ declares that variable as sensitive:
 When OpenCurdle runs OpenTofu, it reads the secret and passes it as
 `TF_VAR_identity_admin_password`.
 
+Since the secret becomes a root variable, a stack whose provider
+configuration uses it cannot have a [variable](/concepts/params-labels-variables/#variables)
+of the same name, and its `environment` block cannot set
+`TF_VAR_identity_admin_password`, which would replace the secret.
+
 ### Secrets in environment variables
 
 Many providers read their credentials from environment variables. The

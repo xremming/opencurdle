@@ -103,6 +103,7 @@ func (st *state) evaluate() *Config {
 			continue
 		}
 		inst.Reads = ev.outputs.list()
+		collected.add(decl.id, checkRemoteStateNames(inst.Reads))
 
 		// Folders that differ only in case are the same folder on the
 		// default file systems of macOS and Windows. They are rejected on
@@ -159,7 +160,7 @@ func (st *state) evaluate() *Config {
 	// would miss a cycle through it.
 	if !st.diags.HasErrors() {
 		st.resolveDependencies(cfg)
-		st.checkReadBackends(cfg)
+		st.checkReads(cfg)
 	}
 
 	return cfg
@@ -178,6 +179,9 @@ type instanceEval struct {
 
 	// dirRange is the range of the dir argument, when one is set.
 	dirRange *hcl.Range
+
+	// variableRanges holds the range of each root variable's name.
+	variableRanges map[string]hcl.Range
 
 	// outputs makes the outputs of the instances in needs available, and
 	// records which of them the instance reads.
@@ -307,7 +311,13 @@ func (ev *instanceEval) run() *Instance {
 		inst.App = ev.evalApp(block, inst)
 	}
 
-	ev.evalProviders(inst, blocks["environment"])
+	providerSecrets := ev.evalProviders(inst, blocks["environment"])
+	for _, name := range sortedKeys(providerSecrets) {
+		if rng, ok := ev.variableRanges[name]; ok {
+			ev.errorf(&rng, "Secret named like a variable",
+				"The secret %q is used in provider configuration, where it becomes a root variable of the same name, so no variable can be named %q. Rename the secret or the variable.", name, name)
+		}
+	}
 
 	if ev.diags.HasErrors() {
 		return nil
@@ -401,6 +411,7 @@ func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
 // the variable blocks, which can declare a type and other settings.
 func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Block) map[string]*Variable {
 	out := map[string]*Variable{}
+	ev.variableRanges = map[string]hcl.Range{}
 
 	values, attrs, ok := ev.attributeMap(block, layerScope)
 	if ok {
@@ -411,6 +422,7 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 				continue
 			}
 			out[name] = &Variable{Value: val, Type: cty.NilType}
+			ev.variableRanges[name] = attrs[name].NameRange
 		}
 	}
 
@@ -487,6 +499,7 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 		}
 
 		out[name] = variable
+		ev.variableRanges[name] = block.LabelRanges[0]
 	}
 
 	return out
@@ -517,6 +530,13 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 		source = filepath.Join(filepath.Dir(sourceAttr.Range.Filename), filepath.FromSlash(source))
 		if abs, err := filepath.Abs(source); err == nil {
 			source = abs
+		}
+		// The generated module source is relative to the stack folder, which
+		// is impossible for a source on another volume on Windows.
+		if _, err := filepath.Rel(ev.st.stacksDir, source); err != nil {
+			ev.errorf(sourceAttr.Expr.Range().Ptr(), "Invalid app source",
+				"The app source %s cannot be reached with a relative path from the stacks folder %s.", source, ev.st.stacksDir)
+			return nil
 		}
 	}
 	app.Source = source
@@ -876,7 +896,9 @@ func (ev *instanceEval) evalRequiredProviders(inst *Instance, attr, providersAtt
 	}
 }
 
-func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
+// evalProviders evaluates the instance's provider configurations and
+// environment, and returns the secrets that provider configuration uses.
+func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) map[string]bool {
 	ctx := ev.ctx(map[string]cty.Value{"secret": ev.st.secretsValue()})
 	providerSecrets, envSecrets := map[string]bool{}, map[string]bool{}
 
@@ -899,6 +921,13 @@ func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
 		if ev.append(diags) {
 			inst.Environment = map[string]cty.Value{}
 			for _, attr := range sortedAttributes(attrs) {
+				// The runner passes these secrets as TF_VAR_<name>, which an
+				// environment variable of that name would replace.
+				if name, ok := strings.CutPrefix(attr.Name, "TF_VAR_"); ok && providerSecrets[name] {
+					ev.errorf(attr.NameRange.Ptr(), "Conflicting environment variable",
+						"The environment variable %s would replace the secret %q, which OpenCurdle passes to provider configuration as %s. Rename the variable or the secret.", attr.Name, name, attr.Name)
+					continue
+				}
 				val, diags := evalExpr(attr.Expr, ctx, environmentScope, cty.String)
 				if !ev.append(diags) {
 					continue
@@ -915,6 +944,8 @@ func (ev *instanceEval) evalProviders(inst *Instance, environment *hcl.Block) {
 	}
 
 	ev.evalSecrets(inst, providerSecrets, envSecrets)
+
+	return providerSecrets
 }
 
 // evalSecrets resolves the secrets that provider configuration and the
@@ -1005,10 +1036,35 @@ func evalBody(body hcl.Body, ctx *hcl.EvalContext, s scope) (*Body, hcl.Diagnost
 		out.Attributes[attr.Name] = val
 	}
 
+	// In OpenTofu's JSON syntax, arguments and blocks look alike, and so do
+	// the labels of a block and the block types nested in it, so the
+	// generated file would merge them into something neither meant.
+	labelCounts := map[string]int{}
 	for _, block := range parts.blocks {
+		rng := block.defRange
+		if _, isArgument := parts.attrs[block.typ]; isArgument {
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Argument and block with the same name",
+				Detail:   fmt.Sprintf("%q is used both as an argument and as a block. They look alike in OpenTofu's JSON syntax, so the generated file would merge them.", block.typ),
+				Subject:  &rng,
+			})
+			continue
+		}
+		if count, seen := labelCounts[block.typ]; seen && count != len(block.labels) {
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Inconsistent block labels",
+				Detail:   fmt.Sprintf("Blocks of type %q are used with %d and with %d labels, which collide in OpenTofu's JSON syntax.", block.typ, count, len(block.labels)),
+				Subject:  &rng,
+			})
+			continue
+		}
+		labelCounts[block.typ] = len(block.labels)
+
 		nested, nestedDiags := evalBody(block.body, ctx, s)
 		diags = append(diags, nestedDiags...)
-		out.Blocks = append(out.Blocks, &Block{Type: block.typ, Labels: block.labels, Body: nested})
+		out.Blocks = append(out.Blocks, &Block{Type: block.typ, Labels: block.labels, Body: nested, DeclRange: block.defRange})
 	}
 
 	return out, diags
@@ -1021,9 +1077,10 @@ type bodyParts struct {
 }
 
 type bodyPart struct {
-	typ    string
-	labels []string
-	body   hcl.Body
+	typ      string
+	labels   []string
+	body     hcl.Body
+	defRange hcl.Range
 }
 
 func (p bodyPart) key() string {
@@ -1091,7 +1148,7 @@ func bodyPartsOf(body hcl.Body) (*bodyParts, hcl.Diagnostics) {
 			out.attrs[name] = attr.AsHCLAttribute()
 		}
 		for _, block := range b.Blocks {
-			out.blocks = append(out.blocks, bodyPart{typ: block.Type, labels: block.Labels, body: block.Body})
+			out.blocks = append(out.blocks, bodyPart{typ: block.Type, labels: block.Labels, body: block.Body, defRange: block.DefRange()})
 		}
 		return out, nil
 
@@ -1212,6 +1269,31 @@ func sortedKeys[V any](m map[string]V) []string {
 	sort.Strings(keys)
 
 	return keys
+}
+
+// checkRemoteStateNames reports reads of instances whose
+// terraform_remote_state data sources would have the same name, such as
+// a_b/c and a/b_c, which are both read through a_b_c.
+func checkRemoteStateNames(reads []OutputRead) hcl.Diagnostics {
+	var diags hcl.Diagnostics
+	first := map[string]string{}
+	for _, read := range reads {
+		name := RemoteStateName(read.Instance)
+		prev, ok := first[name]
+		if !ok {
+			first[name] = read.Instance
+			continue
+		}
+		rng := read.Range
+		diags = append(diags, &hcl.Diagnostic{
+			Severity: hcl.DiagError,
+			Summary:  "Conflicting remote state names",
+			Detail:   fmt.Sprintf("The outputs of %s and %s would both be read through data.terraform_remote_state.%s. Rename an env or a stack.", prev, read.Instance, name),
+			Subject:  &rng,
+		})
+	}
+
+	return diags
 }
 
 // instanceDiags collects the diagnostics of every instance and combines those

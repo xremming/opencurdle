@@ -641,10 +641,6 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 			r.noteEnvironment(envName, inst, shell)
 			continue
 		}
-		if name, ok := strings.CutPrefix(envName, "TF_VAR_"); ok && slices.Contains(used, name) {
-			errs = append(errs, fmt.Errorf("the environment variable %s carries the secret %q into provider configuration and cannot be set", envName, name))
-			continue
-		}
 		t, err := config.TemplateOf(inst.Environment[envName])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("environment variable %s: internal error: %w", envName, err))

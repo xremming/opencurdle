@@ -216,7 +216,7 @@ func (r *renderer) variables(inst *config.Instance) (map[string]any, map[string]
 		}
 		name := s.Name
 		if _, ok := decls[name]; ok {
-			return nil, nil, fmt.Errorf("the secret %q has the same name as a variable; rename one of them", name)
+			return nil, nil, fmt.Errorf("internal error: the secret %q has the same name as a variable", name)
 		}
 		decls[name] = map[string]any{
 			"type":        "string",
@@ -237,7 +237,7 @@ func (r *renderer) app(cfg *config.Config, inst *config.Instance) (map[string]an
 		stackDir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
 		rel, err := filepath.Rel(stackDir, app.Source)
 		if err != nil {
-			return nil, nil, fmt.Errorf("cannot point at %s from %s: %w", app.Source, stackDir, err)
+			return nil, nil, fmt.Errorf("internal error: cannot point at %s from %s: %w", app.Source, stackDir, err)
 		}
 		// OpenTofu only treats a module source as a local path when it starts
 		// with "./" or "../".
@@ -302,7 +302,7 @@ func (r *renderer) body(b *config.Body) (map[string]any, error) {
 		// In JSON an argument and a block look alike, so a name used for both
 		// would silently merge them into something neither meant.
 		if _, isArgument := b.Attributes[block.Type]; isArgument {
-			return nil, fmt.Errorf("%q is used both as an argument and as a block", block.Type)
+			return nil, fmt.Errorf("internal error: %q is used both as an argument and as a block", block.Type)
 		}
 
 		inner, err := r.body(block.Body)
@@ -315,7 +315,7 @@ func (r *renderer) body(b *config.Body) (map[string]any, error) {
 			next, ok := container[key].(map[string]any)
 			if !ok {
 				if _, exists := container[key]; exists {
-					return nil, fmt.Errorf("%q is used both as an argument and as a block", key)
+					return nil, fmt.Errorf("internal error: blocks of type %q have different numbers of labels", block.Type)
 				}
 				next = map[string]any{}
 				container[key] = next
@@ -326,7 +326,7 @@ func (r *renderer) body(b *config.Body) (map[string]any, error) {
 		list, ok := container[key].([]any)
 		if !ok {
 			if _, exists := container[key]; exists {
-				return nil, fmt.Errorf("%q is used both as an argument and as a block", key)
+				return nil, fmt.Errorf("internal error: blocks of type %q have different numbers of labels", block.Type)
 			}
 		}
 		container[key] = append(list, inner)
@@ -438,12 +438,12 @@ func (r *renderer) remoteStates(cfg *config.Config, inst *config.Instance) (map[
 	for _, id := range sortedKeys(r.outputs) {
 		other := instances[id]
 		if other == nil {
-			return nil, fmt.Errorf("the outputs of %s are read, but it is not being generated", id)
+			return nil, fmt.Errorf("internal error: the outputs of %s are read, but it is not being generated", id)
 		}
 
 		name := config.RemoteStateName(id)
 		if previous, ok := readers[name]; ok {
-			return nil, fmt.Errorf("the outputs of %s and %s would both be read through data.terraform_remote_state.%s; rename an env or a stack", previous, id, name)
+			return nil, fmt.Errorf("internal error: the outputs of %s and %s would both be read through data.terraform_remote_state.%s", previous, id, name)
 		}
 		readers[name] = id
 
@@ -528,10 +528,10 @@ func (r *renderer) object(b *config.Body) (map[string]any, error) {
 	blocks := map[string][]any{}
 	for _, block := range b.Blocks {
 		if len(block.Labels) > 0 {
-			return nil, fmt.Errorf("the backend block %q has labels, which terraform_remote_state cannot take", block.Type)
+			return nil, fmt.Errorf("internal error: the backend block %q has labels, which terraform_remote_state cannot take", block.Type)
 		}
 		if _, isArgument := b.Attributes[block.Type]; isArgument {
-			return nil, fmt.Errorf("%q is used both as an argument and as a block", block.Type)
+			return nil, fmt.Errorf("internal error: %q is used both as an argument and as a block", block.Type)
 		}
 		inner, err := r.object(block.Body)
 		if err != nil {

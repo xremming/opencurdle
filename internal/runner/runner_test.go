@@ -693,16 +693,6 @@ func TestMalformedPlaceholderInEnvironment(t *testing.T) {
 	}
 }
 
-func TestEnvironmentCannotReplaceSecretVariable(t *testing.T) {
-	src := strings.Replace(twoEnvs, `API_KEY = "key:${secret.shared}"`, `TF_VAR_token = "plain"`, 1)
-	h := newHarness(t, src)
-
-	err := h.run(Init, false, "dev/app")
-	if err == nil || !strings.Contains(err.Error(), `carries the secret "token"`) {
-		t.Errorf("error = %v", err)
-	}
-}
-
 func TestRelativeTofuPath(t *testing.T) {
 	h := newHarness(t, twoEnvs)
 	t.Chdir(h.dir)

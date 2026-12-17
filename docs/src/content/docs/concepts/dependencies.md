@@ -175,6 +175,12 @@ and reports an error at the reference that reads the output; [Adopting
 OpenCurdle](/guides/adopting-and-removing/) describes how to move the backend
 over.
 
+The data source takes the backend's settings as an object, so a backend
+with labelled nested blocks cannot be read either. The data sources are named
+after the instance IDs with `/` replaced by `_`, so a stack cannot read two
+instances whose IDs differ only there, such as `a_b/c` and `a/b_c`. Both are
+reported at the reference that reads the output.
+
 - The other stack must have the output in its root module: listed in its
   app's [`outputs`](/concepts/apps/#outputs) block, or declared in an
   [OpenTofu file in its folder](/concepts/stack-files/). OpenCurdle does not

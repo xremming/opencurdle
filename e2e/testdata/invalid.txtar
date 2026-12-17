@@ -45,6 +45,13 @@ status 1
 stderr 'Backend not set in OpenCurdle'
 ! exists stacks/dev/db
 
+# A secret in provider configuration becomes a root variable, so a variable
+# of the same name is reported where it is set, once for every instance.
+cd $WORK/secret-clash
+! curdle validate --diagnostics compact
+status 1
+cmp stderr $WORK/want/secret-clash.txt
+
 cd $WORK/reference
 ! curdle validate --diagnostics github
 status 1
@@ -114,6 +121,38 @@ terraform {
     key    = "net.tfstate"
   }
 }
+-- secret-clash/curdle.hcl --
+env "dev" {}
+env "prod" {}
+
+secret_source "vault" {
+  command = ["vault", "$KEY"]
+}
+
+secret "token" {
+  source = secret_source.vault
+  key    = "token"
+}
+
+required_provider "null" {
+  source  = "hashicorp/null"
+  version = "~> 3.0"
+}
+
+provider "null" {
+  token = secret.token
+}
+
+stack "app" {
+  envs      = [envs.dev, envs.prod]
+  providers = [provider.null]
+
+  variables {
+    token = "not the secret"
+  }
+}
+-- want/secret-clash.txt --
+curdle.hcl:27:5: error: Secret named like a variable: The secret "token" is used in provider configuration, where it becomes a root variable of the same name, so no variable can be named "token". Rename the secret or the variable. This happened while evaluating the stack instances dev/app and prod/app.
 -- want/syntax.txt --
 curdle.hcl:1:11: error: Unclosed configuration block: There is no closing brace for this block before the end of the file. This may be caused by incorrect brace nesting elsewhere in this file.
 -- want/reference.txt --

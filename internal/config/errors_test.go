@@ -1459,3 +1459,168 @@ stack "app" {
 		t.Errorf("unexpected errors:\n%s", formatDiags(loader, diags))
 	}
 }
+
+// TestNameClashes covers names that would collide in the generated files.
+func TestNameClashes(t *testing.T) {
+	// withSecret declares a provider that uses the secret token, and a stack
+	// that uses the provider, with body on line 15.
+	withSecret := func(provider, body string) string {
+		return `env "dev" {}
+secret_source "vault" { command = ["vault"] }
+secret "token" {
+  source = secret_source.vault
+  key    = "T"
+}
+required_provider "p" {
+  source  = "acme/p"
+  version = "1.0"
+}
+provider "p" { ` + provider + ` }
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.p]
+  ` + body + `
+}`
+	}
+
+	tests := []struct {
+		name string
+		src  string
+
+		// summary is empty for a valid configuration.
+		summary, detail string
+		line            int
+	}{
+		{
+			name:    "secret named like a variable",
+			src:     withSecret("value = secret.token", `variables { token = "x" }`),
+			summary: "Secret named like a variable",
+			detail:  `The secret "token" is used in provider configuration, where it becomes a root variable of the same name, so no variable can be named "token".`,
+			line:    15,
+		},
+		{
+			name:    "secret named like a variable block",
+			src:     withSecret("value = secret.token", `variable "token" { value = "x" }`),
+			summary: "Secret named like a variable",
+			line:    15,
+		},
+		{
+			name: "secret in the environment named like a variable",
+			src:  withSecret("", `variables { token = "x" }`+"\n  environment { TOKEN = secret.token }"),
+		},
+		{
+			name:    "TF_VAR_ of a provider secret",
+			src:     withSecret("value = secret.token", `environment { TF_VAR_token = "x" }`),
+			summary: "Conflicting environment variable",
+			detail:  `The environment variable TF_VAR_token would replace the secret "token", which OpenCurdle passes to provider configuration as TF_VAR_token.`,
+			line:    15,
+		},
+		{
+			name: "TF_VAR_ of a secret only in the environment",
+			src:  withSecret("", `environment { TF_VAR_token = secret.token }`),
+		},
+		{
+			name:    "argument and block with the same name",
+			src:     withSecret("\n  rule = [{ n = 0 }]\n  rule {\n    n = 1\n  }\n", ""),
+			summary: "Argument and block with the same name",
+			detail:  `"rule" is used both as an argument and as a block.`,
+			line:    13,
+		},
+		{
+			name:    "blocks with different numbers of labels",
+			src:     withSecret("\n  endpoint \"eu\" {}\n  endpoint {}\n", ""),
+			summary: "Inconsistent block labels",
+			detail:  `Blocks of type "endpoint" are used with 1 and with 0 labels`,
+			line:    13,
+		},
+		{
+			name: "blocks with the same numbers of labels",
+			src:  withSecret("\n  endpoint \"eu\" {}\n  endpoint \"us\" {}\n", ""),
+		},
+		{
+			name: "labelled backend block of a stack that is read",
+			src: `env "dev" {}
+stack "db" {
+  envs = [envs.dev]
+  backend "local" {
+    nested "x" {}
+  }
+}
+stack "app" {
+  envs  = [envs.dev]
+  needs = [stacks.db]
+  app {
+    source = "./apps/app"
+    name   = needs.db.name
+  }
+}`,
+			summary: "Backend cannot be read",
+			detail:  `The outputs read here come from a stack instance whose backend has the block "nested" with labels, at `,
+			line:    13,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": tt.src})
+			if tt.summary == "" {
+				if diags.HasErrors() {
+					t.Errorf("unexpected errors:\n%s", formatDiags(loader, diags))
+				}
+				return
+			}
+			if len(diags) != 1 || diags[0].Summary != tt.summary || !strings.Contains(diags[0].Detail, tt.detail) ||
+				diags[0].Subject == nil || diags[0].Subject.Start.Line != tt.line {
+				t.Errorf("want one error %q with detail %q on line %d, got:\n%s", tt.summary, tt.detail, tt.line, formatDiags(loader, diags))
+			}
+		})
+	}
+}
+
+func TestLabelledBackendReportedOnce(t *testing.T) {
+	_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `env "dev" {}
+env "prod" {}
+defaults {
+  backend "local" {
+    nested "x" {}
+  }
+}
+stack "db" { envs = [envs.dev, envs.prod] }
+stack "app" {
+  envs  = [envs.dev, envs.prod]
+  needs = [stacks.db]
+  app {
+    source = "./apps/app"
+    name   = needs.db.name
+  }
+}`})
+
+	if len(diags) != 1 || diags[0].Summary != "Backend cannot be read" || diags[0].Subject.Start.Line != 14 ||
+		!strings.HasSuffix(diags[0].Detail, "This happened while evaluating the stack instances dev/app and prod/app.") {
+		t.Errorf("want one error on line 14 for dev/app and prod/app, got:\n%s", formatDiags(loader, diags))
+	}
+}
+
+func TestRemoteStateNameCollisionReportedOnce(t *testing.T) {
+	_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `env "a_b" {}
+env "a" {}
+env "dev" {}
+env "prod" {}
+stack "c" { envs = [envs.a_b] }
+stack "b_c" { envs = [envs.a] }
+stack "r" {
+  envs  = [envs.dev, envs.prod]
+  needs = [envs.a_b.stacks.c, envs.a.stacks.b_c]
+  app {
+    source = "./apps/r"
+    x      = needs.c.o
+    y      = needs.b_c.o
+  }
+}`})
+
+	want := "The outputs of a/b_c and a_b/c would both be read through data.terraform_remote_state.a_b_c. Rename an env or a stack.\n\n" +
+		"This happened while evaluating the stack instances dev/r and prod/r."
+	if len(diags) != 1 || diags[0].Summary != "Conflicting remote state names" || diags[0].Detail != want || diags[0].Subject.Start.Line != 12 {
+		t.Errorf("want one error on line 12 with detail %q, got:\n%s", want, formatDiags(loader, diags))
+	}
+}

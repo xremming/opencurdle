@@ -311,6 +311,9 @@ type Block struct {
 	Type   string
 	Labels []string
 	Body   *Body
+
+	// DeclRange is the range of the block's type and labels.
+	DeclRange hcl.Range
 }
 
 // Command returns the name of the tool's executable.

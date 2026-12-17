@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,27 +26,49 @@ type handwrittenBackend struct {
 	line int
 }
 
-// checkReadBackends reports instances that read the outputs of an instance
-// whose backend a hand-written file sets. Outputs are read through a
-// generated terraform_remote_state, which OpenCurdle can only configure for a
-// backend it knows. For an instance without one it reads the local state in
-// the instance's folder, which a stack with its own backend does not write,
-// or which is stale after the state was migrated.
+// checkReads reports instances that read the outputs of an instance whose
+// backend the generated terraform_remote_state cannot read: one that a
+// hand-written file sets, and one with labelled blocks.
 //
-// The check looks at the stack folders, the only place the backend is
-// written down, so it runs while loading: that reports the error at the
-// reference that reads the outputs, and every command rejects it alike.
-func (st *state) checkReadBackends(cfg *Config) {
+// OpenCurdle can only configure terraform_remote_state for a backend it
+// knows. For an instance without one it reads the local state in the
+// instance's folder, which a stack with its own backend does not write, or
+// which is stale after the state was migrated. The check looks at the stack
+// folders, the only place such a backend is written down, so it runs while
+// loading: that reports the error at the reference that reads the outputs,
+// and every command rejects it alike.
+//
+// terraform_remote_state takes the backend's configuration as an object,
+// where nested blocks become attributes, which cannot hold labels.
+func (st *state) checkReads(cfg *Config) {
 	byID := map[string]*Instance{}
 	for _, inst := range cfg.Instances {
 		byID[inst.ID] = inst
 	}
 
+	// A labelled block usually comes from a layer that several instances
+	// share, so the error names no instance and is reported once for all of
+	// them.
+	var labelled instanceDiags
+
 	found := map[string]*handwrittenBackend{}
 	for _, inst := range cfg.Instances {
 		for _, read := range inst.Reads {
 			other := byID[read.Instance]
-			if other == nil || other.Backend != nil {
+			if other == nil {
+				continue
+			}
+			if other.Backend != nil {
+				if block := labelledBlock(other.Backend.Config); block != nil {
+					rng := read.Range
+					labelled.add(inst.ID, hcl.Diagnostics{{
+						Severity: hcl.DiagError,
+						Summary:  "Backend cannot be read",
+						Detail: fmt.Sprintf("The outputs read here come from a stack instance whose backend has the block %q with labels, at %s. OpenCurdle reads outputs through terraform_remote_state, whose config cannot hold labelled blocks.",
+							block.Type, block.DeclRange),
+						Subject: &rng,
+					}})
+				}
 				continue
 			}
 
@@ -64,6 +87,25 @@ func (st *state) checkReadBackends(cfg *Config) {
 				inst.ID, other.ID, hw.block, hw.file, hw.line, other.Dir, other.ID)
 		}
 	}
+	st.diags = append(st.diags, labelled.result()...)
+}
+
+// labelledBlock returns the first block with labels in body, at any depth,
+// or nil when there is none.
+func labelledBlock(body *Body) *Block {
+	if body == nil {
+		return nil
+	}
+	for _, block := range body.Blocks {
+		if len(block.Labels) > 0 {
+			return block
+		}
+		if nested := labelledBlock(block.Body); nested != nil {
+			return nested
+		}
+	}
+
+	return nil
 }
 
 // findHandwrittenBackend returns the first backend or cloud block in the

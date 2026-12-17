@@ -92,17 +92,6 @@ func renderStack(t *testing.T, src, dir string) map[string]any {
 	return nil
 }
 
-func renderError(t *testing.T, src string) error {
-	t.Helper()
-
-	_, err := Render(loadSource(t, src))
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-
-	return err
-}
-
 // get walks decoded JSON along the given keys.
 func get(t *testing.T, v any, keys ...any) any {
 	t.Helper()
@@ -285,28 +274,6 @@ stack "app" {
 				t.Errorf("error %v is not an internal error of dev/app", err)
 			}
 		})
-	}
-}
-
-func TestRenderSecretNameClash(t *testing.T) {
-	err := renderError(t, secretPreamble+`
-required_provider "api" {
-  source  = "acme/api"
-  version = "1.0"
-}
-
-provider "api" {
-  token = secret.token
-}
-stack "app" {
-  envs      = [envs.dev]
-  providers = [provider.api]
-  variables {
-    token = "not a secret"
-  }
-}`)
-	if !strings.Contains(err.Error(), "same name as a variable") {
-		t.Errorf("error = %q", err)
 	}
 }
 
@@ -605,28 +572,6 @@ stack "app" {
 	}
 	if _, ok := get(t, vars, "m").(map[string]any)["${k}"]; !ok {
 		t.Errorf("variable value keys must stay literal: %#v", get(t, vars, "m"))
-	}
-}
-
-func TestRenderArgumentAndBlockClash(t *testing.T) {
-	err := renderError(t, `env "dev" {}
-required_provider "api" {
-  source  = "acme/api"
-  version = "1.0"
-}
-
-provider "api" {
-  rule = [{ n = 0 }]
-  rule {
-    n = 1
-  }
-}
-stack "app" {
-  envs      = [envs.dev]
-  providers = [provider.api]
-}`)
-	if !strings.Contains(err.Error(), "both as an argument and as a block") {
-		t.Errorf("error = %q", err)
 	}
 }
 

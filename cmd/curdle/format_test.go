@@ -131,3 +131,69 @@ func TestGithubEscaping(t *testing.T) {
 		t.Errorf("githubData = %q", got)
 	}
 }
+
+// TestDiagnosticFormatsPointAtValues checks that mistakes in how secrets are
+// used, which used to be found only when generating or running, are reported
+// at the expression in every format, once for all the instances they affect.
+func TestDiagnosticFormatsPointAtValues(t *testing.T) {
+	const preamble = `env "dev" {}
+env "prod" {}
+secret_source "vault" { command = ["vault"] }
+secret "token" {
+  source = secret_source.vault
+  key    = "T"
+}
+required_provider "p" {
+  source  = "acme/p"
+  version = "1.0"
+}
+provider "p" { value = secret.token }
+`
+	tests := []struct {
+		name    string
+		stack   string
+		summary string
+		line    string
+	}{
+		{
+			name:    "secret named like a variable",
+			stack:   "stack \"app\" {\n  envs      = [envs.dev, envs.prod]\n  providers = [provider.p]\n  variables {\n    token = \"x\"\n  }\n}\n",
+			summary: "Secret named like a variable",
+			line:    "17",
+		},
+		{
+			name:    "quoted secret in the environment",
+			stack:   "stack \"app\" {\n  envs = [envs.dev, envs.prod]\n  environment {\n    TOKEN = format(\"%q\", secret.token)\n  }\n}\n",
+			summary: "Invalid use of a secret or output",
+			line:    "16",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeConfig(t, map[string]string{"curdle.hcl": preamble + tt.stack})
+			file := filepath.Join(dir, "curdle.hcl")
+			once := "This happened while evaluating the stack instances dev/app and prod/app."
+
+			code, _, stderr := runCommand(t, "validate", "--dir", dir, "--diagnostics", "compact")
+			if lines := strings.Split(strings.TrimSpace(stderr), "\n"); code != 1 || len(lines) != 1 ||
+				!strings.HasPrefix(stderr, file+":"+tt.line+":") || !strings.Contains(stderr, ": error: "+tt.summary+": ") ||
+				!strings.Contains(stderr, once) {
+				t.Errorf("compact: code %d, stderr %q", code, stderr)
+			}
+
+			code, stdout, _ := runCommand(t, "validate", "--dir", dir, "--diagnostics", "github")
+			if code != 1 || strings.Count(stdout, "::error ") != 1 ||
+				!strings.HasPrefix(stdout, "::error file="+githubProperty(file)+",line="+tt.line+",") {
+				t.Errorf("github: code %d, stdout %q", code, stdout)
+			}
+
+			code, _, stderr = runCommand(t, "validate", "--dir", dir, "--diagnostics", "json")
+			if code != 1 || strings.Count(stderr, "\n") != 1 ||
+				!strings.Contains(stderr, `"summary":"`+tt.summary+`"`) ||
+				!strings.Contains(stderr, `"range":{"filename":"`+file+`","start":{"line":`+tt.line+",") {
+				t.Errorf("json: code %d, stderr %q", code, stderr)
+			}
+		})
+	}
+}
