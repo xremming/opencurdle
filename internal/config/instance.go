@@ -528,6 +528,7 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 	// Local sources are resolved against the file that declares them, which
 	// is what makes defaults and overrides in different files work, and
 	// what lets the renderer later point at them from any stack folder.
+	written := source
 	if strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../") {
 		app.Local = true
 		source = filepath.Join(filepath.Dir(sourceAttr.Range.Filename), filepath.FromSlash(source))
@@ -544,11 +545,24 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 	}
 	app.Source = source
 
+	// A null version lets a higher layer drop the version of a lower one,
+	// as when a stack replaces a registry source with a local path.
 	if attr := content.Attributes["version"]; attr != nil {
-		version, diags := evalString(attr, ctx, layerScope)
+		val, diags := evalExpr(attr.Expr, ctx, layerScope, cty.String)
 		if ev.append(diags) {
-			app.Version = version
+			switch {
+			case !val.IsKnown():
+				ev.append(hcl.Diagnostics{requireKnown(attr, val)})
+			case !val.IsNull():
+				app.Version = val.AsString()
+			}
 		}
+	}
+	if app.Local && app.Version != "" {
+		attr := content.Attributes["version"]
+		ev.errorf(attr.Expr.Range().Ptr(), "Version for a local app",
+			"The app source %q is a local path, set at %s, and OpenTofu accepts no version for a local module. Remove the version, or set it to null in the layer that sets the local source.",
+			written, sourceAttr.Range)
 	}
 
 	args, outputs := ev.appAttributes(block.Body, ctx)

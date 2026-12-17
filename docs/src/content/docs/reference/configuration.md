@@ -393,7 +393,7 @@ app {
 | Argument or block | Description |
 |---|---|
 | `source` | Required, from any layer. A local path starting with `./` or `../`, resolved against the file that sets it, or any other module source. |
-| `version` | Optional. The module version, for registry sources. |
+| `version` | Optional. The module version, for registry sources. A version with a local source is an error, because OpenTofu accepts none; `null` drops a version that a lower layer set. |
 | `providers` | Optional. A map from provider addresses in the module, such as `"aws.src"`, to providers of the stack, such as `provider.aws.us_east_1`. Without it, or with `null`, a stack that uses aliases passes them under their own addresses. See [Passing aliases to the app](/concepts/providers-and-secrets/#passing-aliases-to-the-app). |
 | `unset` | Optional. A list of module arguments and outputs, by name, that lower layers set and this layer drops. A name that no lower layer sets, or that the same block sets, is an error. See [Arguments](/concepts/apps/#arguments). |
 | `outputs { }` | Optional. App outputs to re-export, each with a description, or with an object with the optional attributes `description` and `sensitive`. A layer replaces an output's whole entry. See [Outputs](/concepts/apps/#outputs). |

@@ -1050,6 +1050,25 @@ stack "app" {
 			line:    5,
 		},
 		{
+			// OpenTofu rejects a version for a local module at init, which
+			// is easy to hit when a stack replaces a registry source.
+			name: "version for a local app",
+			src: `env "dev" {}
+defaults {
+  app {
+    source  = "acme/vendor/null"
+    version = "1.0.0"
+  }
+}
+stack "app" {
+  envs = [envs.dev]
+  app { source = "./apps/x" }
+}`,
+			summary: "Version for a local app",
+			detail:  `"./apps/x" is a local path, set at`,
+			line:    5,
+		},
+		{
 			// local as a whole would hold only the values evaluated
 			// before, which depends on the order of the others.
 			name: "bare local in a local value",
@@ -1747,4 +1766,31 @@ func TestIndependentErrorsReportedTogether(t *testing.T) {
 			t.Errorf("want errors about plugin_cache_dir and the platform, got:\n%s", formatDiags(loader, diags))
 		}
 	})
+}
+
+func TestNullAppVersionDropsLowerVersion(t *testing.T) {
+	cfg, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `env "dev" {}
+defaults {
+  app {
+    source  = "acme/vendor/null"
+    version = "1.0.0"
+  }
+}
+stack "registry" { envs = [envs.dev] }
+stack "local" {
+  envs = [envs.dev]
+  app {
+    source  = "./apps/x"
+    version = null
+  }
+}`})
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors:\n%s", formatDiags(loader, diags))
+	}
+	if got := cfg.Instances[0].App.Version; got != "1.0.0" {
+		t.Errorf("registry app version = %q, want 1.0.0", got)
+	}
+	if app := cfg.Instances[1].App; !app.Local || app.Version != "" {
+		t.Errorf("local app = %+v, want a local source without a version", app)
+	}
 }

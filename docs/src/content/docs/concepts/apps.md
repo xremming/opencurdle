@@ -95,6 +95,11 @@ app {
 }
 ```
 
+OpenTofu accepts no version for a local path, so a version that reaches an
+app with a local source is an error. When a lower layer sets a registry
+source with a version and a higher one switches to a local path, set
+`version = null` there to drop the version.
+
 ## Arguments
 
 Every other attribute in `app` is an argument of the module. Because `app`

@@ -1,0 +1,61 @@
+# OpenTofu accepts no version for a local module, so a version that reaches
+# an app with a local source is an error in the configuration rather than
+# at init. A null version drops the one a lower layer set.
+
+! curdle validate --diagnostics compact
+status 1
+stderr '^curdle.hcl:6:15: error: Version for a local app: The app source "\./apps/app" is a local path'
+
+cp fixed.txt curdle.hcl
+curdle generate
+! grep '"version"' stacks/dev/app/config.tf.json
+
+[tool] tf -chdir=stacks/dev/app init -backend=false -input=false
+[tool] tf -chdir=stacks/dev/app validate
+[tool] stdout 'The configuration is valid'
+
+-- curdle.hcl --
+env "dev" {}
+
+defaults {
+  app {
+    source  = "acme/app/null"
+    version = "1.0.0"
+  }
+}
+
+stack "registry" {
+  envs = [envs.dev]
+}
+
+stack "app" {
+  envs = [envs.dev]
+
+  app {
+    source = "./apps/app"
+  }
+}
+-- fixed.txt --
+env "dev" {}
+
+defaults {
+  app {
+    source  = "acme/app/null"
+    version = "1.0.0"
+  }
+}
+
+stack "registry" {
+  envs = [envs.dev]
+}
+
+stack "app" {
+  envs = [envs.dev]
+
+  app {
+    source  = "./apps/app"
+    version = null
+  }
+}
+-- apps/app/main.tf --
+resource "terraform_data" "app" {}
