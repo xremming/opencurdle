@@ -7,6 +7,7 @@ linters:
   enable:
     - errorlint
     - gocritic
+    - godot
     - intrange
     - misspell
     - modernize
@@ -21,6 +22,9 @@ linters:
       require-explanation: true
       require-specific: true
     revive:
+      # Listing rules turns off revive's defaults unless this is set, which
+      # would leave revive checking nothing.
+      enable-default-rules: true
       rules:
         # Every package is internal or a command, so doc comments on each
         # exported name would mostly repeat the name.

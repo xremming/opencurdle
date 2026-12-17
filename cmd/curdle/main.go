@@ -526,7 +526,7 @@ func noArgs(cmd *cobra.Command, args []string) error {
 // commands would load: "env/" for every env, "/stack" for every stack and the
 // ID of every instance, each after "!" too when the user has typed it.
 func completeFilters(dir *string) cobra.CompletionFunc {
-	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return func(_ *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		// Completion must stay quiet, so diagnostics are dropped and a broken
 		// configuration simply offers nothing.
 		loader := config.NewLoader()

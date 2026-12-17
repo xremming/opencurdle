@@ -59,10 +59,10 @@ func TestUnified(t *testing.T) {
 // TestUnifiedRoundTrip applies the diff's lines back and checks that both
 // sides are reconstructed, for inputs whose changes interleave.
 func TestUnifiedRoundTrip(t *testing.T) {
-	old := "a\nb\nc\nd\ne\nf\ng\nh\n"
-	new := "a\nx\nc\ne\ny\nf\nh\nz\n"
+	before := "a\nb\nc\nd\ne\nf\ng\nh\n"
+	after := "a\nx\nc\ne\ny\nf\nh\nz\n"
 
-	ops := diffLines(splitLines(old), splitLines(new))
+	ops := diffLines(splitLines(before), splitLines(after))
 	var gotOld, gotNew strings.Builder
 	for _, o := range ops {
 		if o.kind != '+' {
@@ -72,7 +72,7 @@ func TestUnifiedRoundTrip(t *testing.T) {
 			gotNew.WriteString(o.line)
 		}
 	}
-	if gotOld.String() != old || gotNew.String() != new {
+	if gotOld.String() != before || gotNew.String() != after {
 		t.Errorf("round trip gave old %q and new %q", gotOld.String(), gotNew.String())
 	}
 }
