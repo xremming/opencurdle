@@ -6,6 +6,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 )
 
 func TestTypeString(t *testing.T) {
@@ -73,5 +74,12 @@ func TestTypeString(t *testing.T) {
 				t.Errorf("output does not round-trip: %s", got2)
 			}
 		})
+	}
+}
+
+func TestTypeStringRejectsAttributeNamesThatAreNotIdentifiers(t *testing.T) {
+	ty := cty.Tuple([]cty.Type{cty.String, cty.Object(map[string]cty.Type{"foo.bar": cty.Number})})
+	if got, err := TypeString(ty, nil); err == nil {
+		t.Errorf("TypeString = %s, want an error", got)
 	}
 }

@@ -101,5 +101,11 @@ Variables from a `variables` block get a type inferred from their value:
 | object with other keys and mixed values | `any` |
 | null | `any` |
 
+The rules apply to every element in turn, so an object inside a tuple with
+mixed element types still becomes a map when its keys are not identifiers.
+A list, set or map whose elements are of one type, but whose inferred types
+differ, such as an empty and a non-empty map, becomes `list(any)`, `set(any)`
+or `map(any)`.
+
 Use a [`variable` block](/reference/configuration/#variable) to declare a
 type yourself.

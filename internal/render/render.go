@@ -619,7 +619,9 @@ func escapeTemplate(s string) string {
 // inferType derives a variable type from a value. Tuples whose elements share
 // a type become lists, because configuration values are usually written as
 // tuple literals but meant as lists, and a list type is what an author would
-// have declared.
+// have declared. Every element is inferred in turn, rather than taken from the
+// value's own type, so that an object nested anywhere gets the same treatment
+// of keys that are not attribute names.
 func inferType(v cty.Value) cty.Type {
 	v, _ = v.Unmark()
 	if v.IsNull() || !v.IsKnown() {
@@ -632,14 +634,26 @@ func inferType(v cty.Value) cty.Type {
 		return ty
 
 	case ty.IsTupleType() || ty.IsListType() || ty.IsSetType():
-		elem, ok := commonType(v.AsValueSlice())
-		if !ok {
-			return ty
-		}
-		if ty.IsSetType() {
+		vals := v.AsValueSlice()
+		elem, ok := commonType(vals)
+		switch {
+		case ok && ty.IsSetType():
 			return cty.Set(elem)
+		case ok:
+			return cty.List(elem)
+		case ty.IsTupleType():
+			elems := make([]cty.Type, len(vals))
+			for i, val := range vals {
+				elems[i] = inferType(val)
+			}
+			return cty.Tuple(elems)
+		case ty.IsSetType():
+			// The elements of a list or a set already share a type, so
+			// OpenTofu can find it again from any.
+			return cty.Set(cty.DynamicPseudoType)
+		default:
+			return cty.List(cty.DynamicPseudoType)
 		}
-		return cty.List(elem)
 
 	case ty.IsMapType():
 		elems := v.AsValueMap()
@@ -650,7 +664,7 @@ func inferType(v cty.Value) cty.Type {
 		if elem, ok := commonType(vals); ok {
 			return cty.Map(elem)
 		}
-		return ty
+		return cty.Map(cty.DynamicPseudoType)
 
 	case ty.IsObjectType():
 		elems := v.AsValueMap()

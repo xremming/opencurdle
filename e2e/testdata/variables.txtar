@@ -1,6 +1,8 @@
 # Variables with inferred and declared types, including optional attributes
 # with defaults, reach OpenTofu and Terraform with the values the
-# configuration gives, and non-nullable variables stay non-nullable.
+# configuration gives, and non-nullable variables stay non-nullable. An
+# object with keys that are not identifiers becomes a map, also inside a
+# tuple, since a type constraint cannot name such attributes.
 
 curdle generate
 cmp stacks/dev_settings/config.tf.json want/config.tf.json
@@ -12,6 +14,7 @@ cmp stacks/dev_settings/variables.auto.tfvars.json want/variables.auto.tfvars.js
 [tool] stdout 'eu-west *= "10.1.0.0/16"'
 [tool] stdout 'secret_free *= "\$\{literal\}"'
 [tool] stdout 'allowlist *= \['
+[tool] stdout '"foo.bar" *= 1'
 
 # The tool rejects a null for the non-nullable variable.
 [tool] ! tf -chdir=stacks/dev_settings plan -input=false -var-file=../../null.tfvars.json
@@ -38,6 +41,7 @@ stack "settings" {
     replicas    = 2
     regions     = ["eu-west", "us-east"]
     secret_free = "$${literal}"
+    mixed       = ["a", { "foo.bar" = 1 }]
   }
 
   variable "cidrs" {
@@ -74,6 +78,7 @@ resource "terraform_data" "settings" {
     secret_free = var.secret_free
     allowlist   = var.allowlist
     zone        = var.zone
+    mixed       = var.mixed
   }
 }
 -- null.tfvars.json --
@@ -94,6 +99,9 @@ convert({ day = "sunday" }, object({day=string,hour=optional(number, 3),notify=o
     "maintenance": {
       "description": "When the stack may be restarted.",
       "type": "object({day=string,hour=optional(number, 3),notify=optional(list(string))})"
+    },
+    "mixed": {
+      "type": "tuple([string,map(number)])"
     },
     "regions": {
       "type": "list(string)"
@@ -123,6 +131,12 @@ convert({ day = "sunday" }, object({day=string,hour=optional(number, 3),notify=o
     "hour": 3,
     "notify": null
   },
+  "mixed": [
+    "a",
+    {
+      "foo.bar": 1
+    }
+  ],
   "regions": [
     "eu-west",
     "us-east"

@@ -78,11 +78,12 @@ func TypeString(ty cty.Type, defaults *typeexpr.Defaults) (string, error) {
 					aty = "optional(" + aty + ")"
 				}
 			}
-			key := name
+			// OpenTofu reads a quoted attribute name in a type constraint
+			// as an error, so no constraint can declare such an attribute.
 			if !hclsyntax.ValidIdentifier(name) {
-				key = string(hclwrite.TokensForValue(cty.StringVal(name)).Bytes())
+				return "", fmt.Errorf("the attribute name %q cannot be written in a type constraint", name)
 			}
-			attrs = append(attrs, key+"="+aty)
+			attrs = append(attrs, name+"="+aty)
 		}
 		return "object({" + strings.Join(attrs, ",") + "})", nil
 

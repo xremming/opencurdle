@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/xremming/opencurdle/internal/config"
@@ -439,12 +440,66 @@ func TestInferType(t *testing.T) {
 			cty.ObjectVal(map[string]cty.Value{"example.com": cty.StringVal("a"), "x": cty.True}),
 			"any",
 		},
+		{
+			"mixed tuple with an object whose keys are not names",
+			cty.TupleVal([]cty.Value{
+				cty.StringVal("a"),
+				cty.ObjectVal(map[string]cty.Value{"foo.bar": cty.NumberIntVal(1)}),
+			}),
+			"tuple([string,map(number)])",
+		},
+		{
+			"mixed tuple with a mixed object whose keys are not names",
+			cty.TupleVal([]cty.Value{
+				cty.True,
+				cty.ObjectVal(map[string]cty.Value{"foo.bar": cty.NumberIntVal(1), "x": cty.True}),
+			}),
+			"tuple([bool,any])",
+		},
+		{
+			"list of maps without a common inferred type",
+			cty.ListVal([]cty.Value{
+				cty.MapValEmpty(cty.String),
+				cty.MapVal(map[string]cty.Value{"a": cty.StringVal("b")}),
+			}),
+			"list(any)",
+		},
+		{
+			"set of maps without a common inferred type",
+			cty.SetVal([]cty.Value{
+				cty.MapValEmpty(cty.String),
+				cty.MapVal(map[string]cty.Value{"a": cty.StringVal("b")}),
+			}),
+			"set(any)",
+		},
+		{
+			"map of objects without a common inferred type",
+			cty.MapVal(map[string]cty.Value{
+				"a": cty.ObjectVal(map[string]cty.Value{"foo.bar": cty.StringVal("x")}),
+				"b": cty.NullVal(cty.Object(map[string]cty.Type{"foo.bar": cty.String})),
+			}),
+			"map(any)",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := typeexpr.TypeString(inferType(tt.val)); got != tt.want {
+			got, err := TypeString(inferType(tt.val), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
 				t.Errorf("inferType = %s, want %s", got, tt.want)
+			}
+
+			// The type is written into the generated files, so OpenTofu must
+			// be able to read it.
+			expr, diags := hclsyntax.ParseExpression([]byte(got), "type", hcl.InitialPos)
+			if diags.HasErrors() {
+				t.Fatalf("type does not parse: %s", diags)
+			}
+			if _, _, diags := typeexpr.TypeConstraintWithDefaults(expr); diags.HasErrors() {
+				t.Fatalf("type is not a type constraint: %s", diags)
 			}
 		})
 	}
