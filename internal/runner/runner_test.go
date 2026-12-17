@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -510,6 +511,28 @@ func TestPlanText(t *testing.T) {
 	}
 	if results[0].Text != "" || results[1].Text != "Plan of dev_app.\n" {
 		t.Errorf("texts = %q, %q", results[0].Text, results[1].Text)
+	}
+}
+
+func TestShowFails(t *testing.T) {
+	h := newHarness(t, twoEnvs, "FAIL_ON=dev_app show")
+	// Messages name the tool by its command, whatever the binary is called.
+	h.writeScript("tofu-1.9", fakeTofu)
+
+	results, err := Run(context.Background(), h.cfg, h.instances("dev/app", "prod/app"), Plan, Options{
+		Executable: filepath.Join(h.dir, "tofu-1.9"),
+		Environ:    h.environ,
+		Stdout:     &strings.Builder{},
+		Stderr:     &strings.Builder{},
+	})
+	if err == nil || err.Error() != "planning failed for dev/app" {
+		t.Errorf("error = %v", err)
+	}
+	if len(results) != 2 || results[0].Status != PlanFailed || results[1].Status != Planned {
+		t.Fatalf("results = %+v", results)
+	}
+	if got, want := fmt.Sprint(results[0].Err), "stack instance dev/app: tofu show: exit status 3"; got != want {
+		t.Errorf("error of dev/app = %q, want %q", got, want)
 	}
 }
 

@@ -263,12 +263,12 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 			}
 			fmt.Fprintf(opts.Stdout, "\nRunning \"%s %s\" for %s in %s.\n", tool.Command(), strings.Join(args, " "), inst.ID, display(dir))
 			if err := runTool(dir, args, environs[inst.ID], opts, sig); err != nil {
-				stepErr = fmt.Errorf("stack instance %s: %s %s: %w", inst.ID, tool.Command(), subcommand(args), err)
+				stepErr = stepError(inst.ID, tool, args, err)
 				break
 			}
 		}
 		if stepErr == nil && action == Plan {
-			stepErr = readPlan(results[i], dir, planFile, environs[inst.ID], opts, sig)
+			stepErr = readPlan(results[i], tool, dir, planFile, environs[inst.ID], opts, sig)
 		}
 		var stop *stopError
 		switch {
@@ -343,27 +343,29 @@ func lockTimeout(opts Options) []string {
 	return []string{"-lock-timeout=" + opts.LockTimeout}
 }
 
-// subcommand names the tool command that args run, for messages.
-func subcommand(args []string) string {
-	if args[0] == "providers" {
-		return strings.Join(args[:2], " ")
+// stepError is the error of a tool command that failed. It names the tool by
+// its usual command, as the log of the run does, even when CURDLE_TOFU or
+// CURDLE_TERRAFORM points at a binary with another name.
+func stepError(id string, tool config.Tool, args []string, err error) error {
+	subcommand := args[0]
+	if subcommand == "providers" {
+		subcommand = strings.Join(args[:2], " ")
 	}
 
-	return args[0]
+	return fmt.Errorf("stack instance %s: %s %s: %w", id, tool.Command(), subcommand, err)
 }
 
 // readPlan reads a saved plan with "show -json", and with "show" for people
 // when the options ask for it, into a result. A signal that arrived since
 // the plan was made stops it before it starts "show", which would get the
 // signal at once and fail, although the plan succeeded.
-func readPlan(result *PlanResult, dir, planFile string, environ []string, opts Options, sig *signals) error {
-	command := filepath.Base(opts.Executable)
+func readPlan(result *PlanResult, tool config.Tool, dir, planFile string, environ []string, opts Options, sig *signals) error {
 	show := func(args []string, stdout io.Writer) error {
 		if received := sig.received(); received != nil {
 			return &stopError{before: "reading the plan of " + result.Instance.ID, signal: received}
 		}
 		if err := runToolTo(dir, args, environ, stdout, opts, sig); err != nil {
-			return fmt.Errorf("stack instance %s: %s show: %w", result.Instance.ID, command, err)
+			return stepError(result.Instance.ID, tool, args, err)
 		}
 		return nil
 	}
