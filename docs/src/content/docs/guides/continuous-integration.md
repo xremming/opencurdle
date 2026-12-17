@@ -106,11 +106,18 @@ completing it:
 
       - name: Lint every stack
         run: |
-          for dir in infra/stacks/*/; do
+          for dir in $(curdle list --json --dir infra | jq -r '.[].dir'); do
             tofu -chdir="$dir" validate
             tflint --chdir="$dir"
           done
 ```
+
+The loop asks [`curdle list --json`](/reference/cli/#list) for the stack
+folders rather than globbing `infra/stacks/*/`, since the folders nest by
+default, as in `infra/stacks/prod/network`, and follow whatever
+[`dir`](/reference/configuration/#dir) the configuration sets. Each
+`dir` is relative to the working folder, so it can be passed straight to
+`-chdir`.
 
 Environment variables that use secrets are not set in this job. If
 installing needs one, such as a token for a private registry, set it in the
