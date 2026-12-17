@@ -1,0 +1,203 @@
+{
+  "envs": [
+    {
+      "after": [],
+      "description": "Development.",
+      "id": "dev",
+      "name": "dev"
+    }
+  ],
+  "instances": [
+    {
+      "app": {
+        "arguments": {},
+        "local": true,
+        "outputs": {
+          "url": {
+            "description": "The database URL."
+          }
+        },
+        "providers": null,
+        "source": "$DIR/apps/database",
+        "version": ""
+      },
+      "dir": "dev/database",
+      "env": "dev",
+      "environment": {},
+      "id": "dev/database",
+      "include_with_dependents": false,
+      "labels": {},
+      "name": "database",
+      "needs": [],
+      "parallelism": true,
+      "params": {},
+      "providers": [],
+      "reads": [],
+      "required_providers": [],
+      "secrets": [],
+      "variables": {}
+    },
+    {
+      "app": {
+        "arguments": {
+          "db_url": "${needs[\"dev/database\"].url}",
+          "escaped": "$${HOME} at ${needs[\"dev/database\"].url}",
+          "greeting": "Connect to ${needs[\"dev/database\"].url}"
+        },
+        "local": true,
+        "outputs": {
+          "endpoint": {
+            "description": "The API endpoint."
+          }
+        },
+        "providers": {
+          "aws": "aws",
+          "aws.us": "aws.us"
+        },
+        "source": "$DIR/apps/api",
+        "version": ""
+      },
+      "backend": {
+        "config": {
+          "assume_role": [
+            {
+              "role_arn": "arn:aws:iam::123:role/state"
+            }
+          ],
+          "bucket": "state",
+          "key": "dev/api.tfstate"
+        },
+        "type": "s3"
+      },
+      "dir": "dev/api",
+      "env": "dev",
+      "environment": {
+        "API_TOKEN": "Bearer ${secret.token}"
+      },
+      "id": "dev/api",
+      "include_with_dependents": false,
+      "labels": {
+        "team": "api"
+      },
+      "name": "api",
+      "needs": [
+        "dev/database"
+      ],
+      "parallelism": true,
+      "params": {
+        "count": 3,
+        "enabled": true,
+        "names": [
+          "a",
+          "b"
+        ],
+        "nested": {
+          "inner": {
+            "flag": false,
+            "list": [
+              1.5,
+              2
+            ]
+          }
+        },
+        "nothing": null,
+        "ratio": 0.25,
+        "sizes": {
+          "large": 10,
+          "small": 1
+        },
+        "template": "${literal} and %{also}",
+        "tuple": [
+          1,
+          "two",
+          false
+        ],
+        "unique": [
+          "x",
+          "y"
+        ]
+      },
+      "providers": [
+        {
+          "address": "aws",
+          "alias": "",
+          "config": {
+            "assume_role": [
+              {
+                "role_arn": "arn:aws:iam::123:role/deploy"
+              }
+            ],
+            "default_tags": [
+              {
+                "tags": {
+                  "team": "platform"
+                }
+              }
+            ],
+            "endpoints \"sts\"": [
+              {
+                "url": "https://sts.example.com"
+              }
+            ],
+            "region": "eu-west-1",
+            "token": "${secret.token}"
+          },
+          "name": "aws"
+        },
+        {
+          "address": "aws.us",
+          "alias": "us",
+          "config": {
+            "region": "us-east-1"
+          },
+          "name": "aws"
+        }
+      ],
+      "reads": [
+        "dev/database"
+      ],
+      "required_providers": [
+        {
+          "id": "aws",
+          "name": "aws",
+          "source": "hashicorp/aws",
+          "version": "~> 6.0"
+        }
+      ],
+      "secrets": [
+        {
+          "key": "TOKEN",
+          "name": "token",
+          "source": "vault"
+        }
+      ],
+      "variables": {
+        "password": {
+          "nullable": false,
+          "sensitive": true,
+          "type": "string",
+          "value": "hunter2"
+        },
+        "replicas": {
+          "description": "How many replicas run.",
+          "type": "number",
+          "value": 2
+        },
+        "settings": {
+          "type": "object({name=string,port=optional(number, 8080)})",
+          "value": {
+            "name": "api",
+            "port": 8080
+          }
+        }
+      }
+    }
+  ],
+  "stacks_dir": "$DIR/stacks",
+  "tool": {
+    "lock_platforms": [],
+    "name": "opentofu",
+    "plugin_cache_dir": "$DIR/stacks/.terraform/plugin-cache",
+    "version": ""
+  }
+}
