@@ -4,6 +4,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -165,6 +166,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("cannot start %s: %w", tool.DisplayName(), errors.Join(errs...))
 	}
+	resolver.warnShell(opts.Stderr)
 	if len(omitted) > 0 {
 		fmt.Fprintf(opts.Stdout, "Note: init without a backend reads no secrets, so these environment variables, which use secrets, are not set:\n%s\nSet them in the environment if %s needs them to install providers or modules.\n",
 			strings.Join(omitted, "\n"), tool.DisplayName())
@@ -545,6 +547,23 @@ type secretResolver struct {
 	// cache holds values by source and key, since a secret can have a
 	// different key in every env.
 	cache map[[2]string]string
+
+	// shell records the variables of the base environment that were used
+	// instead of a value the configuration gives, by name, so that a run
+	// can warn about them once.
+	shell map[string]*shellUse
+}
+
+// shellUse is how a variable of the base environment stood in for the
+// configuration.
+type shellUse struct {
+	// secret names the secret that TF_VAR_<secret> stood in for, if any.
+	secret string
+
+	// instances lists the instances it stood in for, and keys those
+	// instances by the source and key of the secret it stood in for.
+	instances []string
+	keys      map[[2]string][]string
 }
 
 func newSecretResolver(cfg *config.Config, opts Options) *secretResolver {
@@ -553,6 +572,7 @@ func newSecretResolver(cfg *config.Config, opts Options) *secretResolver {
 		opts:    opts,
 		base:    map[string]string{},
 		cache:   map[[2]string]string{},
+		shell:   map[string]*shellUse{},
 	}
 	for _, source := range cfg.SecretSources {
 		r.sources[source.Name] = source
@@ -579,6 +599,7 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 
 	value := func(name string) (string, error) {
 		if v, ok := r.base["TF_VAR_"+name]; ok {
+			r.noteSecret(name, inst, secrets[name])
 			return v, nil
 		}
 		s := secrets[name]
@@ -602,6 +623,7 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 		for _, name := range used {
 			envName := "TF_VAR_" + name
 			if _, ok := r.base[envName]; ok {
+				r.noteSecret(name, inst, secrets[name])
 				continue
 			}
 			v, err := value(name)
@@ -615,7 +637,8 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 
 	var omitted []string
 	for _, envName := range sortedKeys(inst.Environment) {
-		if _, ok := r.base[envName]; ok {
+		if shell, ok := r.base[envName]; ok {
+			r.noteEnvironment(envName, inst, shell)
 			continue
 		}
 		if name, ok := strings.CutPrefix(envName, "TF_VAR_"); ok && slices.Contains(used, name) {
@@ -644,6 +667,91 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 	}
 
 	return environ, omitted, nil
+}
+
+// noteEnvironment records that a variable of an instance's environment block
+// is taken from the base environment. A value that is the same as the
+// configured one, which reads no secret, changes nothing and is left out.
+func (r *secretResolver) noteEnvironment(envName string, inst *config.Instance, shell string) {
+	v := inst.Environment[envName]
+	if !usesSecret(v) {
+		noSecret := func(string) (string, error) { return "", errors.New("no secret") }
+		if configured, err := environmentValue(v, noSecret); err == nil && configured == shell {
+			return
+		}
+	}
+	r.use(envName, inst)
+}
+
+// noteSecret records that TF_VAR_<name> from the base environment stands in
+// for an instance's secret.
+func (r *secretResolver) noteSecret(name string, inst *config.Instance, s *config.InstanceSecret) {
+	use := r.use("TF_VAR_"+name, inst)
+	use.secret = name
+	if s == nil {
+		return
+	}
+	key := [2]string{s.Source, s.Key}
+	if !slices.Contains(use.keys[key], inst.ID) {
+		use.keys[key] = append(use.keys[key], inst.ID)
+	}
+}
+
+func (r *secretResolver) use(envName string, inst *config.Instance) *shellUse {
+	use := r.shell[envName]
+	if use == nil {
+		use = &shellUse{keys: map[[2]string][]string{}}
+		r.shell[envName] = use
+	}
+	if !slices.Contains(use.instances, inst.ID) {
+		use.instances = append(use.instances, inst.ID)
+	}
+
+	return use
+}
+
+// warnShell warns about the variables of the base environment that were used
+// instead of the configuration. Precedence goes to the environment so that CI
+// can pass its own secrets, but a variable exported for something else, such
+// as AWS_PROFILE, silently points every stack of the run at the same account.
+func (r *secretResolver) warnShell(w io.Writer) {
+	if len(r.shell) == 0 {
+		return
+	}
+
+	var lines []string
+	for _, name := range sortedKeys(r.shell) {
+		use := r.shell[name]
+		what := "the environment block"
+		if use.secret != "" {
+			what = fmt.Sprintf("the secret %q", use.secret)
+		}
+		lines = append(lines, fmt.Sprintf("  %s, instead of %s of %s", name, what, strings.Join(use.instances, ", ")))
+	}
+	fmt.Fprintf(w, "Warning: these variables are already set in the environment, so they are used instead of what the configuration gives them:\n%s\nUnset them to use the configuration.\n",
+		strings.Join(lines, "\n"))
+
+	// One value cannot be right for a secret that has a different key in
+	// each instance, such as a password per env.
+	for _, name := range sortedKeys(r.shell) {
+		use := r.shell[name]
+		if len(use.keys) < 2 {
+			continue
+		}
+		keys := make([][2]string, 0, len(use.keys))
+		for key := range use.keys {
+			keys = append(keys, key)
+		}
+		slices.SortFunc(keys, func(a, b [2]string) int {
+			return cmp.Or(strings.Compare(a[0], b[0]), strings.Compare(a[1], b[1]))
+		})
+		var parts []string
+		for _, key := range keys {
+			parts = append(parts, fmt.Sprintf("%q for %s", key[1], strings.Join(use.keys[key], ", ")))
+		}
+		fmt.Fprintf(w, "Warning: %s from the environment stands in for the secret %q of %s, although its key differs between them: %s. Unset %s, or run the instances separately.\n",
+			name, use.secret, strings.Join(use.instances, ", "), strings.Join(parts, "; "), name)
+	}
 }
 
 // usesSecret reports whether an environment variable's value contains a

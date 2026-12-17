@@ -336,7 +336,8 @@ Which secrets are read depends on the command:
 | `init --backend=false` | None. Environment variables that use secrets are not set, and a note names them. |
 | Every other command | None. |
 
-Values already in your environment win:
+Values already in your environment win, which is how CI passes its own
+secrets:
 
 - If `TF_VAR_<secret>` is set, it is used wherever that secret appears, in
   provider configuration and in environment variables, and the secret is not
@@ -344,6 +345,34 @@ Values already in your environment win:
 - If an environment variable from an `environment` block, such as
   `CLOUDFLARE_API_TOKEN`, is already set, OpenCurdle leaves it alone and does
   not read the secrets in it.
+
+OpenCurdle warns once per run, on standard error, naming each variable it
+takes from your environment instead of the configuration, and each instance
+it does so for. A variable already set to the value the configuration gives
+it, without secrets, changes nothing and is not named.
+
+:::caution
+A variable exported in your shell for another purpose wins over every stack
+of the run, in every env. Say each env picks its cloud account through its
+`environment` block:
+
+```hcl
+defaults {
+  environment {
+    AWS_PROFILE = env.id
+  }
+}
+```
+
+With `AWS_PROFILE=prod` still exported from earlier work, `curdle apply dev/`
+runs the dev stacks, and their backends, against the prod account. Read the
+warning, and unset such variables, or run OpenCurdle from a clean shell.
+
+The same goes for `TF_VAR_<secret>`: one value stands in for the secret in
+every instance of the run, even when its `key` differs per env, such as
+`key = "identity/${env.id}/admin-password"`. OpenCurdle warns separately when
+that happens. Set such a variable only for runs of a single env.
+:::
 
 ### Running without OpenCurdle
 

@@ -53,6 +53,9 @@ type harness struct {
 	tofuLog   string
 	secretLog string
 	environ   []string
+
+	// output is what the last run wrote to its standard output and error.
+	output string
 }
 
 func newHarness(t *testing.T, src string, extraEnv ...string) *harness {
@@ -139,6 +142,7 @@ func (h *harness) run(action Action, autoApprove bool, ids ...string) error {
 		Stdout:      &out,
 		Stderr:      &out,
 	})
+	h.output = out.String()
 
 	return err
 }
@@ -240,6 +244,118 @@ func TestEnvironmentWins(t *testing.T) {
 	}
 	if reads := h.lines(h.secretLog); len(reads) != 0 {
 		t.Errorf("secrets were read although the environment had them: %v", reads)
+	}
+
+	// The variables that override the configuration are named, since an
+	// exported variable can point a stack at the wrong account.
+	warning := "Warning: these variables are already set in the environment, so they are used instead of what the configuration gives them:\n" +
+		"  API_KEY, instead of the environment block of dev/app\n" +
+		"  TF_VAR_token, instead of the secret \"token\" of dev/app\n" +
+		"Unset them to use the configuration.\n"
+	if strings.Count(h.output, "Warning:") != 1 || !strings.Contains(h.output, warning) {
+		t.Errorf("output does not warn once about the environment:\n%s", h.output)
+	}
+}
+
+func TestEnvironmentWarnings(t *testing.T) {
+	const src = `env "dev" {}
+env "prod" {}
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+secret_source "fake" {
+  command = ["SECRETS", "$KEY"]
+}
+secret "token" {
+  source = secret_source.fake
+  key    = "token-${env.id}"
+}
+secret "shared" {
+  source = secret_source.fake
+  key    = "shared"
+}
+stack "app" {
+  envs = [envs.dev, envs.prod]
+
+  environment {
+    AWS_PROFILE = env.id
+    REGION      = "eu-north-1"
+    API_KEY     = "key:${secret.token}"
+    SHARED      = secret.shared
+  }
+}
+`
+	tests := []struct {
+		name string
+		env  []string
+		ids  []string
+		// want lists the lines of the warnings, or none.
+		want []string
+	}{
+		{
+			name: "no overrides",
+			ids:  []string{"dev/app", "prod/app"},
+		},
+		{
+			// A variable with the configured value changes nothing.
+			name: "same value",
+			env:  []string{"REGION=eu-north-1"},
+			ids:  []string{"dev/app", "prod/app"},
+		},
+		{
+			// prod/app is configured with the profile it gets anyway.
+			name: "profile",
+			env:  []string{"AWS_PROFILE=prod", "REGION=us-east-1"},
+			ids:  []string{"dev/app", "prod/app"},
+			want: []string{
+				"Warning: these variables are already set in the environment, so they are used instead of what the configuration gives them:",
+				"  AWS_PROFILE, instead of the environment block of dev/app",
+				"  REGION, instead of the environment block of dev/app, prod/app",
+				"Unset them to use the configuration.",
+			},
+		},
+		{
+			// One value cannot be both envs' token, but the shared secret
+			// has the same key everywhere.
+			name: "secret with different keys",
+			env:  []string{"TF_VAR_token=from-shell", "TF_VAR_shared=from-shell"},
+			ids:  []string{"dev/app", "prod/app"},
+			want: []string{
+				"Warning: these variables are already set in the environment, so they are used instead of what the configuration gives them:",
+				"  TF_VAR_shared, instead of the secret \"shared\" of dev/app, prod/app",
+				"  TF_VAR_token, instead of the secret \"token\" of dev/app, prod/app",
+				"Unset them to use the configuration.",
+				"Warning: TF_VAR_token from the environment stands in for the secret \"token\" of dev/app, prod/app, although its key differs between them: \"token-dev\" for dev/app; \"token-prod\" for prod/app. Unset TF_VAR_token, or run the instances separately.",
+			},
+		},
+		{
+			name: "secret of one instance",
+			env:  []string{"TF_VAR_token=from-shell"},
+			ids:  []string{"dev/app"},
+			want: []string{
+				"Warning: these variables are already set in the environment, so they are used instead of what the configuration gives them:",
+				"  TF_VAR_token, instead of the secret \"token\" of dev/app",
+				"Unset them to use the configuration.",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, src, tt.env...)
+			if err := h.run(Plan, false, tt.ids...); err != nil {
+				t.Fatal(err)
+			}
+
+			// The warnings come first, before the output of the tool,
+			// which starts with an empty line.
+			var got []string
+			if before, _, _ := strings.Cut(h.output, "\n\n"); strings.HasPrefix(before, "Warning:") {
+				got = strings.Split(before, "\n")
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("warnings (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
