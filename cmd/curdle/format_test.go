@@ -106,6 +106,93 @@ func TestFormatLeavesSyntaxErrorsAlone(t *testing.T) {
 	}
 }
 
+// A pre-commit hook runs fmt on a whole folder, so one file that cannot be
+// formatted must not keep the others from being formatted or checked.
+func TestFormatGoesOnAfterAFailure(t *testing.T) {
+	const (
+		broken      = "stack \"api\" {\n  envs = [\n"
+		unformatted = "env \"dev\" {}\nstack \"web\" {\n  envs = [envs.dev]\n  dir = \"web\"\n}\n"
+		formatted   = "env \"dev\" {}\nstack \"web\" {\n  envs = [envs.dev]\n  dir  = \"web\"\n}\n"
+	)
+	setup := func(t *testing.T) string {
+		t.Helper()
+		dir := writeConfig(t, map[string]string{"a-broken.hcl": broken, "b-web.hcl": unformatted, "c-readonly.hcl": unformatted})
+		// Formatting keeps a file's mode.
+		if err := os.Chmod(filepath.Join(dir, "b-web.hcl"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(dir, "c-readonly.hcl"), 0o440); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	read := func(t *testing.T, dir, name string) string {
+		t.Helper()
+		content, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(content)
+	}
+
+	t.Run("check", func(t *testing.T) {
+		dir := setup(t)
+		code, stdout, stderr := runCommand(t, "fmt", "--check", "--dir", dir, "--diagnostics", "compact")
+		if code != 1 {
+			t.Errorf("code %d, want 1", code)
+		}
+		for _, want := range []string{"b-web.hcl is not formatted.", "c-readonly.hcl is not formatted."} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("stdout lacks %q:\n%s", want, stdout)
+			}
+		}
+		// With a diagnostics format for tools, each unformatted file gets a
+		// diagnostic of its own instead of the summary for people.
+		for _, want := range []string{"a-broken.hcl:", "b-web.hcl:4:1: error: File is not formatted", "c-readonly.hcl:4:1: error: File is not formatted"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, stderr)
+			}
+		}
+		for name, want := range map[string]string{"a-broken.hcl": broken, "b-web.hcl": unformatted, "c-readonly.hcl": unformatted} {
+			if got := read(t, dir, name); got != want {
+				t.Errorf("fmt --check changed %s:\n%s", name, got)
+			}
+		}
+	})
+
+	t.Run("format", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can write to a read-only file")
+		}
+		dir := setup(t)
+		code, stdout, stderr := runCommand(t, "fmt", "--dir", dir, "--diagnostics", "compact")
+		if code != 1 {
+			t.Errorf("code %d, want 1", code)
+		}
+		if !strings.Contains(stdout, "Formatted "+filepath.Join(dir, "b-web.hcl")+".") {
+			t.Errorf("stdout = %q", stdout)
+		}
+		for _, want := range []string{"a-broken.hcl:", "Failed to write configuration file: Could not write " + filepath.Join(dir, "c-readonly.hcl")} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, stderr)
+			}
+		}
+		if got := read(t, dir, "a-broken.hcl"); got != broken {
+			t.Errorf("fmt changed a file with syntax errors:\n%s", got)
+		}
+		if got := read(t, dir, "b-web.hcl"); got != formatted {
+			t.Errorf("fmt wrote:\n%s", got)
+		}
+		info, err := os.Stat(filepath.Join(dir, "b-web.hcl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o640 {
+			t.Errorf("the formatted file has the mode %v, want 0640", info.Mode().Perm())
+		}
+	})
+}
+
 func TestValidate(t *testing.T) {
 	code, stdout, stderr := runCommand(t, "validate", "--dir", exampleDir)
 	if code != 0 || stderr != "" || stdout != "The configuration is valid: 23 stack instances.\n" {
