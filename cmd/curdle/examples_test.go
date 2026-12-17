@@ -168,24 +168,89 @@ func TestCompareWithExistingOutput(t *testing.T) {
 		if err := json.Unmarshal(content, &allowed); err != nil {
 			t.Fatalf("reading %s: %s", differencesFile, err)
 		}
-		for _, a := range allowed {
-			if a.Reason == "" {
-				t.Errorf("the intended difference %q in %q has no reason", a.Path, a.File)
-			}
-		}
 	}
 
-	problems := compareStacks(t, files, stacksDir, allowed)
+	problems := compareWithAllowances(t, files, stacksDir, allowed)
 	for _, problem := range problems {
 		t.Error(problem)
 	}
-	for _, a := range allowed {
-		if a.used == 0 {
-			t.Errorf("the intended difference %q in %q matches nothing; remove it", a.Path, a.File)
-		}
-	}
 	if len(problems) == 0 {
 		t.Logf("%d files match, with %d intended differences.", len(files), len(allowed))
+	}
+}
+
+// compareWithAllowances returns the differences between the generated files
+// and the files in dir that no allowance covers, followed by the allowances
+// without a reason and those that match nothing, so that the list of
+// intended differences stays exact.
+func compareWithAllowances(t *testing.T, files []render.File, dir string, allowed []*allowance) []string {
+	t.Helper()
+
+	problems := compareStacks(t, files, dir, allowed)
+	for _, a := range allowed {
+		if a.Reason == "" {
+			problems = append(problems, fmt.Sprintf("the intended difference %q in %q has no reason", a.Path, a.File))
+		}
+		if a.used == 0 {
+			problems = append(problems, fmt.Sprintf("the intended difference %q in %q matches nothing; remove it", a.Path, a.File))
+		}
+	}
+
+	return problems
+}
+
+func TestCompareWithAllowances(t *testing.T) {
+	dir := t.TempDir()
+	existing := map[string]string{
+		"dev_app/config.tf.json":       `{"terraform": {"required_version": ">= 1.6"}, "variable": {"region": {"type": "string"}}, "locals": {"a": 1}}`,
+		"dev_web/config.tf.json":       `{}`,
+		"old_stack/config.tf.json":     `{}`,
+		"old_stack/notes.txt":          "Not a generated file name.",
+		".terraform/x/config.tf.json":  `{}`,
+		"dev_web/.terraform/a/b.json":  `{}`,
+		"dev_app/variables.auto.json":  `{}`,
+		"dev_db/variables.auto.tfvars": `{}`,
+	}
+	for name, content := range existing {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := []render.File{
+		{Path: "dev_app/config.tf.json", Content: []byte(`{"terraform": {"required_version": ">= 1.8"}, "variable": {"region": {"type": "number"}}, "locals": {"a": 2}}`)},
+		{Path: "dev_app/" + render.VariablesFile, Content: []byte(`{}`)},
+		{Path: "dev_web/config.tf.json", Content: []byte(`{}`)},
+		{Path: "dev_db/config.tf.json", Content: []byte(`{}`)},
+	}
+	allowed := []*allowance{
+		{File: "*/config.tf.json", Path: "/terraform/required_version", Reason: "The version constraint is tightened."},
+		// A file that only one side has is a difference at the path "".
+		{File: "dev_app/" + render.VariablesFile, Path: "", Reason: "The variables are new."},
+		// "*" does not cross a "/" in a JSON pointer either, so this misses
+		// /variable/region/type.
+		{File: "dev_app/config.tf.json", Path: "/variable/*", Reason: "Too shallow."},
+		{File: "dev_app/config.tf.json", Path: "/locals/a"},
+	}
+
+	got := compareWithAllowances(t, files, dir, allowed)
+	want := []string{
+		"dev_app/config.tf.json: /variable/region/type: \"string\" became \"number\"",
+		"dev_db/config.tf.json: the file is missing",
+		"old_stack/config.tf.json: the file exists but is not generated",
+		`the intended difference "/variable/*" in "dev_app/config.tf.json" matches nothing; remove it`,
+		`the intended difference "/locals/a" in "dev_app/config.tf.json" has no reason`,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("problems (-want +got):\n%s", diff)
+	}
+	for i, used := range []int{1, 1, 0, 1} {
+		if allowed[i].used != used {
+			t.Errorf("allowance %d was used %d times, want %d", i, allowed[i].used, used)
+		}
 	}
 }
 

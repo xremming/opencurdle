@@ -65,10 +65,13 @@ CURDLE_COMPARE_CONFIG=/path/to/infra \
 - `CURDLE_COMPARE_DIFFERENCES` is a JSON file of intended differences,
   each with a `file` and a `path` glob pattern and a `reason`. It defaults to
   `compare-differences.json` in the configuration folder, if that exists.
-  Entries that match nothing fail the test, so the list stays exact. In the
-  `file` pattern, `*` matches a single folder level, so with the default
-  `<env>/<stack>` layout a pattern for every config file is
-  `*/*/config.tf.json`.
+  Entries that match nothing fail the test, so the list stays exact. In both
+  patterns, `*` matches within a single level. In `file` that is one folder,
+  so with the default `<env>/<stack>` layout a pattern for every config file
+  is `*/*/config.tf.json`. In `path` it is one key of the JSON pointer, so
+  `/variable/*` matches `/variable/region` but not `/variable/region/type`,
+  which needs `/variable/*/type`. A file that only one side has is a
+  difference at the path `""`.
 
 ```json
 [
