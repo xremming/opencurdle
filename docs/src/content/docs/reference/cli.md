@@ -205,7 +205,7 @@ With `--json`, it prints the same instances as an array, in the same order:
     "id": "prod/database",
     "env": "prod",
     "stack": "database",
-    "dir": "stacks/prod_database",
+    "dir": "stacks/prod/database",
     "selected": true,
     "needs": ["prod/network"]
   }
@@ -250,7 +250,7 @@ With `--json`, it prints the same graph as nodes and edges:
       "id": "prod/database",
       "env": "prod",
       "stack": "database",
-      "dir": "stacks/prod_database",
+      "dir": "stacks/prod/database",
       "selected": true,
       "included": true,
       "include_with_dependents": false

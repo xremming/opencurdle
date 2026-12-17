@@ -8,10 +8,14 @@ the stacks folder:
 
 ```text
 stacks/
-└── prod_database/
-    ├── config.tf.json
-    └── variables.auto.tfvars.json
+└── prod/
+    └── database/
+        ├── config.tf.json
+        └── variables.auto.tfvars.json
 ```
+
+The folder is `<env>/<stack>` unless [`dir`](/reference/configuration/#dir)
+says otherwise.
 
 Other files in the folder are left alone, so hand-written `.tf` files can sit
 next to the generated ones, and OpenTofu's `.terraform` folder and
@@ -64,8 +68,8 @@ Every top-level key is present only when it has content:
 ### Local app sources
 
 A local app source is written relative to the stack folder, with forward
-slashes. With the default stacks folder and a `dir` of `prod_database`, an app
-in `apps/database` becomes `../../apps/database`.
+slashes. With the default stacks folder and `dir`, an app in `apps/database`
+becomes `../../../apps/database` in `stacks/prod/database`.
 
 ### Secrets
 
