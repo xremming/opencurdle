@@ -45,6 +45,12 @@ func fixture(t *testing.T) string {
 func runCommand(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 
+	// cobra reads os.Args when the arguments are nil, which holds the test
+	// binary's flags, such as -update.
+	if args == nil {
+		args = []string{}
+	}
+
 	var out, errOut bytes.Buffer
 	code = run(args, strings.NewReader(""), &out, &errOut)
 
