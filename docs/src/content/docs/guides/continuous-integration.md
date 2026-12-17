@@ -68,11 +68,10 @@ jobs:
 Pin OpenCurdle to a specific version instead of `@latest` once you depend on
 it, so that a new release cannot change the generated files unexpectedly.
 
-`validate` builds the dependency graph, which `check` does not, so it also
-catches cycles between stack instances that involve `needs`. With
-`--diagnostics github`, configuration errors appear as annotations on the
-lines of the pull request that caused them; see
-[Diagnostics](/reference/cli/#diagnostics).
+`check` fails on the same configuration errors as `validate`, but only
+`validate` can report them with `--diagnostics`. With `--diagnostics github`,
+configuration errors appear as annotations on the lines of the pull request
+that caused them; see [Diagnostics](/reference/cli/#diagnostics).
 
 ## Installing providers for static checks
 

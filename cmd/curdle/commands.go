@@ -242,14 +242,14 @@ func check(opts *options) int {
 // instances matching the filters. It returns a nil graph after printing the
 // reason when any step fails.
 func loadGraph(opts *options) (*config.Config, *graph.Graph, []string) {
-	cfg, printDiags := load(opts)
+	cfg, _ := load(opts)
 	if cfg == nil {
 		return nil, nil, nil
 	}
 
-	g, diags := graph.Build(cfg)
-	printDiags(diags)
-	if diags.HasErrors() {
+	g, err := graph.Build(cfg)
+	if err != nil {
+		fmt.Fprintf(opts.stderr, "Failed to order the stack instances: %s.\n", err)
 		return nil, nil, nil
 	}
 

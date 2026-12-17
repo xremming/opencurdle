@@ -71,12 +71,11 @@ the usual way to roll a change out env by env.
 If a listed env has no stack instances, the order continues through that
 env's own `after`, so the chain is not broken by an empty env.
 
-Dependency cycles are errors. Cycles in env `after`, and a stack that lists
-itself in `needs`, are reported by every command. Cycles between stack
-instances that involve `needs`, including
-ones that combine them with `after`, are reported by the commands that build
-the dependency graph:
-`graph`, `list`, `init`, `plan` and `apply`.
+Dependency cycles are errors, and every command that loads the configuration
+reports them: cycles in env `after`, a stack that lists itself in `needs`, and
+cycles between stack instances that involve `needs`, including ones that
+combine them with `after`. The error lists the instances of the cycle and
+where each dependency in it was declared.
 
 ## Run order
 

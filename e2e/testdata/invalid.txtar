@@ -22,6 +22,17 @@ cd $WORK/cycle
 status 1
 stderr '"summary":"Cycle in stack dependencies"'
 
+# Commands that do not order instances reject a cycle too, because loading
+# the configuration does.
+! curdle generate
+status 1
+stderr 'Cycle in stack dependencies'
+! exists stacks
+
+! curdle check
+status 1
+stderr 'Cycle in stack dependencies'
+
 cd $WORK/reference
 ! curdle validate --diagnostics github
 status 1

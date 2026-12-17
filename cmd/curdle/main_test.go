@@ -185,7 +185,9 @@ func TestFlagParsing(t *testing.T) {
 	}
 }
 
-func TestGraphCycle(t *testing.T) {
+// TestDependencyCycle checks that every command that loads the
+// configuration rejects a cycle, not only the ones that order instances.
+func TestDependencyCycle(t *testing.T) {
 	dir := t.TempDir()
 	src := `env "dev" {}
 stack "a" {
@@ -201,9 +203,18 @@ stack "b" {
 		t.Fatal(err)
 	}
 
-	code, stdout, stderr := runCommand(t, "graph", "--dir", dir)
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "Cycle in stack dependencies") || !strings.Contains(stderr, "needs = [stacks.b]") {
-		t.Errorf("graph: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	for _, args := range [][]string{
+		{"graph"}, {"list"}, {"validate"}, {"generate"}, {"check"}, {"inspect"}, {"explain", "dev/a"}, {"console", "dev/a"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			code, stdout, stderr := runCommand(t, append(args, "--dir", dir)...)
+			if code != 1 || stdout != "" || !strings.Contains(stderr, "Cycle in stack dependencies") || !strings.Contains(stderr, "needs = [stacks.b]") {
+				t.Errorf("code %d, stdout %q, stderr %q", code, stdout, stderr)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(dir, "stacks")); !os.IsNotExist(err) {
+		t.Errorf("generate wrote the stacks folder: %v", err)
 	}
 }
 

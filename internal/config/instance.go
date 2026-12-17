@@ -153,6 +153,12 @@ func (st *state) evaluate() *Config {
 			joinList(f.instances), joinList(quoted))
 	}
 
+	// A failed instance is missing from the configuration, so its
+	// dependencies are unknown and a cycle through it cannot be found.
+	if !st.diags.HasErrors() {
+		st.resolveDependencies(cfg)
+	}
+
 	return cfg
 }
 

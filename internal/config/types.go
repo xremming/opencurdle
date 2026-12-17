@@ -127,6 +127,11 @@ type Instance struct {
 	// it, or empty without one.
 	NeedsRange hcl.Range
 
+	// Dependencies lists the instances this instance depends on, through
+	// needs or the after argument of its env, sorted by ID. An instance
+	// listed in both appears once, as a needs dependency.
+	Dependencies []Dependency
+
 	// Reads lists the instances whose outputs this instance reads, sorted by
 	// ID. Each of them is also in Needs.
 	Reads []OutputRead

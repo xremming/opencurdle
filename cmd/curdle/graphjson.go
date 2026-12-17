@@ -109,7 +109,7 @@ func graphToJSON(cfg *config.Config, g *graph.Graph, selected []string, matched 
 		// dependents of an instance.
 		for _, edge := range g.Dependencies(id) {
 			reason := "needs"
-			if edge.Kind == graph.EnvOrder {
+			if edge.Kind == config.EnvOrderDependency {
 				reason = "after"
 			}
 			out.Edges = append(out.Edges, graphEdgeJSON{From: edge.To, To: edge.From, Reason: reason})

@@ -40,9 +40,9 @@ func loadSource(t *testing.T, src string) *config.Config {
 func build(t *testing.T, cfg *config.Config) *Graph {
 	t.Helper()
 
-	g, diags := Build(cfg)
-	if diags.HasErrors() {
-		t.Fatalf("Build failed: %s", diags.Error())
+	g, err := Build(cfg)
+	if err != nil {
+		t.Fatalf("Build failed: %s", err)
 	}
 
 	return g
@@ -94,7 +94,7 @@ func TestEdges(t *testing.T) {
 
 	var got []string
 	for _, edge := range g.Dependencies("dev/auth-config") {
-		kind := map[EdgeKind]string{Needs: "needs", EnvOrder: "env order"}[edge.Kind]
+		kind := map[config.DependencyKind]string{config.NeedsDependency: "needs", config.EnvOrderDependency: "env order"}[edge.Kind]
 		got = append(got, edge.To+" by "+kind)
 	}
 	// The needs edge to global/dns replaces the env order edge to it.
@@ -104,64 +104,17 @@ func TestEdges(t *testing.T) {
 	}
 }
 
-func TestCycles(t *testing.T) {
-	tests := []struct {
-		name   string
-		src    string
-		ids    string
-		line   int
-		reason string
-	}{
-		{
-			name: "needs within an env",
-			src: `env "dev" {}
-stack "a" {
-  envs  = [envs.dev]
-  needs = [stacks.b]
-}
-stack "b" {
-  envs  = [envs.dev]
-  needs = [stacks.a]
-}`,
-			ids:    "dev/a → dev/b → dev/a",
-			line:   4,
-			reason: "Here, dev/a needs dev/b",
-		},
-		{
-			name: "needs against env order",
-			src: `env "global" {}
-env "dev" {
-  after = [envs.global]
-}
-stack "zone" {
-  envs  = [envs.global]
-  needs = [envs.dev.stacks.app]
-}
-stack "app" {
-  envs = [envs.dev]
-}`,
-			ids:    "dev/app → global/zone → dev/app",
-			line:   7,
-			reason: "dev/app comes after global/zone through env order",
-		},
-	}
+// TestBuildRejectsCycles checks the defensive check for a configuration
+// that did not come from the loader, which reports cycles itself.
+func TestBuildRejectsCycles(t *testing.T) {
+	cfg := &config.Config{Instances: []*config.Instance{
+		{ID: "dev/a", Dependencies: []config.Dependency{{From: "dev/a", To: "dev/b", Kind: config.NeedsDependency}}},
+		{ID: "dev/b", Dependencies: []config.Dependency{{From: "dev/b", To: "dev/a", Kind: config.NeedsDependency}}},
+	}}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, diags := Build(loadSource(t, tt.src))
-			if len(diags) != 1 {
-				t.Fatalf("got %d diagnostics, want 1: %s", len(diags), diags.Error())
-			}
-			diag := diags[0]
-			if diag.Summary != "Cycle in stack dependencies" ||
-				!strings.Contains(diag.Detail, tt.ids) ||
-				!strings.Contains(diag.Detail, tt.reason) {
-				t.Errorf("diagnostic = %s: %s", diag.Summary, diag.Detail)
-			}
-			if diag.Subject == nil || diag.Subject.Start.Line != tt.line {
-				t.Errorf("subject = %v, want line %d", diag.Subject, tt.line)
-			}
-		})
+	_, err := Build(cfg)
+	if err == nil || !strings.Contains(err.Error(), "dependency cycle through dev/a") {
+		t.Errorf("err = %v, want a dependency cycle", err)
 	}
 }
 

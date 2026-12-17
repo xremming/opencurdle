@@ -5,6 +5,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/xremming/opencurdle/internal/config"
 )
 
 // WriteDOT writes the graph in Graphviz's DOT language. Edges point from a
@@ -57,9 +59,9 @@ func (g *Graph) WriteDOT(w io.Writer, selected []string) error {
 	for _, id := range g.ids {
 		for _, edge := range g.deps[id] {
 			switch edge.Kind {
-			case Needs:
+			case config.NeedsDependency:
 				fmt.Fprintf(&b, "  %q -> %q;\n", edge.To, edge.From)
-			case EnvOrder:
+			case config.EnvOrderDependency:
 				from, to := g.instances[edge.To].Env, g.instances[edge.From].Env
 				envEdges[[2]string{from, to}] = true
 			}
