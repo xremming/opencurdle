@@ -229,27 +229,8 @@ curdle list [filters] [--with-deps] [--json]
 Prints the selected stack instances one per line, in the order `init`, `plan`
 and `apply` would run them.
 
-With `--json`, it prints the same instances as an array, in the same order:
-
-```json
-[
-  {
-    "id": "prod/database",
-    "env": "prod",
-    "stack": "database",
-    "dir": "stacks/prod/database",
-    "selected": true,
-    "needs": ["prod/network"]
-  }
-]
-```
-
-| Field | Meaning |
-|---|---|
-| `id`, `env`, `stack` | The instance ID, its env and its stack. |
-| `dir` | The instance's folder, relative to the working folder, so that it can be passed straight to `cd` or `tofu -chdir`. |
-| `selected` | `false` for an instance that only runs as a dependency of a selected one, through `include_with_dependents` or `--with-deps`. Without filters, every instance is selected. |
-| `needs` | The instances listed in the instance's `needs`. Env order is not included; `graph --json` has every dependency. |
+With `--json`, it prints the same instances as an array, in the same order,
+as described in [JSON output](#output-of-list):
 
 ```bash
 for dir in $(curdle list --json prod/ | jq -r '.[].dir'); do
@@ -275,34 +256,10 @@ border, and the others are grey.
 curdle graph prod/api | dot -Tsvg > graph.svg
 ```
 
-With `--json`, it prints the same graph as nodes and edges:
-
-```json
-{
-  "nodes": [
-    {
-      "id": "prod/database",
-      "env": "prod",
-      "stack": "database",
-      "dir": "stacks/prod/database",
-      "selected": true,
-      "included": true,
-      "include_with_dependents": false
-    }
-  ],
-  "edges": [{ "from": "prod/network", "to": "prod/database", "reason": "needs" }]
-}
-```
-
-- `nodes` holds every instance in run order, with the same `id`, `env`,
-  `stack`, `dir` and `selected` as `list --json`. `included` is `true` for the
-  instances that `list`, `plan` and `apply` would run with the same filters,
-  and `include_with_dependents` is the stack's setting.
-- `edges` holds every dependency: `from` runs before `to`. `reason` is `needs`
-  for an entry in `needs`, or `after` for env order. Unlike the DOT output,
-  which draws env order once between clusters, env order has an edge for
-  every pair of instances, so that a program can find every dependent of an
-  instance:
+With `--json`, it prints the same graph as nodes and edges, as described in
+[JSON output](#output-of-graph). Unlike the DOT output, which draws env
+order once between clusters, the JSON has an edge for every dependency, so
+that a program can find every dependent of an instance:
 
 ```bash
 curdle graph --json | jq -r '.edges[] | select(.from == "prod/database") | .to'
@@ -486,7 +443,7 @@ next.
 | Format | Output |
 |---|---|
 | `text` | The summary above, after the output of the run. |
-| `json` | The summary as JSON, for scripts and agents. |
+| `json` | The summary as JSON, for scripts and agents. See [JSON output](#output-of-plan). |
 | `markdown` | A table to post as a pull request comment, with the full plan of every stack with changes in a collapsed section. See [Markdown summary](#markdown-summary). |
 
 With `json` and `markdown`, the summary is the only output on stdout, and
@@ -495,20 +452,6 @@ plan.md` writes just the comment. Every plan that starts writes a summary,
 even one of a configuration without stack instances, but a plan that stops
 before it starts, such as when a secret cannot be read, writes only its
 error.
-
-The JSON has the `tool` and one entry per instance, in run order:
-
-| Field | Meaning |
-|---|---|
-| `id`, `env`, `stack`, `dir` | As in [`list --json`](#list). |
-| `status` | `planned`, `failed` or `not_planned`. |
-| `changes` | Counts of `add`, `change`, `replace`, `destroy`, `forget`, `import`, `move` and changed `outputs`. |
-| `replaced`, `destroyed`, `forgotten` | The addresses of those resources. |
-| `waits_for` | The needed instances whose changes the plan does not include yet. Empty when the plan is final. |
-| `error` | Why the instance failed. |
-
-`totals` sums up the `changes`, and counts the `instances`, those that
-`changed`, `failed`, were `not_planned` and are `waiting`.
 
 #### Markdown summary
 
@@ -713,14 +656,8 @@ A path limits the output to one block or setting, with block labels as
 separate parts: `labels`, `labels.team`, `variable.region.type` or
 `backend.s3.bucket`.
 
-`--json` prints the `instance` ID and its `settings` for scripts and agents.
-Each setting has its `path` as a list of parts, such as `["labels", "team"]`,
-its `value` when the instance keeps one, a `definition` with the `layer`, the
-source `range` and the `expression` as written, and the `replaced`
-definitions from the highest layer down. A whole block has `"block": true`,
-and a block's definitions have its `header`, such as `backend "s3"`, which
-tells a replaced block of another type apart. A built-in default has
-`"builtin": true` instead of a layer.
+`--json` prints the same settings for scripts and agents, as described in
+[JSON output](#output-of-explain):
 
 ```bash
 curdle explain prod/database --json | jq '.settings[] | select(.replaced) | .path'
@@ -779,12 +716,116 @@ echo 'params.domain' | curdle console prod/api
 curdle inspect
 ```
 
-Prints the evaluated configuration as JSON. Useful for finding out why a
-generated file looks the way it does, and for scripts:
+Prints the evaluated configuration as JSON, as described in [JSON
+output](#output-of-inspect). Useful for finding out why a generated file looks
+the way it does, and for scripts:
 
 ```bash
 curdle inspect | jq '.instances[] | select(.id == "prod/api") | .app'
 ```
+
+## JSON output
+
+`list --json`, `graph --json`, `plan --summary json`, `explain --json` and
+`inspect` print JSON for scripts, CI jobs and agents. Their shapes are a
+contract, documented field by field below:
+
+- Fields are only added. Removing or renaming a field is called out in the
+  [upgrade notes](https://github.com/xremming/opencurdle/blob/main/CHANGELOG.md)
+  of the release.
+- Empty lists are `[]`, not `null`.
+- Secrets appear only as references, never resolved.
+- Numbers in values are exact, with every digit the generated files have,
+  as in `0.1234567890123456789` or `1.5e-400`. A JSON reader that reads
+  them as 64-bit floats may round them.
+- Errors still go to stderr as diagnostics, and the exit status is the same
+  as without `--json`, so nothing but the JSON reaches stdout.
+
+### Output of list
+
+`list --json` prints an array of the selected instances, in run order:
+
+```json
+[
+  {
+    "id": "prod/database",
+    "env": "prod",
+    "stack": "database",
+    "dir": "stacks/prod/database",
+    "selected": true,
+    "needs": ["prod/network"]
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `id`, `env`, `stack` | The instance ID, its env and its stack. |
+| `dir` | The instance's folder, relative to the working folder, so that it can be passed straight to `cd` or `tofu -chdir`. |
+| `selected` | `false` for an instance that only runs as a dependency of a selected one, through `include_with_dependents` or `--with-deps`. Without filters, every instance is selected. |
+| `needs` | The instances listed in the instance's `needs`. Env order is not included; `graph --json` has every dependency. |
+
+### Output of graph
+
+`graph --json` prints an object with the `nodes` and `edges` of the
+dependency graph:
+
+```json
+{
+  "nodes": [
+    {
+      "id": "prod/database",
+      "env": "prod",
+      "stack": "database",
+      "dir": "stacks/prod/database",
+      "selected": true,
+      "included": true,
+      "include_with_dependents": false
+    }
+  ],
+  "edges": [{ "from": "prod/network", "to": "prod/database", "reason": "needs" }]
+}
+```
+
+- `nodes` holds every instance in run order, with the same `id`, `env`,
+  `stack`, `dir` and `selected` as `list --json`. `included` is `true` for the
+  instances that `list`, `plan` and `apply` would run with the same filters,
+  and `include_with_dependents` is the stack's setting.
+- `edges` holds every dependency: `from` runs before `to`. `reason` is `needs`
+  for an entry in `needs`, or `after` for env order. Env order has an edge
+  for every pair of instances.
+
+### Output of plan
+
+`plan --summary json` prints an object with the `tool` and one entry per
+instance in `instances`, in run order:
+
+| Field | Meaning |
+|---|---|
+| `id`, `env`, `stack`, `dir` | As in [`list --json`](#output-of-list). |
+| `status` | `planned`, `failed` or `not_planned`. |
+| `changes` | Counts of `add`, `change`, `replace`, `destroy`, `forget`, `import`, `move` and changed `outputs`. |
+| `replaced`, `destroyed`, `forgotten` | The addresses of those resources. |
+| `waits_for` | The needed instances whose changes the plan does not include yet. Empty when the plan is final. |
+| `error` | Why the instance failed. |
+
+`totals` sums up the `changes`, and counts the `instances`, those that
+`changed`, `failed`, were `not_planned` and are `waiting`.
+
+### Output of explain
+
+`explain --json` prints an object with the `instance` ID and its `settings`.
+Each setting has its `path` as a list of parts, such as `["labels", "team"]`,
+its `value` when the instance keeps one, a `definition` with the `layer`, the
+source `range` and the `expression` as written, and the `replaced`
+definitions from the highest layer down. A whole block has `"block": true`,
+and a block's definitions have its `header`, such as `backend "s3"`, which
+tells a replaced block of another type apart. A built-in default has
+`"builtin": true` instead of a layer.
+
+### Output of inspect
+
+`inspect` prints an object with the evaluated configuration:
 
 | Field | Meaning |
 |---|---|
@@ -814,22 +855,6 @@ as `${needs["<id>"].<output>}`. A string that contains such a reference is
 shown as a template, in which a literal `${` or `%{` is escaped as `$${` or
 `%%{`, so that references can be told apart from text. Any other string is
 shown as it is.
-
-## JSON output
-
-`list --json`, `graph --json`, `explain --json`, `plan --summary json` and
-`inspect` print JSON for scripts, CI jobs and agents. Their shapes are a contract:
-
-- Fields are only added. Removing or renaming a field is called out in the
-  [upgrade notes](https://github.com/xremming/opencurdle/blob/main/CHANGELOG.md)
-  of the release.
-- Empty lists are `[]`, not `null`.
-- Secrets appear only as references, never resolved.
-- Numbers in values are exact, with every digit the generated files have,
-  as in `0.1234567890123456789` or `1.5e-400`. A JSON reader that reads
-  them as 64-bit floats may round them.
-- Errors still go to stderr as diagnostics, and the exit status is the same
-  as without `--json`, so nothing but the JSON reaches stdout.
 
 ## Environment variables
 

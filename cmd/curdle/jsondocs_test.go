@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/xremming/opencurdle/internal/config"
 )
 
 // The JSON outputs are a documented contract, so every field they print must
-// be named in the CLI reference. These tests catch a field that is added to
-// the output but not to the documentation.
+// be named in the JSON output section of the CLI reference. These tests catch
+// a field that is added to the output but not to the documentation.
 
 // cliSection returns the section of the CLI reference under a "## " heading,
 // up to the next one.
@@ -27,6 +29,20 @@ func cliSection(t *testing.T, heading string) string {
 		t.Fatalf("the CLI reference has no %q section", heading)
 	}
 	section, _, _ = strings.Cut(section, "\n## ")
+
+	return section
+}
+
+// jsonContract returns the part of the JSON output section that documents
+// one output, under a "### " heading.
+func jsonContract(t *testing.T, heading string) string {
+	t.Helper()
+
+	_, section, found := strings.Cut(cliSection(t, "JSON output"), "\n### "+heading+"\n")
+	if !found {
+		t.Fatalf("the JSON output section has no %q heading", heading)
+	}
+	section, _, _ = strings.Cut(section, "\n### ")
 
 	return section
 }
@@ -147,7 +163,7 @@ stack "api" {
 	if code != 0 {
 		t.Fatalf("inspect: code %d, stderr %q", code, stderr)
 	}
-	checkDocumented(t, cliSection(t, "inspect"), stdout)
+	checkDocumented(t, jsonContract(t, "Output of inspect"), stdout)
 }
 
 func TestExplainFieldsAreDocumented(t *testing.T) {
@@ -173,7 +189,7 @@ stack "api" {
 	if code != 0 {
 		t.Fatalf("explain: code %d, stderr %q", code, stderr)
 	}
-	checkDocumented(t, cliSection(t, "explain"), stdout)
+	checkDocumented(t, jsonContract(t, "Output of explain"), stdout)
 }
 
 // The example has values of every kind, such as objects in variables and
@@ -183,14 +199,24 @@ func TestExampleFieldsAreDocumented(t *testing.T) {
 		{"list", "--json"},
 		{"graph", "--json"},
 		{"inspect"},
-		{"explain", "prod/api", "--json"},
+		{"explain", "--json", "prod/api"},
 	} {
+		heading := "Output of " + args[0]
 		t.Run(args[0], func(t *testing.T) {
 			code, stdout, stderr := runCommand(t, append(args, "--dir", exampleDir)...)
 			if code != 0 {
 				t.Fatalf("%s: code %d, stderr %q", args[0], code, stderr)
 			}
-			checkDocumented(t, cliSection(t, args[0]), stdout)
+			checkDocumented(t, jsonContract(t, heading), stdout)
 		})
 	}
+}
+
+func TestPlanSummaryFieldsAreDocumented(t *testing.T) {
+	cfg := &config.Config{Tool: config.Tool{Name: config.ToolOpenTofu}, StacksDir: t.TempDir()}
+	var b strings.Builder
+	if err := writeJSON(&b, planSummary(cfg, summaryResults())); err != nil {
+		t.Fatal(err)
+	}
+	checkDocumented(t, jsonContract(t, "Output of plan"), b.String())
 }
