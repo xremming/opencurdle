@@ -261,10 +261,13 @@ func (r *renderer) app(cfg *config.Config, inst *config.Instance) (map[string]an
 	}
 
 	outputs := map[string]any{}
-	for name, description := range app.Outputs {
+	for name, appOutput := range app.Outputs {
 		output := map[string]any{"value": fmt.Sprintf("${module.app.%s}", name)}
-		if description != "" {
-			output["description"] = description
+		if appOutput.Description != "" {
+			output["description"] = appOutput.Description
+		}
+		if appOutput.Sensitive {
+			output["sensitive"] = true
 		}
 		outputs[name] = output
 	}

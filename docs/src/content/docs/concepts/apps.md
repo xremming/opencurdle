@@ -161,6 +161,25 @@ This generates:
 }
 ```
 
+An output can also be an object with the optional attributes `description`
+and `sensitive`. OpenTofu refuses a root output that refers to a sensitive
+value unless the output is marked sensitive too, so an app output that the
+module marks sensitive, such as a password, must be re-exported with
+`sensitive = true`:
+
+```hcl
+outputs {
+  url      = "The public URL of the API."
+  password = { description = "The admin password.", sensitive = true }
+}
+```
+
+This adds `"sensitive": true` to the generated output. OpenTofu then hides the
+value in plans, but still keeps it in the state, where stacks that need this
+one read it. Any other attribute in the object is an error. A layer that sets
+an output replaces the lower layers' entry for it as a whole, so an override
+that makes an output sensitive repeats its description.
+
 Re-exported outputs are what stacks that need this one read, as
 `needs.<stack>.<output>`; see [Reading outputs of other
 stacks](/concepts/dependencies/#reading-outputs-of-other-stacks).

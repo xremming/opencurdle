@@ -869,6 +869,57 @@ stack "app" {
 			line:    6,
 		},
 		{
+			name: "unknown attribute of an app output",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./app"
+    outputs {
+      pw = {
+        description = "The password."
+        hidden    = true
+      }
+    }
+  }
+}`,
+			summary: "Unsupported attribute",
+			detail:  `The output "pw" has an attribute "hidden", but only description and sensitive are expected.`,
+			line:    9,
+		},
+		{
+			name: "app output sensitive that is not a bool",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./app"
+    outputs {
+      pw = { sensitive = "very" }
+    }
+  }
+}`,
+			summary: "Invalid output",
+			detail:  `The attribute "sensitive" of the output "pw" is invalid: a bool is required.`,
+			line:    7,
+		},
+		{
+			name: "app output that is a list",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./app"
+    outputs {
+      pw = ["The password."]
+    }
+  }
+}`,
+			summary: "Invalid output",
+			detail:  `The output "pw" must be a description, or an object with the optional attributes description and sensitive.`,
+			line:    7,
+		},
+		{
 			name: "unsupported block in app",
 			src: `env "dev" {}
 stack "app" {

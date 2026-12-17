@@ -672,7 +672,7 @@ Each instance has:
 | `providers` | The provider configurations, each with `name`, `alias`, `address` and its `config` as attributes, where nested blocks are lists keyed by their header. |
 | `required_providers` | Each with its `id` (the block label), local `name`, `source` and `version`. |
 | `backend` | `type` and `config`. Missing when no layer sets a backend. |
-| `app` | `source` (absolute for local sources), `local`, `version`, `arguments`, `providers` (`null` when the app inherits the default provider configurations) and `outputs`. Missing for a stack without an app. |
+| `app` | `source` (absolute for local sources), `local`, `version`, `arguments`, `providers` (`null` when the app inherits the default provider configurations) and `outputs`, each with its `description` and `sensitive` when set. Missing for a stack without an app. |
 | `secrets` | The secrets the instance uses, with their `name`, `source` and `key`. |
 
 Values from secrets appear as `${secret.<name>}`, and outputs of other stacks

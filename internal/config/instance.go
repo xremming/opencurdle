@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
 )
 
 // evaluate expands every stack into one instance per env and evaluates each
@@ -497,7 +498,7 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 	}
 
 	ctx := ev.ctx(nil)
-	app := &App{Arguments: map[string]cty.Value{}, Outputs: map[string]string{}}
+	app := &App{Arguments: map[string]cty.Value{}, Outputs: map[string]AppOutput{}}
 
 	sourceAttr := content.Attributes["source"]
 	source, diags := evalString(sourceAttr, ctx, layerScope)
@@ -547,14 +548,104 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 			continue
 		}
 		for _, attr := range sortedAttributes(attrs) {
-			description, diags := evalString(attr, ctx, layerScope.with("output descriptions"))
+			output, diags := evalAppOutput(attr, ctx)
 			if ev.append(diags) {
-				app.Outputs[attr.Name] = description
+				app.Outputs[attr.Name] = output
 			}
 		}
 	}
 
 	return app
+}
+
+// evalAppOutput evaluates an entry of an app's outputs block, which is either
+// the output's description or an object with the optional attributes
+// description and sensitive.
+func evalAppOutput(attr *hcl.Attribute, ctx *hcl.EvalContext) (AppOutput, hcl.Diagnostics) {
+	val, diags := evalExpr(attr.Expr, ctx, layerScope.with("outputs"), cty.DynamicPseudoType)
+	if diags.HasErrors() {
+		return AppOutput{}, diags
+	}
+	if d := requireKnown(attr, val); d != nil {
+		return AppOutput{}, append(diags, d)
+	}
+
+	ty := val.Type()
+	if ty.IsPrimitiveType() {
+		description, convDiags := convertValue(val, cty.String, attr.Expr, ctx)
+		diags = append(diags, convDiags...)
+		if convDiags.HasErrors() {
+			return AppOutput{}, diags
+		}
+		return AppOutput{Description: description.AsString()}, diags
+	}
+	if !ty.IsObjectType() && !ty.IsMapType() {
+		return AppOutput{}, append(diags, &hcl.Diagnostic{
+			Severity: hcl.DiagError,
+			Summary:  "Invalid output",
+			Detail: fmt.Sprintf("The output %q must be a description, or an object with the optional attributes "+
+				"description and sensitive.", attr.Name),
+			Subject: attr.Expr.Range().Ptr(),
+		})
+	}
+
+	var output AppOutput
+	for key, elem := range val.AsValueMap() {
+		subject := objectKeyRange(attr.Expr, key)
+		want := cty.String
+		switch key {
+		case "description":
+		case "sensitive":
+			want = cty.Bool
+		default:
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Unsupported attribute",
+				Detail: fmt.Sprintf("The output %q has an attribute %q, but only description and sensitive are "+
+					"expected.", attr.Name, key),
+				Subject: subject,
+			})
+			continue
+		}
+
+		converted, err := convert.Convert(elem, want)
+		if err == nil && (converted.IsNull() || !converted.IsWhollyKnown()) {
+			err = fmt.Errorf("the value must be known and not null")
+		}
+		if err != nil {
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Invalid output",
+				Detail:   fmt.Sprintf("The attribute %q of the output %q is invalid: %s.", key, attr.Name, err),
+				Subject:  subject,
+			})
+			continue
+		}
+		if key == "description" {
+			output.Description = converted.AsString()
+		} else {
+			output.Sensitive = converted.True()
+		}
+	}
+
+	return output, diags
+}
+
+// objectKeyRange returns the range of an object constructor's item with the
+// given key, so that a diagnostic about one attribute points at it, or the
+// range of the whole expression when the key cannot be found.
+func objectKeyRange(expr hcl.Expression, key string) *hcl.Range {
+	if obj, ok := expr.(*hclsyntax.ObjectConsExpr); ok {
+		for _, item := range obj.Items {
+			k, diags := item.KeyExpr.Value(nil)
+			if !diags.HasErrors() && k.Type() == cty.String && k.IsKnown() && !k.IsNull() && k.AsString() == key {
+				rng := hcl.RangeBetween(item.KeyExpr.Range(), item.ValueExpr.Range())
+				return &rng
+			}
+		}
+	}
+
+	return expr.Range().Ptr()
 }
 
 // evalAppProviders returns the providers map of the app module. OpenTofu

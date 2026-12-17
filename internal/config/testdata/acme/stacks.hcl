@@ -39,6 +39,11 @@ stack "database" {
     tier                = "small"
     replicas            = 1
     deletion_protection = env.id == "prod"
+
+    outputs {
+      connection_name = "The Cloud SQL connection name."
+      password        = { description = "The admin password.", sensitive = true }
+    }
   }
 
   # Optional attributes keep their optional() modifiers in the generated

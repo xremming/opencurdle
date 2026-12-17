@@ -240,7 +240,7 @@ func TestLoadApps(t *testing.T) {
 	if !dns.Local || dns.Source != wantSource {
 		t.Errorf("dns app source = %q (local %v), want %q", dns.Source, dns.Local, wantSource)
 	}
-	if diff := cmp.Diff(map[string]string{"zone": "The DNS zone of the primary domain."}, dns.Outputs); diff != "" {
+	if diff := cmp.Diff(map[string]AppOutput{"zone": {Description: "The DNS zone of the primary domain."}}, dns.Outputs); diff != "" {
 		t.Errorf("outputs (-want +got):\n%s", diff)
 	}
 
@@ -251,6 +251,67 @@ func TestLoadApps(t *testing.T) {
 
 	if instance(t, cfg, "global/projects").App != nil {
 		t.Error("global/projects should have no app")
+	}
+}
+
+func TestLoadAppOutputs(t *testing.T) {
+	cfg, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `
+env "dev" {}
+
+stack "app" {
+  envs = [envs.dev]
+
+  app {
+    source = "./app"
+
+    outputs {
+      url      = "The URL."
+      password = "The password."
+      token    = { sensitive = true }
+      key      = { description = "The key.", sensitive = false }
+    }
+  }
+
+  # An override replaces an output's whole entry, so it can make an output
+  # sensitive without repeating the description.
+  override "dev" {
+    app {
+      outputs {
+        password = { description = "The admin password.", sensitive = true }
+      }
+    }
+  }
+}
+`})
+	if diags.HasErrors() {
+		t.Fatalf("loading produced diagnostics:\n%s", formatDiags(loader, diags))
+	}
+
+	inst := instance(t, cfg, "dev/app")
+	want := map[string]AppOutput{
+		"url":      {Description: "The URL."},
+		"password": {Description: "The admin password.", Sensitive: true},
+		"token":    {Sensitive: true},
+		"key":      {Description: "The key."},
+	}
+	if diff := cmp.Diff(want, inst.App.Outputs); diff != "" {
+		t.Errorf("outputs (-want +got):\n%s", diff)
+	}
+
+	var settings []*Setting
+	for _, s := range inst.Settings {
+		if len(s.Path) == 3 && s.Path[1] == "outputs" {
+			settings = append(settings, s)
+		}
+	}
+	wantSettings := []string{
+		`app / outputs / key = cty.StringVal("The key.") <- stack "app"`,
+		`app / outputs / password = cty.ObjectVal(map[string]cty.Value{"description":cty.StringVal("The admin password."), "sensitive":cty.True}) <- override "dev", replaces stack "app"`,
+		`app / outputs / token = cty.ObjectVal(map[string]cty.Value{"sensitive":cty.True}) <- stack "app"`,
+		`app / outputs / url = cty.StringVal("The URL.") <- stack "app"`,
+	}
+	if diff := cmp.Diff(wantSettings, describeSettings(settings)); diff != "" {
+		t.Errorf("settings (-want +got):\n%s", diff)
 	}
 }
 

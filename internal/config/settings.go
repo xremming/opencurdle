@@ -394,10 +394,24 @@ func appLookups(app *App) (valueLookup, map[string]valueLookup) {
 		return cty.NilVal
 	}
 	outputs := func(name string) cty.Value {
-		if description, ok := app.Outputs[name]; ok {
-			return cty.StringVal(description)
+		output, ok := app.Outputs[name]
+		switch {
+		case !ok:
+			return cty.NilVal
+		// An output that is not sensitive is shown in the short form, which
+		// is how most are written.
+		case !output.Sensitive:
+			return cty.StringVal(output.Description)
+		// The description is left out when it is empty, as an object written
+		// without one would be.
+		case output.Description == "":
+			return cty.ObjectVal(map[string]cty.Value{"sensitive": cty.True})
+		default:
+			return cty.ObjectVal(map[string]cty.Value{
+				"description": cty.StringVal(output.Description),
+				"sensitive":   cty.True,
+			})
 		}
-		return cty.NilVal
 	}
 
 	return lookup, map[string]valueLookup{"outputs": outputs}

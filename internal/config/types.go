@@ -244,9 +244,19 @@ type App struct {
 	// provider configurations.
 	Providers map[string]string
 
-	// Outputs maps the names of app outputs to re-export to their
-	// descriptions.
-	Outputs map[string]string
+	// Outputs maps the names of app outputs to re-export to how the stack
+	// declares them.
+	Outputs map[string]AppOutput
+}
+
+// AppOutput is an app output that the stack re-exports as a root module
+// output.
+type AppOutput struct {
+	Description string
+
+	// Sensitive marks the root output as sensitive, which OpenTofu requires
+	// when the app's output is.
+	Sensitive bool
 }
 
 // InstanceSecret is a secret resolved for one instance.

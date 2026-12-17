@@ -347,6 +347,11 @@ stack "api" {
   app {
     source = "./apps/api"
     host   = "${needs.database.hosts["primary"]}:5432"
+
+    outputs {
+      url      = "The URL of the API."
+      password = { sensitive = true }
+    }
   }
 }
 `
@@ -362,6 +367,12 @@ stack "api" {
 		`"token": "Bearer ${secret.token}"`,
 		`"host": "${needs[\"dev/database\"].hosts[\"primary\"]}:5432"`,
 		`"reads": [`,
+		`"url": {
+            "description": "The URL of the API."
+          }`,
+		`"password": {
+            "sensitive": true
+          }`,
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output does not contain %s:\n%s", want, stdout)

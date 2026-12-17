@@ -8,6 +8,17 @@
       "tier": "large"
     }
   },
+  "output": {
+    "connection_name": {
+      "description": "The Cloud SQL connection name.",
+      "value": "${module.app.connection_name}"
+    },
+    "password": {
+      "description": "The admin password.",
+      "sensitive": true,
+      "value": "${module.app.password}"
+    }
+  },
   "provider": {
     "google": [
       {

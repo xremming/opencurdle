@@ -1,6 +1,7 @@
 # Local and remote app sources, escaped templates in arguments, re-exported
-# outputs, and a stack that reads the outputs of the stack it needs through
-# terraform_remote_state.
+# outputs, including a sensitive one that the tool only accepts when the root
+# output is marked sensitive too, and a stack that reads the outputs of the
+# stack it needs through terraform_remote_state.
 
 curdle generate
 ! stderr .
@@ -20,6 +21,7 @@ grep '"source": "../../../../apps/web"' stacks/nested/dev/frontend-copy/config.t
 [tool] stdout 'title *= "Welcome to dev"'
 [tool] stdout 'template *= "\$\{not interpolated\}"'
 [tool] stdout 'url *= "https://dev.example.com"'
+[tool] stdout 'password *= \(sensitive value\)'
 
 # The reading stack is only validated: planning it needs the state of
 # dev/web, which a plan does not write.
@@ -44,7 +46,8 @@ stack "web" {
     template = "$${not interpolated}"
 
     outputs {
-      url = "The URL of the site."
+      url      = "The URL of the site."
+      password = { description = "The admin password.", sensitive = true }
     }
   }
 }
@@ -102,6 +105,11 @@ resource "terraform_data" "page" {
 output "url" {
   value = "https://dev.example.com"
 }
+
+output "password" {
+  value     = "hunter2"
+  sensitive = true
+}
 -- apps/frontend/main.tf --
 variable "backend_url" {
   type = string
@@ -121,6 +129,11 @@ resource "terraform_data" "config" {
     }
   },
   "output": {
+    "password": {
+      "description": "The admin password.",
+      "sensitive": true,
+      "value": "${module.app.password}"
+    },
     "url": {
       "description": "The URL of the site.",
       "value": "${module.app.url}"

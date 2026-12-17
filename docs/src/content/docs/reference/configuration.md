@@ -373,7 +373,8 @@ app {
   hostname = "api.${params.domain}"
 
   outputs {
-    url = "The public URL of the API."
+    url      = "The public URL of the API."
+    password = { description = "The admin password.", sensitive = true }
   }
 }
 ```
@@ -383,7 +384,7 @@ app {
 | `source` | Required, from any layer. A local path starting with `./` or `../`, resolved against the file that sets it, or any other module source. |
 | `version` | Optional. The module version, for registry sources. |
 | `providers` | Optional. A map from provider addresses in the module, such as `"aws.src"`, to providers of the stack, such as `provider.aws.us_east_1`. Without it, or with `null`, a stack that uses aliases passes them under their own addresses. See [Passing aliases to the app](/concepts/providers-and-secrets/#passing-aliases-to-the-app). |
-| `outputs { }` | Optional. App outputs to re-export, each with a description. |
+| `outputs { }` | Optional. App outputs to re-export, each with a description, or with an object with the optional attributes `description` and `sensitive`. A layer replaces an output's whole entry. See [Outputs](/concepts/apps/#outputs). |
 | any other attribute | An argument of the module. |
 
 See [Apps](/concepts/apps/).

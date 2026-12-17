@@ -81,7 +81,7 @@ func inspectConfig(cfg *config.Config) map[string]any {
 				"version":   inst.App.Version,
 				"arguments": plainMap(inst.App.Arguments),
 				"providers": inst.App.Providers,
-				"outputs":   inst.App.Outputs,
+				"outputs":   plainOutputs(inst.App.Outputs),
 			}
 		}
 
@@ -121,6 +121,24 @@ func plainBody(body *config.Body) map[string]any {
 		key := strings.Join(parts, " ")
 		blocks, _ := out[key].([]any)
 		out[key] = append(blocks, plainBody(block.Body))
+	}
+
+	return out
+}
+
+// plainOutputs writes app outputs in the shape of variables: the
+// description and sensitive only when they are set.
+func plainOutputs(outputs map[string]config.AppOutput) map[string]any {
+	out := map[string]any{}
+	for name, o := range outputs {
+		entry := map[string]any{}
+		if o.Description != "" {
+			entry["description"] = o.Description
+		}
+		if o.Sensitive {
+			entry["sensitive"] = true
+		}
+		out[name] = entry
 	}
 
 	return out
