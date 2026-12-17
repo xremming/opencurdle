@@ -2,7 +2,9 @@ package render
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -496,11 +498,17 @@ func TestWriteReplacesSymlinks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "dev", "app", ConfigFile), generatedFile(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(outside, target); err != nil {
 		t.Skipf("cannot create symlinks: %v", err)
 	}
 
-	files := []File{{Path: "dev/app/" + VariablesFile, Content: []byte("{}\n")}}
+	files := []File{
+		{Path: "dev/app/" + ConfigFile, Content: generatedFile(t)},
+		{Path: "dev/app/" + VariablesFile, Content: []byte("{}\n")},
+	}
 	if _, err := Write(dir, files); err != nil {
 		t.Fatal(err)
 	}
@@ -522,16 +530,17 @@ func TestWriteKeepsPermissionsAndLeavesNoTemporaryFiles(t *testing.T) {
 		t.Skip("Windows has no Unix permissions")
 	}
 	dir := t.TempDir()
-	target := filepath.Join(dir, VariablesFile)
-	if err := os.WriteFile(target, []byte("old\n"), 0o600); err != nil {
+	target := filepath.Join(dir, ConfigFile)
+	if err := os.WriteFile(target, generatedFile(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(target, 0o664); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := Write(dir, []File{{Path: VariablesFile, Content: []byte("{}\n")}}); err != nil {
-		t.Fatal(err)
+	changed, err := Write(dir, []File{{Path: ConfigFile, Content: []byte(`{"//": "` + generatedComment + `"}`)}})
+	if err != nil || len(changed) != 1 {
+		t.Fatalf("Write = %v, %v", changed, err)
 	}
 
 	info, err := os.Stat(target)
@@ -546,7 +555,7 @@ func TestWriteKeepsPermissionsAndLeavesNoTemporaryFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 {
-		t.Errorf("the folder holds %v, want only %s", entries, VariablesFile)
+		t.Errorf("the folder holds %v, want only %s", entries, ConfigFile)
 	}
 }
 
@@ -642,17 +651,32 @@ stack "app" {
 	}
 }
 
+// generatedFile returns the content of a configuration file that OpenCurdle
+// generated.
+func generatedFile(t *testing.T) []byte {
+	t.Helper()
+
+	content, err := encode(map[string]any{"//": generatedComment})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return content
+}
+
 func TestCompare(t *testing.T) {
 	dir := t.TempDir()
+	generated := generatedFile(t)
+	changed := []byte(`{"//": "` + generatedComment + `", "terraform": {}}`)
 	files := []File{
-		{Path: "a/config.tf.json", Content: []byte("same\n")},
-		{Path: "b/config.tf.json", Content: []byte("new\n")},
-		{Path: "c/config.tf.json", Content: []byte("missing\n")},
+		{Path: "a/config.tf.json", Content: generated},
+		{Path: "b/config.tf.json", Content: changed},
+		{Path: "c/config.tf.json", Content: generated},
 	}
 	if _, err := Write(dir, files[:2]); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "b", "config.tf.json"), []byte("old\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "b", "config.tf.json"), generated, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -661,11 +685,84 @@ func TestCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Change{
-		{File: files[1], Old: []byte("old\n")},
+		{File: files[1], Old: generated},
 		{File: files[2]},
 	}
 	if diff := cmp.Diff(want, changes); diff != "" {
 		t.Errorf("Compare (-want +got):\n%s", diff)
+	}
+}
+
+// Files that OpenCurdle did not generate, such as hand-written configuration
+// that happens to be named like a generated file, are never replaced.
+func TestWriteRefusesFilesItDidNotGenerate(t *testing.T) {
+	generated := generatedFile(t)
+	files := func(stack string) []File {
+		return []File{
+			{Path: stack + "/" + ConfigFile, Content: generated},
+			{Path: stack + "/" + VariablesFile, Content: []byte("{\"a\": 1}\n")},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		existing map[string]string
+		want     []string
+	}{
+		{
+			name:     "hand-written configuration",
+			existing: map[string]string{ConfigFile: `{"resource": {}}`, VariablesFile: `{"a": 2}`},
+			want:     []string{"app/" + ConfigFile, "app/" + VariablesFile},
+		},
+		{
+			name:     "variables without a configuration file",
+			existing: map[string]string{VariablesFile: `{"a": 2}`},
+			want:     []string{"app/" + VariablesFile},
+		},
+		{
+			name:     "variables next to a generated configuration file",
+			existing: map[string]string{ConfigFile: string(generated), VariablesFile: `{"a": 2}`},
+		},
+		{
+			name:     "an edited generated file",
+			existing: map[string]string{ConfigFile: `{"//": "` + generatedComment + `", "x": 1}`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			// Another stack's files show that nothing at all is written
+			// when one file is in the way.
+			for name, content := range tt.existing {
+				target := filepath.Join(dir, "app", name)
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			_, err := Write(dir, append(files("app"), files("other")...))
+			var notGenerated *NotGeneratedError
+			if !errors.As(err, &notGenerated) {
+				if tt.want != nil || err != nil {
+					t.Fatalf("Write returned %v, want the files %v", err, tt.want)
+				}
+				return
+			}
+			if diff := cmp.Diff(tt.want, notGenerated.Paths); diff != "" {
+				t.Errorf("not generated (-want +got):\n%s", diff)
+			}
+			for name, content := range tt.existing {
+				if got, err := os.ReadFile(filepath.Join(dir, "app", name)); err != nil || string(got) != content {
+					t.Errorf("%s became %q, %v", name, got, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "other")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the other stack was written: %v", err)
+			}
+		})
 	}
 }
 

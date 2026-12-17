@@ -139,6 +139,13 @@ Writes the [generated files](/reference/generated-files/) of every stack
 instance into the stacks folder. Files whose content did not change are left
 untouched, so their modification times stay the same.
 
+`generate` only replaces files that OpenCurdle generated. When a stack folder
+already holds a `config.tf.json` without OpenCurdle's comment, or a
+`variables.auto.tfvars.json` that is not next to a generated
+`config.tf.json`, it lists them and writes nothing. Rename or remove them and
+run it again. `plan` and `apply` write the files of the stacks they run in
+the same way.
+
 `generate` warns about folders that OpenCurdle generated earlier but that no
 stack instance matches any more. It never deletes them, because they may
 still describe real infrastructure.
@@ -150,8 +157,9 @@ curdle check
 ```
 
 Compares what `generate` would write with the stacks folder, without writing
-anything. Prints a unified diff for every missing or different file and lists
-leftover folders. Exits with status 1 if anything differs. See [Continuous
+anything. Prints a unified diff for every missing or different file, and lists
+the files that `generate` would refuse to replace and leftover folders. Exits
+with status 1 if anything differs. See [Continuous
 integration](/guides/continuous-integration/).
 
 ## validate

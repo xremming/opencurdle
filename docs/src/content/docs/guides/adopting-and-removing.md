@@ -11,7 +11,11 @@ nothing in them depends on OpenCurdle being installed.
 
 You do not need to convert everything at once. OpenCurdle only touches the
 two files it generates in each stack folder, `config.tf.json` and
-`variables.auto.tfvars.json`, and leaves every other file alone.
+`variables.auto.tfvars.json`, and leaves every other file alone. If an
+existing folder already has files with those names that OpenCurdle did not
+generate, `generate` lists them and writes nothing until they are renamed or
+removed. Hand-written configuration can keep working under another name,
+such as `main.tf.json`.
 
 1. **Write the configuration for one stack.** Describe its envs, providers and
    backend so that the generated files match what the existing folders do.
