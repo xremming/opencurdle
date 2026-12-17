@@ -54,7 +54,7 @@
       "type": "string"
     },
     "keycloak_password": {
-      "description": "The secret \"keycloak_password\", which OpenCurdle passes when it runs OpenTofu.",
+      "description": "The secret \"keycloak_password\", which OpenCurdle passes as TF_VAR_keycloak_password when it runs the stack.",
       "sensitive": true,
       "type": "string"
     },

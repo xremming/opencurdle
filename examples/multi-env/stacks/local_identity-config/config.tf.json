@@ -38,7 +38,7 @@
       "type": "string"
     },
     "identity_admin_password": {
-      "description": "The secret \"identity_admin_password\", which OpenCurdle passes when it runs OpenTofu.",
+      "description": "The secret \"identity_admin_password\", which OpenCurdle passes as TF_VAR_identity_admin_password when it runs the stack.",
       "sensitive": true,
       "type": "string"
     },

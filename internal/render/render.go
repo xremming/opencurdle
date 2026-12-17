@@ -223,10 +223,13 @@ func (r *renderer) variables(inst *config.Instance) (map[string]any, map[string]
 		if _, ok := decls[name]; ok {
 			return nil, nil, fmt.Errorf("internal error: the secret %q has the same name as a variable", name)
 		}
+		// The description names no tool, because the same file works with
+		// both, and tells someone running the stack without OpenCurdle how
+		// to set the value.
 		decls[name] = map[string]any{
 			"type":        "string",
 			"sensitive":   true,
-			"description": fmt.Sprintf("The secret %q, which OpenCurdle passes when it runs OpenTofu.", name),
+			"description": fmt.Sprintf("The secret %q, which OpenCurdle passes as TF_VAR_%s when it runs the stack.", name, name),
 		}
 	}
 
