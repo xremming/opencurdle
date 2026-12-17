@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -705,5 +706,54 @@ func TestIsConfigFile(t *testing.T) {
 		if got := IsConfigFile(name); got != want {
 			t.Errorf("IsConfigFile(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// TestPathsStayInsideTheRepository checks that stacks_dir and data source
+// paths can reach other folders of the repository with "..", but cannot
+// leave it. Outside a repository they are not bounded, so that a copy without
+// the .git folder loads like the checkout it came from.
+func TestPathsStayInsideTheRepository(t *testing.T) {
+	const config = `stacks_dir = %q
+data "json" "d" {
+  path = %q
+}
+env "dev" {}
+`
+	tests := []struct {
+		name      string
+		repo      bool
+		stacksDir string
+		data      string
+
+		// summary is the summary of the error, or empty for none.
+		summary string
+	}{
+		{name: "inside the repository", repo: true, stacksDir: "../stacks", data: "../data/d.json"},
+		{name: "stacks folder out of the repository", repo: true, stacksDir: "../../stacks", data: "../data/d.json", summary: "Path outside the repository"},
+		{name: "data out of the repository", repo: true, stacksDir: "stacks", data: "../../d.json", summary: "Path outside the repository"},
+		{name: "outside a repository", stacksDir: "../../stacks", data: "../../d.json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{
+				"outside/repo/infra/curdle.hcl": fmt.Sprintf(config, tt.stacksDir, tt.data),
+				"outside/repo/infra/d.json":     "{}",
+				"outside/repo/data/d.json":      "{}",
+				"outside/d.json":                "{}",
+			}
+			if tt.repo {
+				files["outside/repo/.git/"] = ""
+			}
+			root := writeTree(t, files)
+
+			_, diags := NewLoader().LoadDir(filepath.Join(root, "outside", "repo", "infra"))
+			switch {
+			case tt.summary == "" && diags.HasErrors():
+				t.Errorf("unexpected errors: %s", diags.Error())
+			case tt.summary != "" && (!diags.HasErrors() || diags[0].Summary != tt.summary):
+				t.Errorf("got %s, want %q", diags.Error(), tt.summary)
+			}
+		})
 	}
 }

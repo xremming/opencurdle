@@ -93,6 +93,9 @@ func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 		secrets:       map[string]*secretDecl{},
 		stacks:        map[string]*stackDecl{},
 	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		st.repoDir, _ = repositoryRoot(abs)
+	}
 	cfg := st.load(files)
 	diags = append(diags, st.diags...)
 	if diags.HasErrors() {
@@ -111,6 +114,11 @@ type state struct {
 	// baseDir is the configuration directory, which the stacks folder is
 	// relative to by default.
 	baseDir string
+
+	// repoDir is the root of the repository that holds the configuration,
+	// which paths in the configuration must stay inside, or empty outside a
+	// repository.
+	repoDir string
 
 	stacksDir string
 	tool      Tool
@@ -350,10 +358,11 @@ func (st *state) loadStacksDir(attr *hcl.Attribute) {
 
 		// Like data source paths, the folder is relative to the file that
 		// sets it.
-		if !st.relativePath(dir, attr.Expr.Range(), "The stacks folder") {
+		resolved, ok := st.relativePath(dir, attr, "The stacks folder")
+		if !ok {
 			return
 		}
-		st.stacksDir = filepath.Join(filepath.Dir(attr.Range.Filename), filepath.FromSlash(dir))
+		st.stacksDir = resolved
 	}
 
 	if abs, err := filepath.Abs(st.stacksDir); err == nil {
@@ -497,11 +506,11 @@ func (st *state) loadData(blocks []*hcl.Block) {
 		// Paths are relative to the file that declares them, like module
 		// sources in OpenTofu, so that a configuration can be loaded from
 		// any working directory.
-		if !st.relativePath(path, attr.Expr.Range(), "A data source path") {
+		written := path
+		path, ok := st.relativePath(path, attr, "A data source path")
+		if !ok {
 			continue
 		}
-		written := path
-		path = filepath.Join(filepath.Dir(block.DefRange.Filename), filepath.FromSlash(path))
 
 		val, err := readJSON(path)
 		if err != nil {
@@ -525,19 +534,38 @@ func (st *state) loadData(blocks []*hcl.Block) {
 	}
 }
 
-// relativePath reports whether path is relative, and reports an error if it
-// is not. Paths that generation reads or writes must be relative to the
-// configuration, because an absolute path would make the generated files
-// depend on where the repository is checked out.
-func (st *state) relativePath(path string, rng hcl.Range, what string) bool {
-	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "/") && !strings.HasPrefix(path, `\`) && filepath.VolumeName(path) == "" {
-		return true
+// relativePath resolves a path that generation reads or writes against the
+// folder of the file that sets it. An absolute path is an error, and so is a
+// path that leaves the repository that holds the configuration, because the
+// generated files would then depend on where, and next to what, the
+// repository is checked out. Outside a repository there is no such bound,
+// so that a configuration that is valid in a checkout stays valid in a copy
+// without the .git folder, such as an export or a build context.
+func (st *state) relativePath(path string, attr *hcl.Attribute, what string) (string, bool) {
+	rng := attr.Expr.Range()
+	if filepath.IsAbs(path) || strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) || filepath.VolumeName(path) != "" {
+		st.errorf(&rng, "Absolute path",
+			"%s must be relative to the file that sets it, so that generating gives the same result on every machine. %q is absolute.",
+			what, path)
+		return "", false
 	}
-	st.errorf(&rng, "Absolute path",
-		"%s must be relative to the file that sets it, so that generating gives the same result on every machine. %q is absolute.",
-		what, path)
 
-	return false
+	resolved := filepath.Join(filepath.Dir(attr.Range.Filename), filepath.FromSlash(path))
+	if st.repoDir == "" {
+		return resolved, true
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return resolved, true
+	}
+	if rel, err := filepath.Rel(st.repoDir, abs); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		st.errorf(&rng, "Path outside the repository",
+			"%s must stay inside the repository that holds the configuration, %s, so that generating gives the same result in every checkout. %q leads out of it.",
+			what, st.repoDir, path)
+		return "", false
+	}
+
+	return resolved, true
 }
 
 func readJSON(path string) (cty.Value, error) {

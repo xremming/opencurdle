@@ -24,6 +24,14 @@ cd $WORK/absolute
 status 1
 stderr 'Absolute path'
 
+# So would a folder outside the repository.
+cd $WORK/repo/infra
+cp $WORK/escape.txt curdle.hcl
+! curdle validate
+status 1
+stderr 'Path outside the repository'
+! exists $WORK/out
+
 -- repo/.git/HEAD --
 ref: refs/heads/main
 -- repo/.curdle --
@@ -40,5 +48,9 @@ stack "app" {
 }
 -- absolute/curdle.hcl --
 stacks_dir = "/srv/stacks"
+
+env "dev" {}
+-- escape.txt --
+stacks_dir = "../../out"
 
 env "dev" {}

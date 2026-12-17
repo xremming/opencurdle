@@ -98,6 +98,21 @@ func (l *Loader) FindDir(start string) (string, hcl.Diagnostics) {
 		from, last, MarkerFile, pointerFiles[0], pointerFiles[1], stop)
 }
 
+// repositoryRoot returns the nearest folder from dir up that has a .git
+// entry, the root of the repository that holds dir.
+func repositoryRoot(dir string) (string, bool) {
+	for {
+		if exists(filepath.Join(dir, ".git")) {
+			return dir, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
 // homeDir returns the user's home folder, or nil when there is none.
 func homeDir() os.FileInfo {
 	home, err := os.UserHomeDir()

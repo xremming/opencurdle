@@ -47,6 +47,13 @@ sets it. Defaults to `stacks` next to the configuration. An absolute path is
 an error, because the [generated files](/reference/generated-files/#same-output-everywhere)
 would then depend on where the repository is checked out.
 
+The path can use `..` to reach any folder of the repository that holds the
+configuration, the nearest folder up from it with a `.git` entry, but not to
+leave it, since the result would depend on what is checked out next to the
+repository. Outside a repository, such as in a copy without the `.git`
+folder, there is nothing to leave, so `..` is not limited. Data source paths
+follow the same rules.
+
 ### opentofu
 
 ```hcl
@@ -99,7 +106,7 @@ secrets and outputs of other stacks.
 
 | Argument | Description |
 |---|---|
-| `path` | Required. A path relative to the file that declares the data source; an absolute path is an error. Cannot reference any names. |
+| `path` | Required. A path relative to the file that declares the data source. An absolute path, or one that leaves the repository, is an error, as for [`stacks_dir`](#stacks_dir). Cannot reference any names. |
 
 ### locals
 
