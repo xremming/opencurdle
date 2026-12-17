@@ -1722,3 +1722,29 @@ stack "app" {
 		})
 	}
 }
+
+// TestIndependentErrorsReportedTogether checks that a mistake does not hide
+// others that do not depend on it, so that one run reports them all.
+func TestIndependentErrorsReportedTogether(t *testing.T) {
+	t.Run("local values", func(t *testing.T) {
+		_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `locals {
+  a = 1 + "x"
+  b = local.a + 1
+  c = upper(1, 2)
+  d = "fine"
+}`})
+		if len(diags) != 2 || diags[0].Subject.Start.Line != 2 || diags[1].Subject.Start.Line != 4 {
+			t.Errorf("want errors on lines 2 and 4 only, got:\n%s", formatDiags(loader, diags))
+		}
+	})
+
+	t.Run("tool block", func(t *testing.T) {
+		_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `opentofu {
+  plugin_cache_dir = 1 + "x"
+  lock_platforms   = ["linux"]
+}`})
+		if len(diags) != 2 || diags[0].Subject.Start.Line != 2 || diags[1].Summary != "Invalid platform" {
+			t.Errorf("want errors about plugin_cache_dir and the platform, got:\n%s", formatDiags(loader, diags))
+		}
+	})
+}

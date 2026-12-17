@@ -44,7 +44,8 @@ func IsConfigFile(name string) bool {
 }
 
 // LoadDir loads the configuration files in dir, as IsConfigFile selects them.
-// Subdirectories are not read.
+// Subdirectories are not read. It returns a nil Config when the diagnostics
+// contain errors.
 func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -55,43 +56,32 @@ func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 		}}
 	}
 
-	var filenames []string
-	for _, entry := range entries {
-		if !entry.IsDir() && IsConfigFile(entry.Name()) {
-			filenames = append(filenames, filepath.Join(dir, entry.Name()))
-		}
-	}
-
-	if len(filenames) == 0 {
-		return nil, hcl.Diagnostics{{
-			Severity: hcl.DiagError,
-			Summary:  "No configuration files",
-			Detail:   fmt.Sprintf("The directory %s contains no .hcl files, apart from any whose name starts with a dot, which belong to other tools.", dir),
-		}}
-	}
-
-	return l.LoadFiles(filenames...)
-}
-
-// LoadFiles loads the given files as one configuration. It returns a nil
-// Config when the diagnostics contain errors.
-func (l *Loader) LoadFiles(filenames ...string) (*Config, hcl.Diagnostics) {
 	var diags hcl.Diagnostics
 	var files []*hcl.File
-	for _, filename := range filenames {
-		file, fileDiags := l.parser.ParseHCLFile(filename)
+	for _, entry := range entries {
+		if entry.IsDir() || !IsConfigFile(entry.Name()) {
+			continue
+		}
+		file, fileDiags := l.parser.ParseHCLFile(filepath.Join(dir, entry.Name()))
 		diags = append(diags, fileDiags...)
 		if file != nil {
 			files = append(files, file)
 		}
 	}
 
+	if len(files) == 0 && !diags.HasErrors() {
+		return nil, hcl.Diagnostics{{
+			Severity: hcl.DiagError,
+			Summary:  "No configuration files",
+			Detail:   fmt.Sprintf("The directory %s contains no .hcl files, apart from any whose name starts with a dot, which belong to other tools.", dir),
+		}}
+	}
 	if diags.HasErrors() {
 		return nil, diags
 	}
 
 	st := &state{
-		baseDir:       filepath.Dir(filenames[0]),
+		baseDir:       filepath.Clean(dir),
 		funcs:         functions(),
 		data:          map[string]map[string]cty.Value{},
 		locals:        map[string]cty.Value{},
@@ -341,20 +331,12 @@ func (st *state) loadTool(opentofu, terraform []*hcl.Block) {
 		if attr := content.Attributes["plugin_cache_dir"]; attr != nil {
 			dir, diags := evalString(attr, st.globalContext(nil), scope)
 			st.diags = append(st.diags, diags...)
-			if diags.HasErrors() {
-				continue
+			// An error here does not skip the rest of the block, so that
+			// mistakes in lock_platforms are reported in the same run.
+			if !diags.HasErrors() {
+				dir = cacheDir(dir, attr.Range.Filename)
+				st.pluginCacheDir = &dir
 			}
-			// Like stacks_dir, the folder is relative to the file that sets
-			// it. An empty string turns the cache off.
-			if dir != "" {
-				if !filepath.IsAbs(dir) {
-					dir = filepath.Join(filepath.Dir(attr.Range.Filename), dir)
-				}
-				if abs, err := filepath.Abs(dir); err == nil {
-					dir = abs
-				}
-			}
-			st.pluginCacheDir = &dir
 		}
 		if attr := content.Attributes["lock_platforms"]; attr != nil {
 			platforms, diags := evalStrings(attr, st.globalContext(nil), scope)
@@ -368,6 +350,22 @@ func (st *state) loadTool(opentofu, terraform []*hcl.Block) {
 			st.tool.LockPlatforms = platforms
 		}
 	}
+}
+
+// cacheDir resolves a plugin_cache_dir. Like stacks_dir, the folder is
+// relative to the file that sets it, and an empty string turns the cache off.
+func cacheDir(dir, filename string) string {
+	if dir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(filepath.Dir(filename), dir)
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+
+	return dir
 }
 
 // platformPattern matches the platforms that OpenTofu and Terraform accept
@@ -560,11 +558,20 @@ func (st *state) loadLocals(blocks []*hcl.Block) {
 		return
 	}
 
+	// A local value that fails does not stop the others, so that every
+	// independent mistake is reported at once. Those that refer to a failed
+	// one are skipped, since their errors would only repeat it.
+	failed := map[string]bool{}
 	for _, name := range order {
+		if slices.ContainsFunc(edges[name], func(ref string) bool { return failed[ref] }) {
+			failed[name] = true
+			continue
+		}
 		val, diags := evalExpr(attrs[name].Expr, st.globalContext(nil), localScope, cty.DynamicPseudoType)
 		st.diags = append(st.diags, diags...)
 		if diags.HasErrors() {
-			return
+			failed[name] = true
+			continue
 		}
 		st.locals[name] = val
 	}

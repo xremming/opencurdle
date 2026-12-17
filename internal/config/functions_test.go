@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
@@ -85,5 +86,16 @@ func TestFunctionsKeepSecretMarks(t *testing.T) {
 		if got.HasMark(secret) != marked {
 			t.Errorf("%s: marked = %v, want %v", src, got.HasMark(secret), marked)
 		}
+	}
+}
+
+func TestCoalesceWithoutArguments(t *testing.T) {
+	expr, diags := hclsyntax.ParseExpression([]byte(`coalesce()`), "test.hcl", hcl.Pos{Line: 1, Column: 1})
+	if diags.HasErrors() {
+		t.Fatal(diags)
+	}
+	_, diags = expr.Value(&hcl.EvalContext{Functions: functions()})
+	if !diags.HasErrors() || !strings.Contains(diags.Error(), "at least one argument is required") {
+		t.Errorf("want an error that asks for an argument, got %v", diags)
 	}
 }

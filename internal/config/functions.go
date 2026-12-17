@@ -145,6 +145,9 @@ var coalesceFunc = function.New(&function.Spec{
 		AllowNull:        true,
 	},
 	Type: func(args []cty.Value) (cty.Type, error) {
+		if len(args) == 0 {
+			return cty.NilType, errors.New("at least one argument is required")
+		}
 		types := make([]cty.Type, len(args))
 		for i, v := range args {
 			types[i] = v.Type()
