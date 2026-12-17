@@ -154,9 +154,11 @@ func (st *state) evaluate() *Config {
 	}
 
 	// A failed instance is missing from the configuration, so its
-	// dependencies are unknown and a cycle through it cannot be found.
+	// dependencies and the outputs it reads are unknown, and these checks
+	// would miss a cycle through it.
 	if !st.diags.HasErrors() {
 		st.resolveDependencies(cfg)
+		st.checkReadBackends(cfg)
 	}
 
 	return cfg

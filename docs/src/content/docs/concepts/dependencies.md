@@ -167,6 +167,14 @@ The stack folder keeps working with plain OpenTofu. A stack without a
 backend, or with the local backend and no `path`, keeps its state in its own
 folder, and the data source reads it from there.
 
+The data source can only be generated from a backend that OpenCurdle knows.
+A stack whose outputs another stack reads must therefore set its backend in
+the OpenCurdle configuration, not in a hand-written `backend` or `cloud` block
+in its folder. OpenCurdle looks for such blocks in the files of the folder
+and reports an error at the reference that reads the output; [Adopting
+OpenCurdle](/guides/adopting-and-removing/) describes how to move the backend
+over.
+
 - The other stack must have the output in its root module: listed in its
   app's [`outputs`](/concepts/apps/#outputs) block, or declared in an
   [OpenTofu file in its folder](/concepts/stack-files/). OpenCurdle does not

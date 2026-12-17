@@ -33,6 +33,18 @@ stderr 'Cycle in stack dependencies'
 status 1
 stderr 'Cycle in stack dependencies'
 
+# A stack whose outputs are read cannot keep its backend in a hand-written
+# file, because the generated terraform_remote_state could not read it.
+cd $WORK/handwritten-backend
+! curdle validate --diagnostics compact
+status 1
+cmp stderr $WORK/want/handwritten-backend.txt
+
+! curdle generate
+status 1
+stderr 'Backend not set in OpenCurdle'
+! exists stacks/dev/db
+
 cd $WORK/reference
 ! curdle validate --diagnostics github
 status 1
@@ -78,7 +90,32 @@ stack "b" {
   envs  = [envs.dev]
   needs = [stacks.a]
 }
+-- handwritten-backend/curdle.hcl --
+env "dev" {}
+
+stack "net" {
+  envs = [envs.dev]
+}
+
+stack "db" {
+  envs  = [envs.dev]
+  needs = [stacks.net]
+
+  app {
+    source = "./apps/db"
+    vpc_id = needs.net.vpc_id
+  }
+}
+-- handwritten-backend/stacks/dev/net/backend.tf --
+terraform {
+  backend "s3" {
+    bucket = "state"
+    key    = "net.tfstate"
+  }
+}
 -- want/syntax.txt --
 curdle.hcl:1:11: error: Unclosed configuration block: There is no closing brace for this block before the end of the file. This may be caused by incorrect brace nesting elsewhere in this file.
 -- want/reference.txt --
 curdle.hcl:8:14: error: Stack not in needs: This stack instance does not need database, so it cannot read its outputs. Add the stack to needs first. This happened while evaluating the stack instance dev/app.
+-- want/handwritten-backend.txt --
+curdle.hcl:13:14: error: Backend not set in OpenCurdle: The stack instance dev/db reads outputs of dev/net, whose state is configured by a hand-written backend block in backend.tf, line 2, of the folder dev/net. OpenCurdle reads outputs through a terraform_remote_state that it can only configure for a backend it knows. Set the backend in the OpenCurdle configuration instead, with a backend block in a layer of dev/net, and remove the hand-written block.

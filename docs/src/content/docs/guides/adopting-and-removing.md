@@ -16,7 +16,11 @@ two files it generates in each stack folder, `config.tf.json` and
 1. **Write the configuration for one stack.** Describe its envs, providers and
    backend so that the generated files match what the existing folders do.
    Use the same `dir` and backend settings as the existing folders, so that
-   the generated configuration points at the existing state.
+   the generated configuration points at the existing state. A stack whose
+   outputs another stack reads must have its backend here rather than in a
+   hand-written file, or OpenCurdle reports an error, because it [reads the
+   outputs](/concepts/dependencies/#reading-outputs-of-other-stacks) with
+   that backend.
 
 2. **Generate into the existing folders.** A stack does not need an app, so
    the existing `.tf` files can stay where they are. Remove only the blocks

@@ -76,6 +76,13 @@ hand-written files must leave alone what OpenCurdle generates:
 - `module "app"`, and outputs with the names of the app's `outputs`, when the
   stack has an app.
 
+A stack whose outputs another stack reads cannot keep a hand-written `backend`
+or `cloud` block either, even when no layer sets a backend. The stack that
+reads gets a generated `terraform_remote_state`, which can only use a backend
+that OpenCurdle knows, so set the backend in the OpenCurdle configuration
+instead; see [Reading outputs of other
+stacks](/concepts/dependencies/#reading-outputs-of-other-stacks).
+
 A stack whose hand-written files configure a provider lists its [required
 provider](/concepts/providers-and-secrets/#required-providers) in
 `required_providers`, so that the generated `required_providers` covers it,

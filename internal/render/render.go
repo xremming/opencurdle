@@ -23,7 +23,7 @@ import (
 // The files OpenCurdle owns in every stack folder. Any other file in a stack
 // folder is left alone.
 const (
-	ConfigFile    = "config.tf.json"
+	ConfigFile    = config.GeneratedConfigFile
 	VariablesFile = "variables.auto.tfvars.json"
 )
 
