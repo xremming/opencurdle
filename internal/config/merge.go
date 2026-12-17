@@ -50,6 +50,23 @@ func mergeBodies(layers ...hcl.Body) hcl.Body {
 	}
 }
 
+// layerBodies returns the layers of a body that mergeBodies returned, from
+// the lowest to the highest precedence, or the body itself when it is not
+// merged.
+func layerBodies(body hcl.Body) []hcl.Body {
+	merged, ok := body.(*mergedBody)
+	if !ok {
+		return []hcl.Body{body}
+	}
+
+	var out []hcl.Body
+	for _, layer := range merged.layers {
+		out = append(out, layerBodies(layer)...)
+	}
+
+	return out
+}
+
 func (b *mergedBody) Content(schema *hcl.BodySchema) (*hcl.BodyContent, hcl.Diagnostics) {
 	content, _, diags := b.content(schema, false)
 	return content, diags

@@ -76,6 +76,9 @@ stack "network" {
 }
 ```
 
+An `app` block can also drop the arguments and outputs of lower layers by
+listing them in [`unset`](/concepts/apps/#arguments).
+
 **A backend of a different type replaces the lower one.** Merging a `gcs`
 backend into a `local` one would give a configuration nobody asked for, so a
 higher layer's `backend "local" {}` replaces a lower `backend "gcs"` block

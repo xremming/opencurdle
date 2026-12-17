@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -311,6 +312,101 @@ stack "app" {
 		`app / outputs / url = cty.StringVal("The URL.") <- stack "app"`,
 	}
 	if diff := cmp.Diff(wantSettings, describeSettings(settings)); diff != "" {
+		t.Errorf("settings (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoadAppUnset(t *testing.T) {
+	cfg, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `
+env "dev" {}
+
+env "prod" {
+  app {
+    log_level = "info"
+  }
+}
+
+stack "api" {
+  envs = [envs.dev, envs.prod]
+
+  app {
+    source   = "./apps/api"
+    hostname = "api.example.com"
+    debug    = true
+
+    outputs {
+      url    = "The URL."
+      health = "The health check URL."
+    }
+  }
+
+  override "prod" {
+    app {
+      source = "./apps/api-prod"
+      unset  = ["debug", "health", "log_level"]
+
+      outputs {
+        url = "The public URL."
+      }
+    }
+  }
+}
+
+stack "worker" {
+  envs = [envs.prod]
+
+  # The stack drops the env's argument, and its override sets it again.
+  app {
+    source = "./apps/worker"
+    unset  = ["log_level"]
+  }
+
+  override "prod" {
+    app {
+      log_level = "debug"
+    }
+  }
+}
+`})
+	if diags.HasErrors() {
+		t.Fatalf("loading produced diagnostics:\n%s", formatDiags(loader, diags))
+	}
+
+	tests := []struct {
+		id      string
+		args    []string
+		outputs []string
+	}{
+		{"dev/api", []string{"debug", "hostname"}, []string{"health", "url"}},
+		{"prod/api", []string{"hostname"}, []string{"url"}},
+		{"prod/worker", []string{"log_level"}, nil},
+	}
+	for _, tt := range tests {
+		app := instance(t, cfg, tt.id).App
+		if diff := cmp.Diff(tt.args, slices.Sorted(maps.Keys(app.Arguments))); diff != "" {
+			t.Errorf("%s arguments (-want +got):\n%s", tt.id, diff)
+		}
+		if diff := cmp.Diff(tt.outputs, slices.Sorted(maps.Keys(app.Outputs))); diff != "" {
+			t.Errorf("%s outputs (-want +got):\n%s", tt.id, diff)
+		}
+	}
+	assertValues(t, "prod/worker arguments", map[string]cty.Value{"log_level": cty.StringVal("debug")},
+		instance(t, cfg, "prod/worker").App.Arguments)
+
+	// explain does not list what was unset, only the unset list itself.
+	var settings []*Setting
+	for _, s := range instance(t, cfg, "prod/api").Settings {
+		if s.Path[0] == "app" {
+			settings = append(settings, s)
+		}
+	}
+	want := []string{
+		`app / hostname = cty.StringVal("api.example.com") <- stack "api"`,
+		`app / source <- override "prod", replaces stack "api"`,
+		`app / unset <- override "prod"`,
+		`app / outputs / url = cty.StringVal("The public URL.") <- override "prod", replaces stack "api"`,
+	}
+	if diff := cmp.Diff(want, describeSettings(settings)); diff != "" {
 		t.Errorf("settings (-want +got):\n%s", diff)
 	}
 }

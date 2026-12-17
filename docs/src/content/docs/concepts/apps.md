@@ -102,6 +102,30 @@ blocks [merge](/concepts/layers/) across layers attribute by attribute, an
 override or an env can change one argument and keep the others. An argument
 whose value is a map or a list is replaced as a whole.
 
+Setting an argument to `null` still passes it, as `null`, which is not the
+same as leaving it out: OpenTofu refuses an argument the module does not
+declare, and `null` replaces the default of a nullable variable. To drop
+arguments or [outputs](#outputs) that lower layers set, list their names in
+`unset`:
+
+```hcl
+override "dev" {
+  app {
+    unset = ["min_instances"]
+  }
+}
+```
+
+`unset` removes the names from the layers below the one that lists them, and
+the layers above can set them again. A name that no lower layer sets as an
+argument or an output is an error, since it is most likely a typo, and so is
+a name that the same `app` block also sets. The check applies to every
+instance, so an `unset` in a stack's `app` block must find each name in the
+layers of every env the stack is in. To drop a name that only some envs set,
+list it in those envs' overrides, or make the list depend on `env`, as in
+`unset = env.id == "prod" ? ["debug"] : []`. A name that is both an argument
+and an output is dropped as both.
+
 Arguments can use everything stack configuration can use: params, labels
 through `stack.labels`, locals, data, `env` and `stack`. They can also use
 [outputs of the stacks in `needs`](/concepts/dependencies/#reading-outputs-of-other-stacks),
@@ -109,9 +133,9 @@ such as `needs.database.connection_name`. They cannot use secrets,
 because their values are written to the generated files.
 
 Arguments named like module meta-arguments (`count`, `depends_on`,
-`for_each`, `lifecycle`, `locals`) are errors, and `source`, `version` and
-`providers` are the app's own settings. Nested blocks other than `outputs` are
-errors too; module arguments are always attributes.
+`for_each`, `lifecycle`, `locals`) are errors, and `source`, `version`,
+`providers` and `unset` are the app's own settings. Nested blocks other than
+`outputs` are errors too; module arguments are always attributes.
 
 ### Literal `${` in arguments
 
@@ -187,9 +211,11 @@ stacks](/concepts/dependencies/#reading-outputs-of-other-stacks).
 ## One app per env
 
 When envs need structurally different infrastructure, an override can point
-an env at its own app. Arguments [merge](/concepts/layers/) like everything
-else in `app`, so an env-specific app receives the stack's arguments too,
-unless the override replaces them:
+an env at its own app. Arguments and outputs [merge](/concepts/layers/) like
+everything else in `app`, so an env-specific app receives the stack's
+arguments, and re-exports the stack's outputs, too. The override changes the
+values the other app takes differently, and lists in `unset` those it does
+not have:
 
 ```hcl
 stack "api" {
@@ -198,15 +224,25 @@ stack "api" {
   app {
     source   = "./apps/api"
     hostname = "api.${params.domain}"
+    debug    = true
+
+    outputs {
+      url    = "The public URL of the API."
+      health = "The URL of the health check."
+    }
   }
 
   override "prod" {
     app {
       source = "./apps/api-prod"
+      unset  = ["debug", "health"]
     }
   }
 }
 ```
+
+Here `prod/api` calls `./apps/api-prod` with `hostname` only, and re-exports
+only `url`.
 
 If the apps share little, separate stacks, or OpenTofu files in the stack
 folders, are often clearer.

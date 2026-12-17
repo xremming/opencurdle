@@ -181,11 +181,34 @@ func (ev *instanceEval) settings(inst *Instance) []*Setting {
 				bodies = append(bodies, layerBody{layer: lb.layer, body: lb.block.Body})
 			}
 			lookup, nested := blockLookups(inst, typ)
-			out = append(out, walkSettings([]string{typ}, bodies, lookup, nested)...)
+			settings := walkSettings([]string{typ}, bodies, lookup, nested)
+			if typ == "app" {
+				settings = slices.DeleteFunc(settings, func(s *Setting) bool { return isUnsetAppSetting(inst.App, s) })
+			}
+			out = append(out, settings...)
 		}
 	}
 
 	return out
+}
+
+// isUnsetAppSetting reports whether a setting of the app block is a module
+// argument or an output that a higher layer's unset list removed, which the
+// layers' bodies alone do not show.
+func isUnsetAppSetting(app *App, s *Setting) bool {
+	if app == nil {
+		return false
+	}
+	switch {
+	case len(s.Path) == 2 && !appSettings[s.Path[1]]:
+		_, ok := app.Arguments[s.Path[1]]
+		return !ok
+	case len(s.Path) == 3 && s.Path[1] == "outputs":
+		_, ok := app.Outputs[s.Path[2]]
+		return !ok
+	}
+
+	return false
 }
 
 // walkSettings lists the settings of a block body that several layers set,

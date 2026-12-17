@@ -490,7 +490,7 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 }
 
 func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
-	// The rest of the body holds the module arguments, which appArguments
+	// The rest of the body holds the module arguments, which appAttributes
 	// reads below.
 	content, _, diags := block.Body.PartialContent(appSchema)
 	if !ev.append(diags) {
@@ -525,37 +525,119 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 		}
 	}
 
-	attrs, diags := appArguments(block.Body)
-	if ev.append(diags) {
-		for _, attr := range sortedAttributes(attrs) {
-			if reservedVariableNames[attr.Name] {
-				ev.errorf(attr.NameRange.Ptr(), "Reserved argument name",
-					"An app cannot take an argument named %q, because it is a meta-argument of module blocks.", attr.Name)
-				continue
-			}
-			val, diags := evalExpr(attr.Expr, ctx, layerScope.readingOutputs(ev.outputs), cty.DynamicPseudoType)
-			if ev.append(diags) {
-				app.Arguments[attr.Name] = val
-			}
+	args, outputs := ev.appAttributes(block.Body, ctx)
+	for _, attr := range sortedAttributes(args) {
+		if reservedVariableNames[attr.Name] {
+			ev.errorf(attr.NameRange.Ptr(), "Reserved argument name",
+				"An app cannot take an argument named %q, because it is a meta-argument of module blocks.", attr.Name)
+			continue
+		}
+		val, diags := evalExpr(attr.Expr, ctx, layerScope.readingOutputs(ev.outputs), cty.DynamicPseudoType)
+		if ev.append(diags) {
+			app.Arguments[attr.Name] = val
 		}
 	}
 
 	app.Providers = ev.evalAppProviders(content.Attributes["providers"], inst)
 
-	for _, nested := range content.Blocks {
-		attrs, diags := nested.Body.JustAttributes()
-		if !ev.append(diags) {
-			continue
-		}
-		for _, attr := range sortedAttributes(attrs) {
-			output, diags := evalAppOutput(attr, ctx)
-			if ev.append(diags) {
-				app.Outputs[attr.Name] = output
-			}
+	for _, attr := range sortedAttributes(outputs) {
+		output, diags := evalAppOutput(attr, ctx)
+		if ev.append(diags) {
+			app.Outputs[attr.Name] = output
 		}
 	}
 
 	return app
+}
+
+// appAttributes returns the module arguments and the outputs of an app block
+// whose layers are merged. It walks the layers from the lowest up, because
+// each layer's unset list removes the arguments and outputs that the layers
+// below it set, which the merged body no longer tells apart.
+func (ev *instanceEval) appAttributes(body hcl.Body, ctx *hcl.EvalContext) (hcl.Attributes, hcl.Attributes) {
+	args, outputs := hcl.Attributes{}, hcl.Attributes{}
+
+	for _, layer := range layerBodies(body) {
+		layerArgs, diags := appArguments(layer)
+		ev.append(diags)
+		content, _, diags := layer.PartialContent(relaxSchema(appSchema))
+		ev.append(diags)
+		layerOutputs := hcl.Attributes{}
+		if content != nil {
+			for _, nested := range content.Blocks {
+				attrs, diags := nested.Body.JustAttributes()
+				ev.append(diags)
+				maps.Copy(layerOutputs, attrs)
+			}
+		}
+
+		if content != nil && content.Attributes["unset"] != nil {
+			ev.unset(content.Attributes["unset"], ctx, args, outputs, layerArgs, layerOutputs)
+		}
+
+		maps.Copy(args, layerArgs)
+		maps.Copy(outputs, layerOutputs)
+	}
+
+	return args, outputs
+}
+
+// appSettings lists the names in an app block that are OpenCurdle's own
+// settings rather than module arguments or outputs.
+var appSettings = map[string]bool{
+	"source":    true,
+	"version":   true,
+	"providers": true,
+	"unset":     true,
+	"outputs":   true,
+}
+
+// unset removes the names that an app block's unset attribute lists from the
+// arguments and outputs of the layers below it. A name that nothing below
+// sets is an error rather than ignored, because it is most likely a typo,
+// which would otherwise leave in place the argument it was meant to remove.
+func (ev *instanceEval) unset(attr *hcl.Attribute, ctx *hcl.EvalContext, args, outputs, layerArgs, layerOutputs hcl.Attributes) {
+	names, diags := evalStrings(attr, ctx, layerScope.with("unset"))
+	if !ev.append(diags) {
+		return
+	}
+
+	// The elements' own ranges let an error point at the name it is about.
+	var elems []hclsyntax.Expression
+	if tuple, ok := attr.Expr.(*hclsyntax.TupleConsExpr); ok && len(tuple.Exprs) == len(names) {
+		elems = tuple.Exprs
+	}
+	subject := func(i int) *hcl.Range {
+		if elems != nil {
+			return elems[i].Range().Ptr()
+		}
+		return attr.Expr.Range().Ptr()
+	}
+
+	seen := map[string]bool{}
+	for i, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+
+		_, isArg := args[name]
+		_, isOutput := outputs[name]
+		switch {
+		case appSettings[name]:
+			ev.errorf(subject(i), "Invalid unset",
+				"%q is a setting of the app itself, not a module argument or an output, so it cannot be unset.", name)
+		case layerArgs[name] != nil || layerOutputs[name] != nil:
+			ev.errorf(subject(i), "Invalid unset",
+				"This app block both sets and unsets %q. unset only removes what lower layers set, and setting %q already replaces it.", name, name)
+		case !isArg && !isOutput:
+			ev.errorf(subject(i), "Nothing to unset",
+				"No lower layer sets an app argument or output named %q, so there is nothing to unset.", name)
+		default:
+			delete(args, name)
+			delete(outputs, name)
+		}
+	}
 }
 
 // evalAppOutput evaluates an entry of an app's outputs block, which is either

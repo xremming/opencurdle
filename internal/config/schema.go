@@ -114,6 +114,7 @@ var appSchema = &hcl.BodySchema{
 		{Name: "source", Required: true},
 		{Name: "version"},
 		{Name: "providers"},
+		{Name: "unset"},
 	},
 	Blocks: []hcl.BlockHeaderSchema{
 		{Type: "outputs"},

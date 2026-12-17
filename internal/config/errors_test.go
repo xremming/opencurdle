@@ -920,6 +920,62 @@ stack "app" {
 			line:    7,
 		},
 		{
+			name: "unset of a name no lower layer sets",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./app"
+    debug  = true
+  }
+  override "dev" {
+    app {
+      unset = ["verbose"]
+    }
+  }
+}`,
+			summary: "Nothing to unset",
+			detail:  `No lower layer sets an app argument or output named "verbose", so there is nothing to unset.`,
+			line:    10,
+		},
+		{
+			name: "unset in the lowest layer",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "./app"
+    debug  = true
+    unset  = ["debug"]
+  }
+}`,
+			summary: "Invalid unset",
+			detail:  `This app block both sets and unsets "debug".`,
+			line:    7,
+		},
+		{
+			name: "unset of an app setting",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source  = "./app"
+    version = "1.0.0"
+  }
+  override "dev" {
+    app {
+      unset = [
+        "debug",
+        "version",
+      ]
+    }
+  }
+}`,
+			summary: "Invalid unset",
+			detail:  `"version" is a setting of the app itself, not a module argument or an output, so it cannot be unset.`,
+			line:    12,
+		},
+		{
 			name: "unsupported block in app",
 			src: `env "dev" {}
 stack "app" {
