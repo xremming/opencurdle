@@ -8,7 +8,10 @@ curdle <command> [filters] [flags]
 ```
 
 Running `curdle` without a command, or `curdle help`, prints the list
-of commands. `curdle <command> --help` describes one command.
+of commands. `curdle <command> --help`, or `curdle help <command>`, describes
+one command, and `curdle help filters` describes filters. A usage error, such
+as an unknown command, flag or help topic, names the help of the command
+that failed.
 
 ## Global flags
 

@@ -111,6 +111,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root.SetErr(stderr)
 
 	cmd, err := root.ExecuteC()
+	// Cobra shows a help topic without checking its arguments, which would
+	// let "curdle filters extra" succeed. The topic's help is not shown then.
+	if err == nil && cmd.IsAdditionalHelpTopicCommand() && cmd.Flags().NArg() > 0 {
+		err = fmt.Errorf("%q takes no arguments, but got %s", cmd.Name(), gotArgs(cmd.Flags().Args()))
+	}
 	var exit *exitError
 	switch {
 	case err == nil:
@@ -119,7 +124,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exit.code
 	default:
 		// The help of the command that failed lists its own arguments and
-		// flags, which the root help does not.
+		// flags, which the root help does not. The help command's own help
+		// lists no topics, though, so its errors point to the root help.
+		if cmd.Name() == "help" {
+			cmd = root
+		}
 		fmt.Fprintf(stderr, "%s\nRun \"%s --help\" for usage.\n", usageMessage(err), cmd.CommandPath())
 		return 1
 	}
@@ -157,13 +166,23 @@ func newRootCommand(c *cli) *cobra.Command {
 	root.PersistentFlags().StringVarP(&c.dir, "dir", "d", "", "load the configuration in `DIR` instead of searching for it")
 	_ = root.MarkPersistentFlagDirname("dir")
 
+	root.SetHelpCommand(newHelpCommand())
+
 	// A command without Run is a help topic: "curdle help filters" shows
 	// it, and the root help lists it apart from the commands.
-	root.AddCommand(&cobra.Command{
+	filters := &cobra.Command{
 		Use:   "filters",
 		Short: "How filters select stack instances",
 		Long:  filtersTopic,
+	}
+	// With arguments, run reports a usage error instead of the help.
+	showHelp := root.HelpFunc()
+	filters.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		if cmd.Flags().NArg() == 0 {
+			showHelp(cmd, args)
+		}
 	})
+	root.AddCommand(filters)
 
 	root.AddCommand(
 		plainCommand("generate",
@@ -192,6 +211,41 @@ func newRootCommand(c *cli) *cobra.Command {
 	)
 
 	return root
+}
+
+// newHelpCommand returns the help command. It replaces cobra's, which
+// prints the root usage and succeeds for an unknown topic.
+func newHelpCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "help [command]",
+		Short: "Help about any command",
+		Long: `Print the help of a command, such as "curdle help plan", or of a help topic,
+such as "curdle help filters".`,
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			parent, _, err := cmd.Root().Find(args)
+			if err != nil {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			var completions []cobra.Completion
+			for _, sub := range parent.Commands() {
+				if (sub.IsAvailableCommand() || sub.IsAdditionalHelpTopicCommand()) && strings.HasPrefix(sub.Name(), toComplete) {
+					completions = append(completions, cobra.CompletionWithDesc(sub.Name(), sub.Short))
+				}
+			}
+			return completions, cobra.ShellCompDirectiveNoFileComp
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target, rest, err := cmd.Root().Find(args)
+			if err != nil || len(rest) > 0 {
+				return fmt.Errorf("unknown help topic %q", strings.Join(args, " "))
+			}
+			// The flags are added when a command runs, which the target
+			// does not, so that its help lists them.
+			target.InitDefaultHelpFlag()
+			target.InitDefaultVersionFlag()
+			return target.Help()
+		},
+	}
 }
 
 // plainCommand returns a command that takes no arguments.

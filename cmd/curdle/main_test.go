@@ -147,6 +147,12 @@ func TestUsage(t *testing.T) {
 		{[]string{"list", "--nope"}, 1},
 		{[]string{"providers"}, 0},
 		{[]string{"providers", "nope"}, 1},
+		{[]string{"help", "plan"}, 0},
+		{[]string{"help", "providers", "lock"}, 0},
+		{[]string{"help", "nope"}, 1},
+		{[]string{"help", "plan", "extra"}, 1},
+		{[]string{"filters"}, 0},
+		{[]string{"filters", "extra"}, 1},
 	}
 	for _, tt := range tests {
 		if code, _, _ := runCommand(t, tt.args...); code != tt.code {
@@ -167,6 +173,10 @@ func TestUsageMessages(t *testing.T) {
 		{[]string{"providers", "lock", "--platform"}, "Flag needs an argument: --platform.\nRun \"curdle providers lock --help\" for usage.\n"},
 		{[]string{"explain"}, "\"explain\" takes a stack instance and an optional path, but got none.\nRun \"curdle explain --help\" for usage.\n"},
 		{[]string{"check", "a", "b"}, "\"check\" takes no arguments, but got \"a\" and \"b\".\nRun \"curdle check --help\" for usage.\n"},
+		// The help command's own help lists no topics.
+		{[]string{"help", "nope"}, "Unknown help topic \"nope\".\nRun \"curdle --help\" for usage.\n"},
+		// A help topic is not shown with arguments.
+		{[]string{"filters", "extra"}, "\"filters\" takes no arguments, but got \"extra\".\nRun \"curdle filters --help\" for usage.\n"},
 	}
 	for _, tt := range tests {
 		code, stdout, stderr := runCommand(t, tt.args...)
@@ -189,6 +199,16 @@ func TestFiltersHelpTopic(t *testing.T) {
 	}
 	if _, stdout, _ := runCommand(t, "plan", "--help"); !strings.Contains(stdout, `Run "curdle help filters" for details.`) {
 		t.Errorf("plan --help does not point to the filters topic: %q", stdout)
+	}
+
+	// The help of a command lists its flags, including --help.
+	if code, stdout, _ := runCommand(t, "help", "plan"); code != 0 || !strings.Contains(stdout, "--detailed-exitcode") || !strings.Contains(stdout, "-h, --help") {
+		t.Errorf("help plan: code %d, stdout %q", code, stdout)
+	}
+
+	// Help completes help topics as well as commands.
+	if _, stdout, _ := runCommand(t, "__complete", "help", "fi"); !strings.HasPrefix(stdout, "filters\tHow filters select stack instances\n") {
+		t.Errorf("completing help: %q", stdout)
 	}
 }
 
