@@ -45,9 +45,15 @@ run = "rumdl check"
 description = "Check spelling in code and documentation."
 run = "typos"
 
-[tasks."lint:tofu"]
-description = "Check the formatting of the example's OpenTofu files, and validate its apps and stacks."
-run = "tofu fmt -check -recursive examples/multi-env && scripts/validate-example.sh"
+[tasks."lint:tofu-fmt"]
+description = "Check the formatting of the example's OpenTofu files."
+run = "tofu fmt -check -recursive examples/multi-env"
+
+# Separate from the formatting check, which the pre-commit hook runs, since it
+# downloads providers and modules.
+[tasks."lint:tofu-validate"]
+description = "Validate the example's apps and stacks with OpenTofu."
+run = "scripts/validate-example.sh"
 
 [tasks."lint:hcl"]
 description = "Check the formatting of the example's configuration."
@@ -55,7 +61,7 @@ run = "go run ./cmd/curdle fmt --check --dir examples/multi-env"
 
 [tasks.lint]
 description = "Run every linter."
-depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu", "lint:hcl", "release:check"]
+depends = ["lint:go", "lint:actions", "lint:markdown", "lint:typos", "lint:tofu-fmt", "lint:tofu-validate", "lint:hcl", "release:check"]
 
 [tasks.test]
 description = "Run the Go tests with the race detector."

@@ -21,8 +21,11 @@ Each check is a mise task, and CI runs the same tasks:
 | `mise run lint:actions` | actionlint and zizmor on the GitHub Actions workflows. |
 | `mise run lint:markdown` | rumdl on every Markdown file, with [`.rumdl.toml`](.rumdl.toml). |
 | `mise run lint:typos` | typos on code and documentation, with [`_typos.toml`](_typos.toml) for accepted words. |
-| `mise run lint:tofu` | `tofu fmt -check` on the example's apps, and `tofu validate` on them and on the example's generated stacks. |
-| `mise run lint` | Every linter above. |
+| `mise run lint:tofu-fmt` | `tofu fmt -check` on the example's OpenTofu files. |
+| `mise run lint:tofu-validate` | `tofu validate` on the example's apps and on its stacks, with plain `tofu`. |
+| `mise run lint:hcl` | `curdle fmt --check` on the example's configuration. |
+| `mise run release:check` | `goreleaser check` on [`.goreleaser.yaml`](.goreleaser.yaml). |
+| `mise run lint` | Every check above. |
 | `mise run test` | The Go tests with the race detector, including the end-to-end scripts without OpenTofu and Terraform. |
 | `mise run test:e2e` | The [end-to-end scripts](#end-to-end-tests) with the pinned OpenTofu and Terraform. |
 | `mise run test:cover` | The Go tests and the end-to-end scripts, with [coverage](#coverage) of both. |
@@ -30,7 +33,8 @@ Each check is a mise task, and CI runs the same tasks:
 | `mise run docs:build` | Builds the documentation site, which also checks its internal links. |
 | `mise run ci` | Everything CI runs. |
 
-`mise run fmt` formats Go code and the example's OpenTofu files.
+`mise run fmt` formats Go code, and the example's OpenTofu files and
+configuration.
 
 ## Git hooks
 

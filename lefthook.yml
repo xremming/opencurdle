@@ -18,7 +18,7 @@ pre-commit:
       run: mise run lint:typos
     tofu-fmt:
       glob: "examples/**/*.tf"
-      run: tofu fmt -check -recursive examples/multi-env
+      run: mise run lint:tofu-fmt
     hcl-fmt:
       glob: "examples/**/*.hcl"
       run: mise run lint:hcl
@@ -32,7 +32,7 @@ pre-push:
     test:
       run: mise run test
     tofu:
-      run: mise run lint:tofu
+      run: mise run lint:tofu-validate
     docs:
       glob: "docs/**"
       run: mise run docs:build
