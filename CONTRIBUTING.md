@@ -57,9 +57,9 @@ too. To skip them once, for example for a work-in-progress commit, use
 ## The example
 
 [`examples/multi-env`](examples/multi-env) is the generator's golden test:
-its `stacks` folder is committed output. After an intended change to the
-generator or to the example's configuration, regenerate it and review the
-diff:
+the generated files in its `stacks` folder are committed output. After an
+intended change to the generator or to the example's configuration,
+regenerate them and review the diff:
 
 ```bash
 go run ./cmd/curdle generate --dir examples/multi-env
@@ -180,6 +180,44 @@ To see what a release would contain without publishing it,
 
 Versions follow [semantic versioning](https://semver.org). Until 1.0, a minor
 version may change the configuration language or the JSON outputs.
+
+## Architecture
+
+The packages form a pipeline, and each imports only the ones before it:
+
+1. [`internal/config`](internal/config) loads a configuration folder into a
+   `config.Config`: every env, and every stack instance with its layers
+   merged and its expressions evaluated. It also resolves the dependencies
+   between instances and rejects cycles. It imports no other package of the
+   project, and it is the only one that reports mistakes in a
+   configuration; see [Errors and diagnostics](#errors-and-diagnostics).
+2. [`internal/graph`](internal/graph) orders the instances by their
+   dependencies and selects the ones a command runs on, from filters,
+   `--with-deps` and `include_with_dependents`.
+3. [`internal/render`](internal/render) turns instances into the generated
+   files of their stack folders, and compares them with, or writes them to,
+   the stacks folder.
+4. [`internal/runner`](internal/runner) runs OpenTofu or Terraform in the
+   stack folders, with the secrets and the plugin cache that each needs, and
+   reads the results of plans.
+5. [`cmd/curdle`](cmd/curdle) is the command line: it parses flags, runs the
+   packages above for each command, and prints diagnostics, diffs and the
+   JSON outputs.
+
+Every generated stack folder must work with plain `tofu`, without OpenCurdle
+and without the configuration. What OpenCurdle adds when it runs OpenTofu,
+such as secrets and the plugin cache, has to be something a user can provide
+by hand, such as environment variables, and must not change what a stack
+does. The end-to-end tests check this by running the stacks with plain
+OpenTofu and Terraform.
+
+A new setting of a layer goes into `layerSchema` in
+`internal/config/schema.go`, is evaluated into a field of `Instance` in
+`instance.go` and `types.go`, and is shown by `curdle explain`
+(`settings.go`) and `curdle inspect` (`cmd/curdle/inspect.go`), besides the
+package that uses it. Document it in the configuration reference; the tests
+in `cmd/curdle/jsondocs_test.go` fail while a field of the JSON outputs is
+missing from the CLI reference.
 
 ## Errors and diagnostics
 
