@@ -506,9 +506,9 @@ func newExplainCommand(c *cli) *cobra.Command {
 it and the lower layers it replaced. Settings in blocks such as labels or
 variables are listed one per argument, so that a partial override is visible.
 A path such as "labels.team" or "variable.region.value" limits the output to
-that setting or block. Values from secrets are shown as references, and a
-setting whose value the instance does not keep, such as a variable's type, is
-shown as written.`,
+that setting or block. Values from secrets are shown as references, a
+variable's type as in the generated files, and a setting whose value the
+instance does not keep, such as the source of an app, as written.`,
 		Args:              explainArgs,
 		ValidArgsFunction: completeFirstArg(completeFilters(&c.dir)),
 		RunE: func(_ *cobra.Command, args []string) error {
