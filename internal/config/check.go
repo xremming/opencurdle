@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -226,6 +227,47 @@ func checkWritable(val cty.Value, expr hcl.Expression, name string) hcl.Diagnost
 	return hcl.Diagnostics{{
 		Severity: hcl.DiagError,
 		Summary:  "Invalid value",
+		Detail:   inElement(problem.path, problem.detail),
+		Subject:  expr.Range().Ptr(),
+	}}
+}
+
+// checkLiteral reports a template sequence in a string or an object key of
+// a backend setting, the value of the argument name. OpenTofu reads backend
+// settings as templates and Terraform reads them literally, so an escaped
+// sequence would reach one of them with its escape, and an unescaped one would
+// start an interpolation in the other.
+func checkLiteral(val cty.Value, expr hcl.Expression, name string) hcl.Diagnostics {
+	var problem *valueProblem
+	report := func(path cty.Path, s string) {
+		for _, seq := range []string{"${", "%{"} {
+			if problem == nil && strings.Contains(s, seq) {
+				problem = &valueProblem{path: path.Copy(), detail: fmt.Sprintf(
+					"The value of %q contains %q. OpenTofu reads backend settings as templates and Terraform reads them literally, so the generated files could not give both tools the same value. Backend settings cannot contain \"${\" or \"%%{\".",
+					name, seq)}
+			}
+		}
+	}
+	_ = cty.Walk(val, func(path cty.Path, v cty.Value) (bool, error) {
+		v, _ = v.Unmark()
+		switch {
+		case !v.IsKnown() || v.IsNull():
+		case v.Type() == cty.String:
+			report(path, v.AsString())
+		case v.Type().IsMapType() || v.Type().IsObjectType():
+			for _, key := range slices.Sorted(maps.Keys(v.AsValueMap())) {
+				report(path, key)
+			}
+		}
+		return problem == nil, nil
+	})
+	if problem == nil {
+		return nil
+	}
+
+	return hcl.Diagnostics{{
+		Severity: hcl.DiagError,
+		Summary:  "Template sequence in backend configuration",
 		Detail:   inElement(problem.path, problem.detail),
 		Subject:  expr.Range().Ptr(),
 	}}

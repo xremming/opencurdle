@@ -52,6 +52,17 @@ cd $WORK/secret-clash
 status 1
 cmp stderr $WORK/want/secret-clash.txt
 
+# OpenTofu reads backend settings as templates and Terraform reads them
+# literally, so no escaping of "${" works with both.
+cd $WORK/backend-template
+! curdle validate --diagnostics compact
+status 1
+cmp stderr $WORK/want/backend-template.txt
+
+! curdle generate
+status 1
+! exists stacks
+
 cd $WORK/reference
 ! curdle validate --diagnostics github
 status 1
@@ -151,6 +162,18 @@ stack "app" {
     token = "not the secret"
   }
 }
+-- backend-template/curdle.hcl --
+env "dev" {}
+
+stack "app" {
+  envs = [envs.dev]
+
+  backend "local" {
+    path = "state-$${x}.tfstate"
+  }
+}
+-- want/backend-template.txt --
+curdle.hcl:7:12: error: Template sequence in backend configuration: The value of "path" contains "${". OpenTofu reads backend settings as templates and Terraform reads them literally, so the generated files could not give both tools the same value. Backend settings cannot contain "${" or "%{". This happened while evaluating the stack instance dev/app.
 -- want/secret-clash.txt --
 curdle.hcl:27:5: error: Secret named like a variable: The secret "token" is used in provider configuration, where it becomes a root variable of the same name, so no variable can be named "token". Rename the secret or the variable. This happened while evaluating the stack instances dev/app and prod/app.
 -- want/syntax.txt --

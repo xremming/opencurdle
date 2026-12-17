@@ -401,6 +401,10 @@ layer's backend of the same type merges into the lower one; one of a
 different type replaces it. A layer can hold only one backend. Without a
 backend, OpenTofu keeps state locally in the stack folder.
 
+The settings' values cannot contain `${` or `%{`, written `$${` and `%%{` in
+HCL. OpenTofu reads backend settings as templates, but Terraform reads them
+literally, so no generated file could give both tools the same value.
+
 ### app
 
 ```hcl

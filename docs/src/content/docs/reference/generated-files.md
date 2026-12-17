@@ -77,11 +77,14 @@ all. See [Providers and secrets](/concepts/providers-and-secrets/).
 
 ### Escaping
 
-Module arguments, provider configuration and backend configuration are read
-by OpenTofu as expressions, so `${` and `%{` in their strings and object keys
-are escaped as `$${` and `%%{`. The values arrive exactly as you wrote them
-in the configuration. See [Literal `${` in
-arguments](/concepts/apps/#literal--in-arguments).
+Module arguments and provider configuration are read by OpenTofu as
+expressions, so `${` and `%{` in their strings and object keys are escaped as
+`$${` and `%%{`. The values arrive exactly as you wrote them in the
+configuration. See [Literal `${` in
+arguments](/concepts/apps/#literal--in-arguments). Backend configuration
+cannot contain `${` or `%{` at all, because Terraform reads it literally
+while OpenTofu reads it as expressions; see
+[`backend`](/reference/configuration/#backend).
 
 ## variables.auto.tfvars.json
 

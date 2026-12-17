@@ -315,7 +315,9 @@ func (ev *instanceEval) run() *Instance {
 	inst.Variables = ev.evalVariables(blocks["variables"], variableBlocks)
 
 	if block := blocks["backend"]; block != nil {
-		config, diags := evalBody(block.Body, ev.ctx(nil), layerScope.with("backend configuration"))
+		backendScope := layerScope.with("backend configuration")
+		backendScope.literal = true
+		config, diags := evalBody(block.Body, ev.ctx(nil), backendScope)
 		if ev.append(diags) {
 			inst.Backend = &Backend{Type: block.Labels[0], Config: config}
 		}
@@ -1107,6 +1109,9 @@ func evalBody(body hcl.Body, ctx *hcl.EvalContext, s scope) (*Body, hcl.Diagnost
 		val, valDiags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
 		if !valDiags.HasErrors() {
 			valDiags = append(valDiags, writable(val, attr.Expr, attr.Name, s)...)
+		}
+		if !valDiags.HasErrors() && s.literal {
+			valDiags = append(valDiags, checkLiteral(val, attr.Expr, attr.Name)...)
 		}
 		diags = append(diags, valDiags...)
 		out.Attributes[attr.Name] = val

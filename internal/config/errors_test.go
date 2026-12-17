@@ -1232,6 +1232,34 @@ stack "app" {
 			summary: "Reference to all local values",
 			line:    4,
 		},
+		{
+			name: "interpolation sequence in backend configuration",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  backend "local" {
+    path = "state-$${x}.tfstate"
+  }
+}`,
+			summary: "Template sequence in backend configuration",
+			detail:  `The value of "path" contains "${". OpenTofu reads backend settings as templates and Terraform reads them literally`,
+			line:    5,
+		},
+		{
+			name: "directive sequence in a nested backend key",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  backend "s3" {
+    assume_role = {
+      tags = { "%%{x}" = "y" }
+    }
+  }
+}`,
+			summary: "Template sequence in backend configuration",
+			detail:  `In the element ["tags"]: The value of "assume_role" contains "%{".`,
+			line:    5,
+		},
 	}
 
 	for _, tt := range tests {

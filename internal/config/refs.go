@@ -56,6 +56,12 @@ type scope struct {
 	// outputs resolves references to outputs of needed stack instances
 	// through the needs name, which is only available where it is set.
 	outputs *outputReader
+
+	// literal forbids the template sequences "${" and "%{" in the strings
+	// that evalBody evaluates, for the backend configuration: OpenTofu reads
+	// it as templates but Terraform reads it literally, so no generated file
+	// could give both tools the same value.
+	literal bool
 }
 
 func (s scope) with(what string, names ...string) scope {
