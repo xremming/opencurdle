@@ -275,7 +275,8 @@ func fileExists(p string) bool {
 // can run, and expects exactly the committed files. Generation must give the
 // same result on every machine and in CI.
 func TestExampleIsHermetic(t *testing.T) {
-	want := readTree(t, filepath.Join(exampleDir, "stacks"))
+	ignored := gitignorePatterns(t, filepath.Join(exampleDir, ".gitignore"))
+	want := readTree(t, filepath.Join(exampleDir, "stacks"), ignored)
 
 	copyDir := filepath.Join(t.TempDir(), "somewhere", "else", "multi-env")
 	if err := os.CopyFS(copyDir, os.DirFS(exampleDir)); err != nil {
@@ -299,21 +300,31 @@ func TestExampleIsHermetic(t *testing.T) {
 		t.Fatalf("generate: code %d, stderr %q", code, stderr)
 	}
 
-	got := readTree(t, filepath.Join(copyDir, "stacks"))
+	got := readTree(t, filepath.Join(copyDir, "stacks"), ignored)
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("generated files differ from the committed ones (-want +got):\n%s", diff)
 	}
 }
 
 // readTree returns the content of every file under dir, by slash-separated
-// path.
-func readTree(t *testing.T, dir string) map[string]string {
+// path, except those that ignored reports: running OpenTofu in an example
+// stack leaves files behind that generate never writes.
+func readTree(t *testing.T, dir string, ignored func(name string, isDir bool) bool) map[string]string {
 	t.Helper()
 
 	files := map[string]string{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
 			return err
+		}
+		if ignored(d.Name(), d.IsDir()) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
 		}
 		content, err := os.ReadFile(p)
 		if err != nil {
@@ -332,4 +343,38 @@ func readTree(t *testing.T, dir string) map[string]string {
 	}
 
 	return files
+}
+
+// gitignorePatterns reads a .gitignore that holds only name patterns, such as
+// "*.tfstate" or ".terraform/", and returns whether it ignores a file or
+// folder of the given name.
+func gitignorePatterns(t *testing.T, file string) func(name string, isDir bool) bool {
+	t.Helper()
+
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patterns []string
+	for line := range strings.Lines(string(content)) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// Anything else would need a real gitignore matcher.
+		if strings.ContainsAny(strings.TrimSuffix(line, "/"), "/!") {
+			t.Fatalf("%s: the pattern %q is not a plain name pattern", file, line)
+		}
+		patterns = append(patterns, line)
+	}
+
+	return func(name string, isDir bool) bool {
+		for _, pattern := range patterns {
+			pattern, dirOnly := strings.CutSuffix(pattern, "/")
+			if ok, _ := path.Match(pattern, name); ok && (isDir || !dirOnly) {
+				return true
+			}
+		}
+		return false
+	}
 }
