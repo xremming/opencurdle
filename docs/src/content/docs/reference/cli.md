@@ -524,11 +524,14 @@ whole job and what to look out for.
   run: curdle plan --summary markdown > plan.md
 
 - name: Comment the plan
-  if: always()
+  if: ${{ !cancelled() }}
   env:
     GH_TOKEN: ${{ github.token }}
     PR: ${{ github.event.pull_request.number }}
-  run: gh pr comment "$PR" --body-file plan.md
+  run: |
+    if [ -s plan.md ]; then
+      gh pr comment "$PR" --body-file plan.md
+    fi
 ```
 
 ### Provider plugin cache

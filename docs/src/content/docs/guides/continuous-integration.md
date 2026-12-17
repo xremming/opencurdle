@@ -164,12 +164,17 @@ the jobs above, it needs the backends' credentials and the secrets:
       - name: Plan
         run: curdle plan --dir infra --lockfile=readonly --summary markdown --fail-on-destroy --lock-timeout 5m > plan.md
 
+      # The summary covers failed stacks too, so it is posted even when the
+      # plan step fails, unless the run stopped before writing a summary.
       - name: Comment the plan
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-        run: gh pr comment "$PR" --body-file plan.md
+        run: |
+          if [ -s plan.md ]; then
+            gh pr comment "$PR" --body-file plan.md
+          fi
 ```
 
 - `gh pr comment` needs the `pull-requests: write` permission, which the
