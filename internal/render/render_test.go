@@ -173,20 +173,27 @@ func TestRenderGolden(t *testing.T) {
 	}
 }
 
+// TestRenderIsStable loads and renders the same configurations several
+// times. Each round loads afresh, since map iteration in loading, merging
+// layers or walking settings is as likely to break the promise of the same
+// output everywhere as rendering is.
 func TestRenderIsStable(t *testing.T) {
-	cfg := load(t, filepath.Join("..", "config", "testdata", "acme"))
-
-	first, err := Render(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 5 {
-		again, err := Render(cfg)
+	for _, dir := range []string{
+		filepath.Join("..", "config", "testdata", "acme"),
+		filepath.Join("..", "..", "examples", "multi-env"),
+	} {
+		first, err := Render(load(t, dir))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if diff := cmp.Diff(first, again); diff != "" {
-			t.Fatalf("rendering twice gave different output:\n%s", diff)
+		for range 5 {
+			again, err := Render(load(t, dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(first, again); diff != "" {
+				t.Fatalf("rendering %s twice gave different output:\n%s", dir, diff)
+			}
 		}
 	}
 }

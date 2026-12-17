@@ -122,6 +122,31 @@ func TestExampleOutputs(t *testing.T) {
 	}
 }
 
+// TestOutputIsStable runs the commands whose output programs read several
+// times on the example, each loading the configuration afresh, and expects
+// the same output every time.
+func TestOutputIsStable(t *testing.T) {
+	for _, args := range [][]string{
+		{"inspect"},
+		{"list", "--json"},
+		{"graph"},
+		{"graph", "--json", "prod/"},
+		{"explain", "--json", "prod/api"},
+	} {
+		args = append(args, "--dir", exampleDir)
+		_, first, _ := runCommand(t, args...)
+		for range 5 {
+			code, again, stderr := runCommand(t, args...)
+			if code != 0 {
+				t.Fatalf("%q: code %d, stderr %q", args, code, stderr)
+			}
+			if again != first {
+				t.Fatalf("%q gave different output:\n%s", args, cmp.Diff(first, again))
+			}
+		}
+	}
+}
+
 // TestCompareWithExistingOutput compares OpenCurdle's output for a private
 // configuration with files another generator produced, to check a migration
 // without committing either. It only runs when CURDLE_COMPARE_CONFIG
