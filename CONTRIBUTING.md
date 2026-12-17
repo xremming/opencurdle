@@ -21,7 +21,7 @@ Each check is a mise task, and CI runs the same tasks:
 | `mise run lint:actions` | actionlint and zizmor on the GitHub Actions workflows. |
 | `mise run lint:markdown` | rumdl on every Markdown file, with [`.rumdl.toml`](.rumdl.toml). |
 | `mise run lint:typos` | typos on code and documentation, with [`_typos.toml`](_typos.toml) for accepted words. |
-| `mise run lint:tofu` | `tofu fmt -check` and `tofu validate` on the example's apps. |
+| `mise run lint:tofu` | `tofu fmt -check` on the example's apps, and `tofu validate` on them and on the example's generated stacks. |
 | `mise run lint` | Every linter above. |
 | `mise run test` | The Go tests with the race detector, including the end-to-end scripts without OpenTofu and Terraform. |
 | `mise run test:e2e` | The [end-to-end scripts](#end-to-end-tests) with the pinned OpenTofu and Terraform. |
@@ -42,8 +42,8 @@ lefthook install
 
 - **pre-commit** runs the linters that match the staged files, the typo
   check, and the example check when Go code or the example changes.
-- **pre-push** runs the tests, validates the example's apps, and builds the
-  documentation site when it changed.
+- **pre-push** runs the tests, validates the example's apps and stacks, and
+  builds the documentation site when it changed.
 
 The hooks run the mise tasks, so a check that fails in CI fails in the hooks
 too. To skip them once, for example for a work-in-progress commit, use

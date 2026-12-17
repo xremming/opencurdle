@@ -45,4 +45,6 @@ go run ./cmd/curdle generate --dir examples/multi-env
 ```
 
 Every folder under `stacks/` is plain OpenTofu: it works with `tofu` alone,
-without OpenCurdle.
+without OpenCurdle. `mise run lint:tofu` checks that with `tofu validate` in
+every folder but `tools_ci-runners`, whose app, `acme/ci-runners/google`, is
+a made-up registry module that cannot be installed.

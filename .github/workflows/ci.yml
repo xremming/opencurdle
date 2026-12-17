@@ -34,7 +34,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/golangci-lint
             ~/.cache/curdle/tofu-plugins
-          key: lint-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml', 'examples/multi-env/apps/**/*.tf') }}
+          key: lint-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml', 'examples/multi-env/apps/**/*.tf', 'examples/multi-env/stacks/**/*.json') }}
           restore-keys: lint-${{ runner.os }}-
 
       - name: Lint

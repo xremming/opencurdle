@@ -1,0 +1,68 @@
+# The generated stack folders work with plain OpenTofu and Terraform after
+# the OpenCurdle configuration is gone, including a stack that reads another
+# stack's outputs. dev/api reads dev/network's subnet from its hand-written
+# local state, which nothing ever applies; the value in the state differs
+# from the one in dev/network's files, so only the state can supply it.
+
+[!tool] skip 'needs OpenTofu or Terraform'
+
+curdle generate
+grep '"terraform_remote_state"' stacks/dev/api/config.tf.json
+
+# Without the configuration, curdle has nothing to work with, but the
+# folders do not need it.
+rm curdle.hcl
+! curdle validate
+status 1
+
+tf -chdir=stacks/dev/api init -input=false
+tf -chdir=stacks/dev/api plan -input=false
+stdout 'terraform_data.api will be created'
+stdout 'input *= "subnet-from-state"'
+
+-- curdle.hcl --
+env "dev" {}
+
+defaults {
+  backend "local" {}
+}
+
+stack "network" {
+  envs = [envs.dev]
+}
+
+stack "api" {
+  envs  = [envs.dev]
+  needs = [stacks.network]
+
+  app {
+    source    = "./apps/api"
+    subnet_id = needs.network.subnet_id
+  }
+}
+-- apps/api/main.tf --
+variable "subnet_id" {
+  type = string
+}
+
+resource "terraform_data" "api" {
+  input = var.subnet_id
+}
+-- stacks/dev/network/main.tf --
+output "subnet_id" {
+  value = "subnet-from-files"
+}
+-- stacks/dev/network/terraform.tfstate --
+{
+  "version": 4,
+  "terraform_version": "1.6.0",
+  "serial": 1,
+  "lineage": "8f4b3c2a-0000-4000-8000-000000000003",
+  "outputs": {
+    "subnet_id": {
+      "value": "subnet-from-state",
+      "type": "string"
+    }
+  },
+  "resources": []
+}
