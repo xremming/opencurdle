@@ -1166,3 +1166,52 @@ stack "api" {
 		t.Errorf("remote states (-want +got):\n%s", diff)
 	}
 }
+
+// Instance IDs such as a/b_c and a_b/c would name their data sources alike,
+// so the second gets a suffix that is not the name of a third instance.
+func TestRenderRemoteStateNameCollision(t *testing.T) {
+	src := `env "a" {}
+env "a_b" {}
+env "dev" {}
+
+stack "b_c" { envs = [envs.a] }
+stack "c" { envs = [envs.a_b] }
+stack "c_2" { envs = [envs.a_b] }
+
+stack "r" {
+  envs  = [envs.dev]
+  needs = [envs.a.stacks.b_c, envs.a_b.stacks.c, envs.a_b.stacks.c_2]
+
+  app {
+    source = "./apps/r"
+    x      = needs.b_c.o
+    y      = needs.c.o
+    z      = needs.c_2.o
+  }
+}
+`
+	out := renderStack(t, src, "dev/r")
+	wantRefs := map[string]any{
+		"source": "../../../apps/r",
+		"x":      "${data.terraform_remote_state.a_b_c.outputs.o}",
+		"y":      "${data.terraform_remote_state.a_b_c_3.outputs.o}",
+		"z":      "${data.terraform_remote_state.a_b_c_2.outputs.o}",
+	}
+	if diff := cmp.Diff(wantRefs, get(t, out, "module", "app")); diff != "" {
+		t.Errorf("module (-want +got):\n%s", diff)
+	}
+
+	states := get(t, out, "data", "terraform_remote_state").(map[string]any)
+	wantPaths := map[string]string{
+		"a_b_c":   "../../a/b_c/terraform.tfstate",
+		"a_b_c_2": "../../a_b/c_2/terraform.tfstate",
+		"a_b_c_3": "../../a_b/c/terraform.tfstate",
+	}
+	gotPaths := map[string]string{}
+	for name, state := range states {
+		gotPaths[name], _ = get(t, state.(map[string]any), "config", "path").(string)
+	}
+	if diff := cmp.Diff(wantPaths, gotPaths); diff != "" {
+		t.Errorf("remote states (-want +got):\n%s", diff)
+	}
+}

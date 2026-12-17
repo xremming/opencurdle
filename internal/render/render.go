@@ -69,7 +69,7 @@ func Render(cfg *config.Config) ([]File, error) {
 }
 
 func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, error) {
-	r := &renderer{outputs: map[string]bool{}}
+	r := &renderer{outputs: map[string]bool{}, stateNames: remoteStateNames(inst.Reads)}
 	root := map[string]any{"//": generatedComment}
 
 	terraform := map[string]any{}
@@ -172,6 +172,57 @@ func renderInstance(cfg *config.Config, inst *config.Instance) ([]byte, []byte, 
 type renderer struct {
 	// outputs holds the IDs of the instances whose outputs are read.
 	outputs map[string]bool
+
+	// stateNames maps the IDs of the instances whose outputs are read to
+	// the names of their terraform_remote_state data sources.
+	stateNames map[string]string
+}
+
+// remoteStateNames names the terraform_remote_state data sources that read
+// the outputs of reads after the instance IDs, with "/" replaced by "_", such
+// as global_dns for global/dns. IDs such as a/b_c and a_b/c would get the
+// same name, so all but the first in ID order get a numbered suffix instead.
+// The name of a data source holds no state, so it may change freely.
+func remoteStateNames(reads []config.OutputRead) map[string]string {
+	ids := make([]string, len(reads))
+	plain := map[string]bool{}
+	for i, read := range reads {
+		ids[i] = read.Instance
+		plain[plainStateName(read.Instance)] = true
+	}
+	slices.Sort(ids)
+
+	names := make(map[string]string, len(ids))
+	used := map[string]bool{}
+	for _, id := range ids {
+		name := plainStateName(id)
+		// A suffixed name must not be the plain name of another instance.
+		for n := 2; used[name]; n++ {
+			if candidate := fmt.Sprintf("%s_%d", plainStateName(id), n); !plain[candidate] && !used[candidate] {
+				name = candidate
+			}
+		}
+		used[name] = true
+		names[id] = name
+	}
+
+	return names
+}
+
+func plainStateName(id string) string {
+	return strings.ReplaceAll(id, "/", "_")
+}
+
+// stateName returns the name of the terraform_remote_state data source that
+// reads the outputs of the instance id.
+func (r *renderer) stateName(id string) string {
+	if name, ok := r.stateNames[id]; ok {
+		return name
+	}
+
+	// The configuration lists every instance whose outputs are read, so
+	// this name only shows up in the internal error of remoteStates.
+	return plainStateName(id)
 }
 
 // variables returns the variable declarations and the values for the
@@ -428,7 +479,7 @@ func (r *renderer) ref(p config.StringPart) string {
 	}
 
 	r.outputs[p.Output.Instance] = true
-	return "data.terraform_remote_state." + config.RemoteStateName(p.Output.Instance) + ".outputs" + p.Output.Path
+	return "data.terraform_remote_state." + r.stateName(p.Output.Instance) + ".outputs" + p.Output.Path
 }
 
 // remoteStates returns the terraform_remote_state data sources for the
@@ -449,7 +500,10 @@ func (r *renderer) remoteStates(cfg *config.Config, inst *config.Instance) (map[
 			return nil, fmt.Errorf("internal error: the outputs of %s are read, but it is not being generated", id)
 		}
 
-		name := config.RemoteStateName(id)
+		if _, ok := r.stateNames[id]; !ok {
+			return nil, fmt.Errorf("internal error: the outputs of %s are read, but the configuration does not list them", id)
+		}
+		name := r.stateName(id)
 		if previous, ok := readers[name]; ok {
 			return nil, fmt.Errorf("internal error: the outputs of %s and %s would both be read through data.terraform_remote_state.%s", previous, id, name)
 		}

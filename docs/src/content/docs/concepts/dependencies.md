@@ -177,9 +177,10 @@ over.
 
 The data source takes the backend's settings as an object, so a backend
 with labelled nested blocks cannot be read either. The data sources are named
-after the instance IDs with `/` replaced by `_`, so a stack cannot read two
-instances whose IDs differ only there, such as `a_b/c` and `a/b_c`. Both are
-reported at the reference that reads the output.
+after the instance IDs with `/` replaced by `_`. When a stack reads two
+instances whose IDs differ only there, such as `a/b_c` and `a_b/c`, the one
+that sorts later gets a numbered suffix, as in `a_b_c_2`. A data source's
+name holds no state, so it may change without moving any.
 
 - The other stack must have the output in its root module: listed in its
   app's [`outputs`](/concepts/apps/#outputs) block, or declared in an

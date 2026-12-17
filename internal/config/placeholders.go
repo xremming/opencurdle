@@ -219,9 +219,3 @@ func EscapeTemplate(s string) string {
 	s = strings.ReplaceAll(s, "${", "$${")
 	return strings.ReplaceAll(s, "%{", "%%{")
 }
-
-// RemoteStateName names the terraform_remote_state data source that reads
-// the state of an instance, such as "global_dns" for global/dns.
-func RemoteStateName(instanceID string) string {
-	return strings.ReplaceAll(instanceID, "/", "_")
-}

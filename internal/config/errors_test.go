@@ -1821,30 +1821,6 @@ stack "app" {
 	}
 }
 
-func TestRemoteStateNameCollisionReportedOnce(t *testing.T) {
-	_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `env "a_b" {}
-env "a" {}
-env "dev" {}
-env "prod" {}
-stack "c" { envs = [envs.a_b] }
-stack "b_c" { envs = [envs.a] }
-stack "r" {
-  envs  = [envs.dev, envs.prod]
-  needs = [envs.a_b.stacks.c, envs.a.stacks.b_c]
-  app {
-    source = "./apps/r"
-    x      = needs.c.o
-    y      = needs.b_c.o
-  }
-}`})
-
-	want := "The outputs of a/b_c and a_b/c would both be read through data.terraform_remote_state.a_b_c. Rename an env or a stack.\n\n" +
-		"This happened while evaluating the stack instances dev/r and prod/r."
-	if len(diags) != 1 || diags[0].Summary != "Conflicting remote state names" || diags[0].Detail != want || diags[0].Subject.Start.Line != 12 {
-		t.Errorf("want one error on line 12 with detail %q, got:\n%s", want, formatDiags(loader, diags))
-	}
-}
-
 // TestDiagnosticOrder loads configurations with several errors that come from
 // the elements of one map, which Go iterates in a random order, and checks
 // that the errors come out in the same order on every run.

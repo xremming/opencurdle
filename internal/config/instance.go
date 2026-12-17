@@ -103,7 +103,6 @@ func (st *state) evaluate() *Config {
 			continue
 		}
 		inst.Reads = ev.outputs.list()
-		collected.add(decl.id, checkRemoteStateNames(inst.Reads))
 
 		// Folders that differ only in case are the same folder on the
 		// default file systems of macOS and Windows. They are rejected on
@@ -1362,31 +1361,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	sort.Strings(keys)
 
 	return keys
-}
-
-// checkRemoteStateNames reports reads of instances whose
-// terraform_remote_state data sources would have the same name, such as
-// a_b/c and a/b_c, which are both read through a_b_c.
-func checkRemoteStateNames(reads []OutputRead) hcl.Diagnostics {
-	var diags hcl.Diagnostics
-	first := map[string]string{}
-	for _, read := range reads {
-		name := RemoteStateName(read.Instance)
-		prev, ok := first[name]
-		if !ok {
-			first[name] = read.Instance
-			continue
-		}
-		rng := read.Range
-		diags = append(diags, &hcl.Diagnostic{
-			Severity: hcl.DiagError,
-			Summary:  "Conflicting remote state names",
-			Detail:   fmt.Sprintf("The outputs of %s and %s would both be read through data.terraform_remote_state.%s. Rename an env or a stack.", prev, read.Instance, name),
-			Subject:  &rng,
-		})
-	}
-
-	return diags
 }
 
 // instanceDiags collects the diagnostics of every instance and combines those

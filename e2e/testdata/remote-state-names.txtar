@@ -1,0 +1,82 @@
+# Stacks whose instance IDs differ only in "/" and "_", such as a/b_c and
+# a_b/c, can both be read: the second data source gets a suffix, and each
+# reads the state of its own stack.
+
+curdle generate
+grep '"y": "\$\{data.terraform_remote_state.a_b_c_2.outputs.name\}"' stacks/dev/r/config.tf.json
+
+[tool] tf -chdir=stacks/dev/r init -input=false
+[tool] tf -chdir=stacks/dev/r plan -input=false
+[tool] stdout 'x *= "from a/b_c"'
+[tool] stdout 'y *= "from a_b/c"'
+
+-- curdle.hcl --
+env "a" {}
+env "a_b" {}
+env "dev" {}
+
+defaults {
+  backend "local" {}
+}
+
+stack "b_c" {
+  envs = [envs.a]
+}
+
+stack "c" {
+  envs = [envs.a_b]
+}
+
+stack "r" {
+  envs  = [envs.dev]
+  needs = [envs.a.stacks.b_c, envs.a_b.stacks.c]
+
+  app {
+    source = "./apps/r"
+    x      = needs.b_c.name
+    y      = needs.c.name
+  }
+}
+-- apps/r/main.tf --
+variable "x" {
+  type = string
+}
+
+variable "y" {
+  type = string
+}
+
+resource "terraform_data" "r" {
+  input = {
+    x = var.x
+    y = var.y
+  }
+}
+-- stacks/a/b_c/terraform.tfstate --
+{
+  "version": 4,
+  "terraform_version": "1.6.0",
+  "serial": 1,
+  "lineage": "8f4b3c2a-0000-4000-8000-000000000011",
+  "outputs": {
+    "name": {
+      "value": "from a/b_c",
+      "type": "string"
+    }
+  },
+  "resources": []
+}
+-- stacks/a_b/c/terraform.tfstate --
+{
+  "version": 4,
+  "terraform_version": "1.6.0",
+  "serial": 1,
+  "lineage": "8f4b3c2a-0000-4000-8000-000000000012",
+  "outputs": {
+    "name": {
+      "value": "from a_b/c",
+      "type": "string"
+    }
+  },
+  "resources": []
+}

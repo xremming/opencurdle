@@ -167,12 +167,6 @@ func TestStringPartExpr(t *testing.T) {
 	}
 }
 
-func TestRemoteStateName(t *testing.T) {
-	if got := RemoteStateName("global/dns"); got != "global_dns" {
-		t.Errorf("RemoteStateName = %s", got)
-	}
-}
-
 func TestReadablePlaceholders(t *testing.T) {
 	const explanation = " Secrets and outputs of other stacks are only known when OpenTofu runs, so they can only be used as they are or inserted into strings."
 
