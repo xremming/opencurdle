@@ -338,6 +338,11 @@ func (r *renderer) value(v cty.Value, template bool) (any, error) {
 // output of another instance, whose placeholders must survive unchanged.
 type origin struct {
 	secret, output bool
+
+	// refs holds the secrets and outputs that the value's marks name. Every
+	// placeholder in the value must stand for one of them; any other one was
+	// made by changing the text of a placeholder, or written by hand.
+	refs []any
 }
 
 func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error) {
@@ -348,7 +353,11 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 			from.secret = true
 		case config.OutputRef:
 			from.output = true
+		default:
+			continue
 		}
+		// The slice may be shared with the value's siblings.
+		from.refs = append(slices.Clip(from.refs), mark)
 	}
 
 	if !v.IsKnown() {
@@ -414,19 +423,22 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 func (r *renderer) convertString(s string, template bool, from origin) (any, error) {
 	parts, malformed := config.SplitPlaceholders(s)
 	secrets, outputs := 0, 0
+	unmarkedSecret, unmarkedOutput := false, false
 	for _, part := range parts {
 		switch {
 		case part.Secret != "":
 			secrets++
+			unmarkedSecret = unmarkedSecret || !slices.Contains(from.refs, any(config.SecretRef{Name: part.Secret}))
 		case part.Output != nil:
 			outputs++
+			unmarkedOutput = unmarkedOutput || !slices.Contains(from.refs, any(*part.Output))
 		}
 	}
 
 	switch {
-	case malformed && from.output:
+	case unmarkedOutput || (malformed && from.output):
 		return nil, errors.New("an output of another stack was changed by a function; outputs can only be used as they are or inserted into strings")
-	case malformed || (from.secret && secrets == 0):
+	case unmarkedSecret || malformed || (from.secret && secrets == 0):
 		return nil, errors.New("a secret was changed by a function; secrets can only be inserted into strings as they are")
 	case from.output && outputs == 0:
 		return nil, errors.New("an output of another stack was changed by a function; outputs can only be used as they are or inserted into strings")

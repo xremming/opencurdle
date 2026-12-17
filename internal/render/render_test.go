@@ -255,33 +255,43 @@ stack "app" {
 	}
 }
 
+// Configuration loading rejects expressions that would change a secret or an
+// output, so the renderer's own checks only guard against values that slip
+// past it. They are tested with such values put into a loaded configuration.
+
 func TestRenderSecretMisuse(t *testing.T) {
+	placeholder := config.SecretPlaceholder("token")
+	mark := config.SecretRef{Name: "token"}
 	tests := map[string]struct {
-		expr string
+		val  cty.Value
 		want string
 	}{
-		"changed by a function": {expr: "upper(secret.token)", want: "changed by a function"},
-		"encoded":               {expr: "jsonencode({ a = secret.token })", want: "changed by a function"},
-		"converted to a bool":   {expr: "secret.token == \"x\"", want: "non-string value"},
+		"changed by a function": {val: cty.StringVal(strings.ToUpper(placeholder)), want: "changed by a function"},
+		"encoded":               {val: cty.StringVal(`"\u0000curdle-secret:token\u0000"`), want: "changed by a function"},
+		"replaced":              {val: cty.StringVal("fallback"), want: "changed by a function"},
+		"converted to a bool":   {val: cty.True, want: "non-string value"},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			err := renderError(t, secretPreamble+`
+			cfg := loadSource(t, secretPreamble+`
 required_provider "api" {
   source  = "acme/api"
   version = "1.0"
 }
 
 provider "api" {
-  value = `+tt.expr+`
+  value = secret.token
 }
 stack "app" {
   envs      = [envs.dev]
   providers = [provider.api]
 }`)
-			if !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "dev/app") {
-				t.Errorf("error %q does not contain %q and the instance ID", err, tt.want)
+			cfg.Instances[0].Providers[0].Config.Attributes["value"] = tt.val.Mark(mark)
+
+			_, err := Render(cfg)
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "dev/app") {
+				t.Errorf("error %v does not contain %q and the instance ID", err, tt.want)
 			}
 		})
 	}
@@ -912,7 +922,16 @@ stack "api" {
 }
 
 func TestRenderStackOutputMisuse(t *testing.T) {
-	base := `env "dev" {}
+	ref := config.OutputRef{Instance: "dev/database", Path: ".Name"}
+	for name, val := range map[string]cty.Value{
+		"changed by a function": cty.StringVal(strings.ToUpper(config.OutputPlaceholder(ref))),
+		// lower turns the placeholder into a valid one for another output.
+		"another output": cty.StringVal(config.OutputPlaceholder(config.OutputRef{Instance: "dev/database", Path: ".name"})),
+		"replaced":       cty.StringVal("fallback"),
+		"converted":      cty.True,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := loadSource(t, `env "dev" {}
 stack "database" {
   envs = [envs.dev]
 }
@@ -921,17 +940,22 @@ stack "api" {
   needs = [stacks.database]
   app {
     source = "./apps/api"
-    value  = EXPR
+    value  = needs.database.Name
   }
 }
-`
-	for _, expr := range []string{
-		`upper(needs.database.name)`,
-		`{ port = tostring(needs.database.port) == "" }`,
-	} {
-		err := renderError(t, strings.Replace(base, "EXPR", expr, 1))
-		if !strings.Contains(err.Error(), "output of another stack") {
-			t.Errorf("%s: error = %v", expr, err)
-		}
+`)
+			var api *config.Instance
+			for _, inst := range cfg.Instances {
+				if inst.ID == "dev/api" {
+					api = inst
+				}
+			}
+			api.App.Arguments["value"] = val.Mark(ref)
+
+			_, err := Render(cfg)
+			if err == nil || !strings.Contains(err.Error(), "output of another stack") {
+				t.Errorf("error = %v", err)
+			}
+		})
 	}
 }

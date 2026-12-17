@@ -110,6 +110,7 @@ func (s scope) check(expr hcl.Expression) hcl.Diagnostics {
 // and converts the result to the wanted type.
 func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type) (cty.Value, hcl.Diagnostics) {
 	diags := s.check(expr)
+	diags = append(diags, checkOpaqueUses(expr)...)
 	if diags.HasErrors() {
 		return cty.DynamicVal, diags
 	}

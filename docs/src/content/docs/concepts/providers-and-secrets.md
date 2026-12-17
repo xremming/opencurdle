@@ -318,8 +318,10 @@ every stack. Environment variables also reach providers that a stack's own
 ### How secrets are used
 
 A secret can be inserted into a string, such as `"Bearer ${secret.token}"`,
-but not changed by a function or converted to another type: its value is not
-known when the files are generated.
+but not changed by a function, compared or converted to another type: its
+value is not known when the files are generated. [Secrets and
+outputs](/reference/expressions/#secrets-and-outputs) lists what can be done
+with one.
 
 ### When secrets are read
 

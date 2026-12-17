@@ -83,6 +83,24 @@ functions, are not available. Neither are functions that read files, such as
 `file` or `templatefile`; use a [JSON data
 source](/reference/configuration/#data) to read data from files.
 
-A secret or an output of another stack can be inserted into a string as it
-is, but changing it with a function or converting it to another type is an
-error, because its value is not known until OpenTofu runs.
+### Secrets and outputs
+
+The value of a secret or of an output of another stack is not known until
+OpenTofu runs. An expression can use one as it is, insert it into a string,
+or put it into a list or object, and the generated files refer to it there.
+Anything that would need its value is an error:
+
+- a function that changes or inspects it, such as `lower`, `trimspace`,
+  `length`, `coalesce` or `jsonencode`,
+- a condition or an operator, as in
+  `needs.db.name != "" ? needs.db.name : "fallback"`,
+- a fallback with `try`, or a test with `can`, because whether the value
+  exists is only known when OpenTofu runs,
+- an index, as in `local.zones[needs.db.region]`.
+
+These functions only move values around, and can take secrets and outputs:
+`concat`, `merge`, `coalescelist`, `flatten`, `element`, `slice`,
+`reverse`, `chunklist`, `keys`, `values`, `tolist`, `tomap` and `tostring`;
+`lookup` as the map or the default; `zipmap` as the values; and `format`,
+`formatlist` and `join` as anything but the format or the separator, as in
+`format("Bearer %s", secret.token)`.

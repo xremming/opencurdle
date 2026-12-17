@@ -252,8 +252,8 @@ stack "api" {
 		{
 			name:    "output converted by a function",
 			src:     appArgument("tonumber(needs.database.port)"),
-			summary: "Invalid function argument",
-			detail:  `"${needs[\"dev/database\"].port}"`,
+			summary: "Invalid use of a secret or output",
+			detail:  "The tonumber function cannot be applied to an output of another stack",
 			line:    8,
 		},
 		{
@@ -1043,7 +1043,7 @@ stack "app" {
   providers = [provider.p]
 
   environment {
-    A = coalesce(secret.s, "x")
+    A = element([secret.s], 0)
   }
 }`})
 		if diags.HasErrors() {

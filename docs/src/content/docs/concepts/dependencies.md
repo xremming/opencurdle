@@ -173,8 +173,10 @@ keeps its state in its own folder, and the data source reads it from there.
   check the name; OpenTofu reports a missing output when it plans.
 - An output can be used as it is, inserted into a string, or narrowed with
   attribute and index steps whose keys are written out, such as
-  `needs.network.subnets["europe-west1"].id`. Changing it with a function is
-  an error, because its value is not known yet.
+  `needs.network.subnets["europe-west1"].id`. Changing it with a function,
+  comparing it or falling back from it with `try` is an error, because its
+  value is not known yet; see [Secrets and
+  outputs](/reference/expressions/#secrets-and-outputs).
 - Outputs cannot be used in other settings. Params, labels, `needs`, `dir`
   and the backend must be known when generating, and variables files and
   environment variables reach OpenTofu as they are, without being evaluated.

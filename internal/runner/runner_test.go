@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/hcl/v2"
+	"github.com/zclconf/go-cty/cty"
 
 	"github.com/xremming/opencurdle/internal/config"
 )
@@ -556,11 +557,26 @@ func TestCancelledRunStartsNothing(t *testing.T) {
 	}
 }
 
+// Configuration loading rejects expressions that change a secret, so the
+// runner's own check only guards against values that slip past it. It is
+// tested with such values put into a loaded configuration.
 func TestTransformedSecretInEnvironment(t *testing.T) {
-	for _, expr := range []string{`jsonencode(secret.shared)`, `secret.shared != "" ? "a" : "b"`, `upper(secret.shared)`} {
-		t.Run(expr, func(t *testing.T) {
-			src := strings.Replace(twoEnvs, `API_KEY = "key:${secret.shared}"`, `API_KEY = `+expr, 1)
-			h := newHarness(t, src)
+	placeholder := config.SecretPlaceholder("shared")
+	for name, val := range map[string]cty.Value{
+		"changed":  cty.StringVal(strings.ToUpper(placeholder)),
+		"encoded":  cty.StringVal(`"\u0000curdle-secret:shared\u0000"`),
+		"replaced": cty.StringVal("a"),
+		// replace(secret.shared, "shared", "token") would make it stand for
+		// another secret.
+		"another secret": cty.StringVal(config.SecretPlaceholder("token")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, twoEnvs)
+			for _, inst := range h.cfg.Instances {
+				if inst.ID == "dev/app" {
+					inst.Environment["API_KEY"] = val.Mark(config.SecretRef{Name: "shared"})
+				}
+			}
 
 			err := h.run(Init, false, "dev/app")
 			if err == nil || !strings.Contains(err.Error(), "changed by a function") {
