@@ -24,7 +24,7 @@ import (
 // consoleArgs accepts an optional stack instance.
 func consoleArgs(cmd *cobra.Command, args []string) error {
 	if len(args) > 1 {
-		return fmt.Errorf("%s takes at most one stack instance, but got %q", cmd.Name(), args)
+		return fmt.Errorf("%q takes at most one stack instance, but got %s", cmd.Name(), gotArgs(args))
 	}
 
 	return nil

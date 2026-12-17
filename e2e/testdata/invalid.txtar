@@ -72,7 +72,7 @@ stdout '^::error file=curdle.hcl,line=8,col=14,'
 # plan has changes under --detailed-exitcode.
 ! curdle generate extra
 status 1
-stderr '^Generate takes no arguments'
+stderr '^"generate" takes no arguments'
 
 ! curdle validate --diagnostics xml
 status 1

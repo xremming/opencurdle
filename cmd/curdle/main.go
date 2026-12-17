@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,7 +110,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 
-	err := root.Execute()
+	cmd, err := root.ExecuteC()
 	var exit *exitError
 	switch {
 	case err == nil:
@@ -117,9 +118,24 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case errors.As(err, &exit):
 		return exit.code
 	default:
-		fmt.Fprintf(stderr, "%s.\nRun \"curdle --help\" for usage.\n", capitalize(err.Error()))
+		// The help of the command that failed lists its own arguments and
+		// flags, which the root help does not.
+		fmt.Fprintf(stderr, "%s\nRun \"%s --help\" for usage.\n", usageMessage(err), cmd.CommandPath())
 		return 1
 	}
+}
+
+// usageMessage turns a usage error into a sentence. Cobra's errors are
+// lowercase, and some end in a block of suggestions, such as "Did you mean
+// this?" after an unknown command, which goes after the sentence.
+func usageMessage(err error) string {
+	first, rest, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
+	message := capitalize(first) + "."
+	if rest = strings.TrimSpace(rest); rest != "" {
+		message += "\n\n" + rest + "\n"
+	}
+
+	return message
 }
 
 // newRootCommand builds the command line. Every command binds its flags to
@@ -503,7 +519,7 @@ func checkLockTimeout(value string) error {
 // forceUnlockArgs requires a stack instance and a lock ID.
 func forceUnlockArgs(cmd *cobra.Command, args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf("%s takes a stack instance and a lock ID, but got %q", cmd.Name(), args)
+		return fmt.Errorf("%q takes a stack instance and a lock ID, but got %s", cmd.Name(), gotArgs(args))
 	}
 
 	return nil
@@ -562,10 +578,25 @@ func checkDiagnostics(format string) error {
 // reports them as unknown subcommands.
 func noArgs(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
-		return fmt.Errorf("%s takes no arguments, but got %q", cmd.Name(), args)
+		return fmt.Errorf("%q takes no arguments, but got %s", cmd.Name(), gotArgs(args))
 	}
 
 	return nil
+}
+
+// gotArgs lists the arguments a command got, for a usage error: "none",
+// "a", "a" and "b".
+func gotArgs(args []string) string {
+	if len(args) == 0 {
+		return "none"
+	}
+
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = strconv.Quote(arg)
+	}
+
+	return joinWords(quoted)
 }
 
 // completeFirstArg completes the first argument with complete, and nothing

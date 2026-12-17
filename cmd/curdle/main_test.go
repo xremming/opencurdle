@@ -155,6 +155,27 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+func TestUsageMessages(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		// Suggestions follow the sentence, which ends with a period.
+		{[]string{"gen"}, "Unknown command \"gen\" for \"curdle\".\n\nDid you mean this?\n\tgenerate\n\nRun \"curdle --help\" for usage.\n"},
+		// The hint points to the help of the command that failed.
+		{[]string{"plan", "--bogus"}, "Unknown flag: --bogus.\nRun \"curdle plan --help\" for usage.\n"},
+		{[]string{"providers", "lock", "--platform"}, "Flag needs an argument: --platform.\nRun \"curdle providers lock --help\" for usage.\n"},
+		{[]string{"explain"}, "\"explain\" takes a stack instance and an optional path, but got none.\nRun \"curdle explain --help\" for usage.\n"},
+		{[]string{"check", "a", "b"}, "\"check\" takes no arguments, but got \"a\" and \"b\".\nRun \"curdle check --help\" for usage.\n"},
+	}
+	for _, tt := range tests {
+		code, stdout, stderr := runCommand(t, tt.args...)
+		if code != 1 || stdout != "" || stderr != tt.want {
+			t.Errorf("run(%q): code %d, stdout %q, stderr %q, want %q", tt.args, code, stdout, stderr, tt.want)
+		}
+	}
+}
+
 func TestFiltersHelpTopic(t *testing.T) {
 	code, stdout, _ := runCommand(t, "help", "filters")
 	if code != 0 || !strings.Contains(stdout, "--exclude prod/api is\nthe same as '!prod/api'") {
@@ -530,7 +551,7 @@ func TestForceUnlockCommand(t *testing.T) {
 		code    int
 		message string
 	}{
-		{[]string{"dev/app"}, 1, `Force-unlock takes a stack instance and a lock ID, but got ["dev/app"]`},
+		{[]string{"dev/app"}, 1, `"force-unlock" takes a stack instance and a lock ID, but got "dev/app".` + "\nRun \"curdle force-unlock --help\" for usage."},
 		{[]string{"dev/nope", "1d2e3f"}, 1, `No stack instance "dev/nope" exists`},
 		{[]string{"dev/app", "1d2e3f"}, 1, `does not exist, so no run can have locked its state. Run "curdle generate" to create it.`},
 	} {
@@ -642,7 +663,7 @@ func TestExcludeFlag(t *testing.T) {
 
 func TestNoArgsMessage(t *testing.T) {
 	code, _, stderr := runCommand(t, "check", "extra")
-	if code != 1 || !strings.Contains(stderr, `Check takes no arguments, but got ["extra"].`) {
+	if code != 1 || !strings.Contains(stderr, `"check" takes no arguments, but got "extra".`) {
 		t.Errorf("check extra: code %d, stderr %q", code, stderr)
 	}
 }

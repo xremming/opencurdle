@@ -23,7 +23,7 @@ const maxValueWidth = 40
 // explainArgs accepts a stack instance and an optional path.
 func explainArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 || len(args) > 2 {
-		return fmt.Errorf("%s takes a stack instance and an optional path, but got %q", cmd.Name(), args)
+		return fmt.Errorf("%q takes a stack instance and an optional path, but got %s", cmd.Name(), gotArgs(args))
 	}
 
 	return nil

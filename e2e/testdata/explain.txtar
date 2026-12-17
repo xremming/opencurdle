@@ -26,7 +26,8 @@ stderr 'No stack instance "prod/web" exists\.'
 
 ! curdle explain
 status 1
-stderr '^Explain takes a stack instance and an optional path'
+stderr '^"explain" takes a stack instance and an optional path, but got none\.'
+stderr '^Run "curdle explain --help" for usage\.'
 
 -- curdle.hcl --
 env "dev" {}
