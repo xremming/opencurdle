@@ -20,8 +20,16 @@ mise use github:xremming/opencurdle
 ```
 
 Or download the archive for your platform from the releases page, check it
-against `checksums.txt`, and put `curdle` on your `PATH`. With Go installed,
-you can also build it:
+against `checksums.txt`, and put `curdle` on your `PATH`. Every release
+after v0.0.3 also has a build provenance attestation, which shows that the
+archive was built by the project's release workflow. With the
+[GitHub CLI](https://cli.github.com/) you can check it:
+
+```bash
+gh attestation verify curdle_0.1.0_linux_amd64.tar.gz --repo xremming/opencurdle
+```
+
+With Go installed, you can also build it:
 
 ```bash
 go install github.com/xremming/opencurdle/cmd/curdle@latest

@@ -37,3 +37,8 @@ changelog:
   # Sorting would order them alphabetically by message instead.
   sort: ""
   abbrev: 7
+
+release:
+  # A tag with a prerelease part, such as v0.2.0-rc.1, makes a prerelease,
+  # which GitHub never marks as the latest release.
+  prerelease: auto

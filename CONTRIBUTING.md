@@ -202,8 +202,10 @@ the previous tag.
 Pushing a tag such as `v0.1.0` runs the
 [release workflow](.github/workflows/release.yml), which publishes a GitHub
 release with binaries for Linux, macOS and Windows, built by GoReleaser from
-[`.goreleaser.yaml`](.goreleaser.yaml). Tag a commit on `main` whose CI
-passed:
+[`.goreleaser.yaml`](.goreleaser.yaml), and then the documentation site. It
+first runs every check of the [CI workflow](.github/workflows/ci.yml) on the
+tagged commit and checks that the commit is on `main`, and publishes nothing
+if either fails. Tag a commit on `main`:
 
 ```bash
 git tag v0.1.0
@@ -211,6 +213,23 @@ git tag v0.1.0
 
 ```bash
 git push origin v0.1.0
+```
+
+A tag with a prerelease part, such as `v0.2.0-rc.1`, publishes a GitHub
+prerelease, which is never marked as the latest release, and leaves the
+documentation site as it is.
+
+The release notes list the commits since the previous tag. When a release
+removes or renames a field of a JSON output, edit the notes on GitHub after
+the workflow has published them to call it out, as the
+[CLI reference](docs/src/content/docs/reference/cli.md#json-output) promises.
+
+Every release after v0.0.3 has a build provenance attestation for its
+archives and `checksums.txt`, which shows that they were built by the release
+workflow from the tagged commit. To check an archive:
+
+```bash
+gh attestation verify curdle_0.1.0_linux_amd64.tar.gz --repo xremming/opencurdle
 ```
 
 To see what a release would contain without publishing it,
