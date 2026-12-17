@@ -197,9 +197,9 @@
   ],
   "stacks_dir": "$DIR/stacks",
   "tool": {
-    "lock_platforms": [],
     "name": "opentofu",
+    "version": "",
     "plugin_cache_dir": "$DIR/stacks/.terraform/plugin-cache",
-    "version": ""
+    "lock_platforms": []
   }
 }

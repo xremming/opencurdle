@@ -741,9 +741,11 @@ contract, documented field by field below:
 - Errors still go to stderr as diagnostics, and the exit status is the same
   as without `--json`, so nothing but the JSON reaches stdout.
 
-### Stack instance fields
+### Shared fields
 
-Every output that describes a stack instance names the same things alike:
+The outputs name the same things alike, with the same meaning. Where an
+output describes a stack instance, it uses these fields, and the section of
+each output lists which of them it has:
 
 | Field | Meaning |
 |---|---|
@@ -751,6 +753,15 @@ Every output that describes a stack instance names the same things alike:
 | `env` | The ID of the instance's env. |
 | `stack` | The name of the instance's stack. |
 | `needs` | The IDs of the instances in the instance's `needs`. Env order is not included; `graph --json` has every dependency in its `edges`. |
+
+`tool`, the tool that runs the stacks, is an object with:
+
+| Field | Meaning |
+|---|---|
+| `name` | `opentofu` or `terraform`. |
+| `version` | The version constraint, or `""` without one. |
+| `plugin_cache_dir` | The absolute path of the [provider plugin cache](#provider-plugin-cache), or `""` when it is turned off. |
+| `lock_platforms` | The platforms that [`providers lock`](#providers-lock) records checksums for. |
 
 ### Output of list
 
@@ -771,7 +782,7 @@ Every output that describes a stack instance names the same things alike:
 
 | Field | Meaning |
 |---|---|
-| `id`, `env`, `stack`, `needs` | As in [Stack instance fields](#stack-instance-fields). |
+| `id`, `env`, `stack`, `needs` | As in [Shared fields](#shared-fields). |
 | `dir` | The instance's folder, relative to the working folder, so that it can be passed straight to `cd` or `tofu -chdir`. |
 | `selected` | `false` for an instance that only runs as a dependency of a selected one, through `include_with_dependents` or `--with-deps`. Without filters, every instance is selected. |
 
@@ -807,8 +818,9 @@ dependency graph:
 
 ### Output of plan
 
-`plan --summary json` prints an object with the `tool` and one entry per
-instance in `instances`, in run order:
+`plan --summary json` prints an object with the `tool`, as in [Shared
+fields](#shared-fields), and one entry per instance in `instances`, in run
+order:
 
 | Field | Meaning |
 |---|---|
@@ -824,14 +836,14 @@ instance in `instances`, in run order:
 
 ### Output of explain
 
-`explain --json` prints an object with the instance's `id` and its `settings`.
-Each setting has its `path` as a list of parts, such as `["labels", "team"]`,
-its `value` when the instance keeps one, a `definition` with the `layer`, the
-source `range` and the `expression` as written, and the `replaced`
-definitions from the highest layer down. A whole block has `"block": true`,
-and a block's definitions have its `header`, such as `backend "s3"`, which
-tells a replaced block of another type apart. A built-in default has
-`"builtin": true` instead of a layer.
+`explain --json` prints an object with the instance's `id`, as in [Shared
+fields](#shared-fields), and its `settings`. Each setting has its `path` as a
+list of parts, such as `["labels", "team"]`, its `value` when the instance
+keeps one, a `definition` with the `layer`, the source `range` and the
+`expression` as written, and the `replaced` definitions from the highest
+layer down. A whole block has `"block": true`, and a block's definitions have
+its `header`, such as `backend "s3"`, which tells a replaced block of another
+type apart. A built-in default has `"builtin": true` instead of a layer.
 
 ### Output of inspect
 
@@ -840,7 +852,7 @@ tells a replaced block of another type apart. A built-in default has
 | Field | Meaning |
 |---|---|
 | `stacks_dir` | The absolute path of the stacks folder. |
-| `tool` | `name` (`opentofu` or `terraform`), the `version` constraint, the absolute `plugin_cache_dir`, and the `lock_platforms`. |
+| `tool` | The tool, as in [Shared fields](#shared-fields). |
 | `envs` | Every env with its `id`, `name`, `description` and `after` (env IDs). |
 | `instances` | Every stack instance, in the order the stacks are declared. |
 
@@ -848,7 +860,7 @@ Each instance has:
 
 | Field | Meaning |
 |---|---|
-| `id`, `env`, `stack`, `needs` | As in [Stack instance fields](#stack-instance-fields). |
+| `id`, `env`, `stack`, `needs` | As in [Shared fields](#shared-fields). |
 | `dir` | The folder inside the stacks folder. |
 | `reads` | The instances whose outputs it reads. |
 | `parallelism`, `include_with_dependents` | The settings of the same name. |

@@ -235,7 +235,7 @@ func isAre(n int) string {
 }
 
 type planSummaryJSON struct {
-	Tool      string             `json:"tool"`
+	Tool      toolJSON           `json:"tool"`
 	Instances []planInstanceJSON `json:"instances"`
 	Totals    planTotalsJSON     `json:"totals"`
 }
@@ -283,7 +283,7 @@ func changesJSON(c runner.PlanChanges) planChangesJSON {
 }
 
 func planSummary(cfg *config.Config, results []*runner.PlanResult) planSummaryJSON {
-	out := planSummaryJSON{Tool: cfg.Tool.Name, Instances: []planInstanceJSON{}}
+	out := planSummaryJSON{Tool: toolJSONOf(cfg.Tool), Instances: []planInstanceJSON{}}
 	for _, r := range results {
 		entry := planInstanceJSON{
 			ID:        r.Instance.ID,

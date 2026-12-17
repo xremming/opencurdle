@@ -1,5 +1,10 @@
 {
-  "tool": "opentofu",
+  "tool": {
+    "name": "opentofu",
+    "version": "",
+    "plugin_cache_dir": "",
+    "lock_platforms": []
+  },
   "instances": [
     {
       "id": "global/projects",

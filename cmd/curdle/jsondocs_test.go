@@ -42,7 +42,7 @@ func jsonContract(t *testing.T, heading string) string {
 	t.Helper()
 
 	var parts []string
-	for _, h := range []string{"Stack instance fields", heading} {
+	for _, h := range []string{"Shared fields", heading} {
 		_, section, found := strings.Cut(cliSection(t, "JSON output"), "\n### "+h+"\n")
 		if !found {
 			t.Fatalf("the JSON output section has no %q heading", h)
@@ -233,7 +233,8 @@ func TestPlanSummaryFieldsAreDocumented(t *testing.T) {
 var instanceFields = []string{"id", "env", "stack", "needs"}
 
 // TestJSONOutputsDescribeInstancesAlike checks that every output that has a
-// field of a stack instance gives it the same value as inspect does.
+// field of a stack instance, or the tool, gives it the same value as inspect
+// does.
 func TestJSONOutputsDescribeInstancesAlike(t *testing.T) {
 	run := func(args ...string) any {
 		t.Helper()
@@ -248,8 +249,9 @@ func TestJSONOutputsDescribeInstancesAlike(t *testing.T) {
 		return value
 	}
 
+	inspected := run("inspect").(map[string]any)
 	want := map[string]map[string]any{}
-	for _, inst := range run("inspect").(map[string]any)["instances"].([]any) {
+	for _, inst := range inspected["instances"].([]any) {
 		inst := inst.(map[string]any)
 		want[inst["id"].(string)] = inst
 	}
@@ -266,6 +268,9 @@ func TestJSONOutputsDescribeInstancesAlike(t *testing.T) {
 	var plan any
 	if err := json.Unmarshal([]byte(summary.String()), &plan); err != nil {
 		t.Fatal(err)
+	}
+	if got := plan.(map[string]any)["tool"]; !reflect.DeepEqual(got, inspected["tool"]) {
+		t.Errorf("plan --summary json gives the tool %v, but inspect %v", got, inspected["tool"])
 	}
 
 	// Each output must have every field in instanceFields but the ones it

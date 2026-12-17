@@ -31,7 +31,7 @@ stderr 'The run failed: planning failed for dev/broken\.'
 # stderr.
 ! curdle plan --summary json
 status 1
-cmp stdout want/summary.json
+cmpenv stdout want/summary.json
 stderr 'Running "tofu plan'
 
 ! curdle plan --summary markdown
@@ -200,7 +200,12 @@ locals {
 }
 -- want/summary.json --
 {
-  "tool": "opentofu",
+  "tool": {
+    "name": "opentofu",
+    "version": "",
+    "plugin_cache_dir": "$WORK/stacks/.terraform/plugin-cache",
+    "lock_platforms": []
+  },
   "instances": [
     {
       "id": "dev/broken",

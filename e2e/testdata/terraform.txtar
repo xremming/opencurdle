@@ -16,6 +16,7 @@ stdout '"name": "terraform"'
 [terraform] stdout '^  dev/app  1 to add, 1 to destroy \(terraform_data\.old\)$'
 [terraform] curdle plan --summary json
 [terraform] stdout '"destroyed": \[\n\s+"terraform_data.old"'
+[terraform] stdout '"tool": \{\n\s+"name": "terraform",'
 
 # curdle never runs OpenTofu in place of Terraform. In an OpenTofu variant,
 # Terraform is a stub that fails.
