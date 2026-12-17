@@ -43,7 +43,7 @@ known by then:
 | `locals` | `local`, `data` |
 | `stacks_dir`, env `name` and `description`, provider `source` and `version`, secret source `command` | `local`, `data` |
 | env `after`, stack `envs` | `local`, `data`, `envs` (without `stacks`) |
-| `params` | `local`, `data`, `envs`, `env`, `stack` (without `labels`), `stacks`, `provider` |
+| `params` | `local`, `data`, `envs`, `env`, `stack` (without `labels`), `stacks`, `provider`, `required_provider` |
 | `labels` | everything `params` can use, plus `params` |
 | every other layer setting: `dir`, `needs`, `providers`, `required_providers`, `parallelism`, `include_with_dependents`, `variables`, `variable`, `backend`, `app` | everything `labels` can use, plus `stack.labels` |
 | app arguments | everything a layer setting can use, plus `needs` |

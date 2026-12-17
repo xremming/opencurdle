@@ -1,9 +1,12 @@
 // Package config loads and evaluates OpenCurdle configurations.
 //
 // A configuration is a directory of .hcl files containing these top-level
-// blocks:
+// blocks and arguments. docs/src/content/docs/reference/configuration.md
+// describes each of them in full.
 //
-//   - opentofu: the OpenTofu version constraint.
+//   - stacks_dir: the folder that stack folders are generated into.
+//   - opentofu or terraform: the tool that runs the stacks, with its version
+//     constraint, plugin_cache_dir and lock_platforms.
 //   - data "json" "<name>": a local JSON file, available as data.json.<name>.
 //   - locals: values derived from data and other locals.
 //   - defaults: the lowest layer of every stack instance.
@@ -31,9 +34,11 @@
 // attributes are the arguments of the app module, as in an OpenTofu module
 // block, so a higher layer can replace a single argument.
 //
-// Expressions can reference these names, depending on where they appear:
+// Expressions can reference these names, depending on where they appear.
+// docs/src/content/docs/reference/expressions.md lists exactly where.
 //
-//   - local, data: everywhere except in data sources.
+//   - local, data: everywhere except in data sources and the opentofu and
+//     terraform blocks.
 //   - envs.<id>: any env, with its stacks once stacks are declared.
 //   - env: the instance's env.
 //   - stack: the instance itself, including its labels outside of params and
