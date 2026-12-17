@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hashicorp/hcl/v2"
 )
 
 // fixture copies the example configuration into a temporary directory, so
@@ -784,5 +786,46 @@ func TestRunFlagsReachTheTool(t *testing.T) {
 		if !strings.Contains(string(content), want) {
 			t.Errorf("tofu calls do not contain %q:\n%s", want, content)
 		}
+	}
+}
+
+// TestJSONLeavesHTMLCharactersAlone checks that the JSON outputs, and the
+// values that explain shows as JSON, keep "<", ">" and "&" as they are.
+func TestJSONLeavesHTMLCharactersAlone(t *testing.T) {
+	dir := t.TempDir()
+	src := `env "dev" {}
+required_provider "acme" {
+  source  = "acme/acme"
+  version = "~> 1.0"
+}
+stack "app" {
+  envs = [envs.dev]
+  params {
+    rule = "a < b && b > c"
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{
+		{"inspect"},
+		{"explain", "dev/app", "params"},
+		{"explain", "--json", "dev/app", "params"},
+	} {
+		code, stdout, stderr := runCommand(t, append(args, "--dir", dir)...)
+		if code != 0 || !strings.Contains(stdout, `"a < b && b > c"`) || strings.Contains(stdout, `\u00`) {
+			t.Errorf("%q: code %d, stdout %q, stderr %q", args, code, stdout, stderr)
+		}
+	}
+
+	var stderr bytes.Buffer
+	writer := &diagnosticWriter{format: "json", stderr: &stderr}
+	if err := writer.write(hcl.Diagnostics{{Severity: hcl.DiagError, Summary: "a < b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"severity":"error","summary":"a < b"}` + "\n"; stderr.String() != want {
+		t.Errorf("JSON diagnostic = %q, want %q", stderr.String(), want)
 	}
 }

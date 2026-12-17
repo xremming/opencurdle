@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 
@@ -119,8 +120,26 @@ func graphToJSON(cfg *config.Config, g *graph.Graph, selected []string, matched 
 	return out
 }
 
+// writeJSON writes v as indented JSON. Like the generated files, it leaves
+// "<", ">" and "&" alone, since the output is read by people and searched by
+// scripts, and a version constraint such as "~> 7.22" would otherwise read
+// "~\u003e 7.22".
 func writeJSON(w io.Writer, v any) error {
 	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(v)
+}
+
+// marshalJSON is json.Marshal without the escaping that writeJSON leaves
+// out.
+func marshalJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(v); err != nil {
+		return nil, err
+	}
+
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }

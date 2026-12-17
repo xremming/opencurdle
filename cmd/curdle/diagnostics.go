@@ -41,6 +41,7 @@ func (w *diagnosticWriter) write(diags hcl.Diagnostics) error {
 		}
 	case "json":
 		encoder := json.NewEncoder(w.stderr)
+		encoder.SetEscapeHTML(false)
 		for _, diag := range diags {
 			if err := encoder.Encode(jsonDiagnostic(diag)); err != nil {
 				return err

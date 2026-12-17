@@ -160,7 +160,7 @@ func writeExplainText(w io.Writer, inst *config.Instance, settings []*config.Set
 // the instance keeps no value for it.
 func settingText(inst *config.Instance, s *config.Setting, files map[string]*hcl.File) string {
 	if value, ok := settingValue(inst, s); ok {
-		if text, err := json.Marshal(value); err == nil {
+		if text, err := marshalJSON(value); err == nil {
 			if typeString, isType := value.(typeValue); isType {
 				return string(typeString)
 			}
@@ -277,7 +277,7 @@ func writeExplainJSON(w io.Writer, inst *config.Instance, settings []*config.Set
 	for _, s := range settings {
 		entry := settingJSON{Path: s.Path, Block: s.Block, Definition: definitionJSONOf(s.Definition, files)}
 		if plain, ok := settingValue(inst, s); ok {
-			value, err := json.Marshal(plain)
+			value, err := marshalJSON(plain)
 			if err != nil {
 				return err
 			}
@@ -289,9 +289,7 @@ func writeExplainJSON(w io.Writer, inst *config.Instance, settings []*config.Set
 		out.Settings = append(out.Settings, entry)
 	}
 
-	encoder := json.NewEncoder(w)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(out)
+	return writeJSON(w, out)
 }
 
 func definitionJSONOf(def config.Definition, files map[string]*hcl.File) definitionJSON {
