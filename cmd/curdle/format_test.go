@@ -216,8 +216,8 @@ func TestRenderFailureIsABug(t *testing.T) {
 	}}}
 
 	var stdout, stderr bytes.Buffer
-	opts := &options{diagnostics: "compact", stdout: &stdout, stderr: &stderr}
-	if files, ok := renderFiles(opts, cfg); ok {
+	c := &cli{diagnostics: "compact", stdout: &stdout, stderr: &stderr}
+	if files, ok := renderFiles(c, cfg); ok {
 		t.Fatalf("renderFiles succeeded with %d files", len(files))
 	}
 

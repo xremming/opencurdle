@@ -30,43 +30,41 @@ func consoleArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func console(opts *options) int {
-	cfg, loader, _ := loadWithSource(opts)
+// console evaluates expressions in the context of the instance id, or of the
+// global names when id is empty.
+func console(c *cli, id string) int {
+	cfg, loader, _ := loadWithSource(c)
 	if cfg == nil {
 		return 1
 	}
 
-	var id string
-	if len(opts.filters) == 1 {
-		id = opts.filters[0]
-	}
 	evaluator, ok := cfg.Console(id)
 	if !ok {
-		fmt.Fprintf(opts.stderr, "No stack instance %q exists. Run \"curdle list\" to see the stack instances.\n", id)
+		fmt.Fprintf(c.stderr, "No stack instance %q exists. Run \"curdle list\" to see the stack instances.\n", id)
 		return 1
 	}
 
 	// The source snippets of diagnostics come from the configuration's files
 	// and from the line being evaluated.
 	var input []byte
-	writer := opts.diagnosticWriter(func() map[string]*hcl.File {
+	writer := c.diagnosticWriter(func() map[string]*hcl.File {
 		files := maps.Clone(loader.Files())
 		files[config.ConsoleFilename] = &hcl.File{Bytes: input}
 		return files
 	})
 
-	interactive := isTerminal(opts.stdin)
-	reader := bufio.NewReader(opts.stdin)
+	interactive := isTerminal(c.stdin)
+	reader := bufio.NewReader(c.stdin)
 	failed := false
 	for {
 		// The prompt goes to standard error, so that standard output only
 		// holds results.
 		if interactive {
-			fmt.Fprint(opts.stderr, "> ")
+			fmt.Fprint(c.stderr, "> ")
 		}
 		line, readErr := reader.ReadString('\n')
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			fmt.Fprintf(opts.stderr, "Failed to read the expressions: %s.\n", readErr)
+			fmt.Fprintf(c.stderr, "Failed to read the expressions: %s.\n", readErr)
 			return 1
 		}
 
@@ -78,18 +76,18 @@ func console(opts *options) int {
 		if text != "" {
 			result, diags := evaluateLine(evaluator, input)
 			if err := writer.write(diags); err != nil {
-				fmt.Fprintf(opts.stderr, "Failed to write diagnostics: %s.\n", err)
+				fmt.Fprintf(c.stderr, "Failed to write diagnostics: %s.\n", err)
 			}
 			if diags.HasErrors() {
 				failed = true
 			} else {
-				fmt.Fprintln(opts.stdout, result)
+				fmt.Fprintln(c.stdout, result)
 			}
 		}
 
 		if errors.Is(readErr, io.EOF) {
 			if interactive {
-				fmt.Fprintln(opts.stderr)
+				fmt.Fprintln(c.stderr)
 			}
 			break
 		}

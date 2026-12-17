@@ -103,7 +103,7 @@ func main() {
 // tofu, 2 is left to "plan --detailed-exitcode", where it means changes, so
 // that a CI script never mistakes a usage error for a plan with changes.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	root := newRootCommand(stdin)
+	root := newRootCommand(&cli{diagnostics: "text", stdin: stdin, stdout: stdout, stderr: stderr})
 	root.SetArgs(args)
 	root.SetIn(stdin)
 	root.SetOut(stdout)
@@ -122,9 +122,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func newRootCommand(stdin io.Reader) *cobra.Command {
-	var dir string
-
+// newRootCommand builds the command line. Every command binds its flags to
+// typed fields, and c to the flags they all share.
+func newRootCommand(c *cli) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "curdle",
 		Short: "Generate and run OpenTofu stacks from an HCL configuration",
@@ -138,117 +138,145 @@ func newRootCommand(stdin io.Reader) *cobra.Command {
 		SilenceUsage:  true,
 	}
 	root.SetVersionTemplate("curdle {{.Version}}\n")
-	root.PersistentFlags().StringVarP(&dir, "dir", "d", "", "load the configuration in `DIR` instead of searching for it")
+	root.PersistentFlags().StringVarP(&c.dir, "dir", "d", "", "load the configuration in `DIR` instead of searching for it")
 	_ = root.MarkPersistentFlagDirname("dir")
 
-	// newOptions builds a command's options from its flags and arguments.
-	// Flags a command does not define read as false.
-	newOptions := func(cmd *cobra.Command, args []string) *options {
-		withDeps, _ := cmd.Flags().GetBool("with-deps")
-		autoApprove, _ := cmd.Flags().GetBool("auto-approve")
-		check, _ := cmd.Flags().GetBool("check")
-		jsonOutput, _ := cmd.Flags().GetBool("json")
-		summary, _ := cmd.Flags().GetString("summary")
-		failOnDestroy, _ := cmd.Flags().GetBool("fail-on-destroy")
-		detailedExitcode, _ := cmd.Flags().GetBool("detailed-exitcode")
-		// Only init has --backend, so a command without it keeps the backend.
-		backend, err := cmd.Flags().GetBool("backend")
-		noBackend := err == nil && !backend
-		upgrade, _ := cmd.Flags().GetBool("upgrade")
-		reconfigure, _ := cmd.Flags().GetBool("reconfigure")
-		migrateState, _ := cmd.Flags().GetBool("migrate-state")
-		forceCopy, _ := cmd.Flags().GetBool("force-copy")
-		lockfile, _ := cmd.Flags().GetString("lockfile")
-		platforms, _ := cmd.Flags().GetStringSlice("platform")
-		lockTimeout, _ := cmd.Flags().GetString("lock-timeout")
-		force, _ := cmd.Flags().GetBool("force")
-		diagnostics, _ := cmd.Flags().GetString("diagnostics")
-		// An --exclude value is the same filter as one starting with "!",
-		// for shells where "!" needs quoting.
-		excludes, _ := cmd.Flags().GetStringSlice("exclude")
-		filters := slices.Clone(args)
-		for _, e := range excludes {
-			filters = append(filters, "!"+e)
-		}
-		return &options{
-			dir:         dir,
-			diagnostics: diagnostics,
-			withDeps:    withDeps,
-			autoApprove: autoApprove,
-			check:       check,
-			json:        jsonOutput,
+	// A command without Run is a help topic: "curdle help filters" shows
+	// it, and the root help lists it apart from the commands.
+	root.AddCommand(&cobra.Command{
+		Use:   "filters",
+		Short: "How filters select stack instances",
+		Long:  filtersTopic,
+	})
 
-			summary:          summary,
-			failOnDestroy:    failOnDestroy,
-			detailedExitcode: detailedExitcode,
-			noBackend:        noBackend,
-			upgrade:          upgrade,
-			reconfigure:      reconfigure,
-			migrateState:     migrateState,
-			forceCopy:        forceCopy,
-			lockfile:         lockfile,
-			platforms:        platforms,
-			lockTimeout:      lockTimeout,
-			force:            force,
-			filters:          filters,
-			stdin:            stdin,
-			stdout:           cmd.OutOrStdout(),
-			stderr:           cmd.ErrOrStderr(),
-		}
+	root.AddCommand(
+		plainCommand("generate",
+			"Write the generated files of every stack instance",
+			"Write the generated files of every stack instance into the stacks folder.\nFiles whose content did not change are left untouched.",
+			func() error { return exitCode(generate(c)) }),
+		newValidateCommand(c),
+		newFormatCommand(c),
+		plainCommand("check",
+			"Check that the generated files are up to date",
+			"Compare the generated files with the stacks folder without writing anything,\nand exit with status 1 if any file differs or a folder matches no stack\ninstance.",
+			func() error { return exitCode(check(c)) }),
+		newGraphCommand(c),
+		newListCommand(c),
+		newInitCommand(c),
+		newPlanCommand(c),
+		newApplyCommand(c),
+		newForceUnlockCommand(c),
+		newProvidersCommand(c),
+		newExplainCommand(c),
+		newConsoleCommand(c),
+		plainCommand("inspect",
+			"Print the evaluated stack instances as JSON",
+			"Print the evaluated configuration and its stack instances as JSON.",
+			func() error { return exitCode(inspect(c)) }),
+	)
+
+	return root
+}
+
+// plainCommand returns a command that takes no arguments.
+func plainCommand(use, short, long string, run func() error) *cobra.Command {
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Long:  long,
+		Args:  noArgs,
+		RunE:  func(*cobra.Command, []string) error { return run() },
 	}
+}
 
-	plain := func(use, short, long string, run func(*options) int) *cobra.Command {
-		return &cobra.Command{
-			Use:   use,
-			Short: short,
-			Long:  long,
-			Args:  noArgs,
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return exitCode(run(newOptions(cmd, args)))
-			},
-		}
-	}
-
-	selecting := func(use, short, long string, run func(*options) int) *cobra.Command {
-		cmd := plain(use+" [filters]", short, long, run)
-		cmd.Args = cobra.ArbitraryArgs
-		cmd.ValidArgsFunction = completeFilters(&dir)
-		cmd.Flags().Bool("with-deps", false, "also select every dependency of the selected instances")
-		cmd.Flags().StringSliceP("exclude", "x", nil, "exclude the instances that `FILTER` matches, as \"!FILTER\" does; repeat it or separate filters with commas")
-		_ = cmd.RegisterFlagCompletionFunc("exclude", completeFilters(&dir))
-		cmd.RunE = func(cmd *cobra.Command, args []string) error {
-			excludes, _ := cmd.Flags().GetStringSlice("exclude")
-			for _, e := range excludes {
-				if strings.HasPrefix(e, "!") {
-					return fmt.Errorf("--exclude takes a filter without \"!\", such as %q, but got %q", strings.TrimLeft(e, "!"), e)
-				}
+// selectingCommand returns a command that selects stack instances with
+// filters and --exclude, and --with-deps, all of which it stores in sel
+// before calling run.
+func selectingCommand(c *cli, sel *selection, use, short, long string, run func() error) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               use + " [filters]",
+		Short:             short,
+		Long:              long,
+		Args:              cobra.ArbitraryArgs,
+		ValidArgsFunction: completeFilters(&c.dir),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if err := sel.set(args); err != nil {
+				return err
 			}
-			return exitCode(run(newOptions(cmd, args)))
-		}
-		return cmd
+			return run()
+		},
 	}
+	cmd.Flags().BoolVar(&sel.withDeps, "with-deps", false, "also select every dependency of the selected instances")
+	cmd.Flags().StringSliceVarP(&sel.excludes, "exclude", "x", nil, "exclude the instances that `FILTER` matches, as \"!FILTER\" does; repeat it or separate filters with commas")
+	_ = cmd.RegisterFlagCompletionFunc("exclude", completeFilters(&c.dir))
 
-	apply := selecting("apply",
-		`Run "init" and "apply" for the selected stack instances`,
-		`Run "init" and "apply" for the selected stack instances, in dependency
-order. OpenTofu or Terraform asks for approval in every stack unless
---auto-approve is given.
-`+runHelp,
-		runAction(runner.Apply))
-	apply.Flags().Bool("auto-approve", false, "apply without asking for approval in every stack")
-	withLockTimeout(apply)
+	return cmd
+}
 
-	format := plain("fmt",
+func newValidateCommand(c *cli) *cobra.Command {
+	cmd := plainCommand("validate",
+		"Check the configuration for errors",
+		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
+		func() error {
+			if err := checkDiagnostics(c.diagnostics); err != nil {
+				return err
+			}
+			return exitCode(validate(c))
+		})
+	addDiagnosticsFlag(cmd, c)
+
+	return cmd
+}
+
+func newFormatCommand(c *cli) *cobra.Command {
+	var checkOnly bool
+	cmd := plainCommand("fmt",
 		"Format the configuration files",
 		`Rewrite the .hcl files of the configuration in the canonical HCL style, the
 style "tofu fmt" uses for .tf files. Files with syntax errors are left alone.
 With --check, nothing is written: the files that are not formatted are
 printed with a diff, and the exit status is 1 if there are any.`,
-		formatCommand)
-	format.Flags().Bool("check", false, "report unformatted files instead of rewriting them")
-	withDiagnostics(format)
+		func() error {
+			if err := checkDiagnostics(c.diagnostics); err != nil {
+				return err
+			}
+			return exitCode(formatCommand(c, checkOnly))
+		})
+	cmd.Flags().BoolVar(&checkOnly, "check", false, "report unformatted files instead of rewriting them")
+	addDiagnosticsFlag(cmd, c)
 
-	initCmd := selecting("init",
+	return cmd
+}
+
+func newGraphCommand(c *cli) *cobra.Command {
+	var sel selection
+	var jsonOutput bool
+	cmd := selectingCommand(c, &sel, "graph",
+		"Print the dependencies between stack instances as DOT",
+		"Print the dependencies between stack instances in Graphviz's DOT language.\nWith filters, the selected instances are highlighted. With --json, the graph\nis printed as nodes and edges instead.\n"+filtersHelp,
+		func() error { return exitCode(graphCommand(c, &sel, jsonOutput)) })
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the graph as JSON nodes and edges")
+
+	return cmd
+}
+
+func newListCommand(c *cli) *cobra.Command {
+	var sel selection
+	var jsonOutput bool
+	cmd := selectingCommand(c, &sel, "list",
+		"Print the selected stack instances in run order",
+		"Print the selected stack instances in the order they run, one per line. With\n--json, every instance is printed with its env, stack, folder and needs.\n"+filtersHelp,
+		func() error { return exitCode(list(c, &sel, jsonOutput)) })
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the instances as JSON")
+
+	return cmd
+}
+
+func newInitCommand(c *cli) *cobra.Command {
+	var sel selection
+	var ropts runner.Options
+	var backend bool
+	cmd := selectingCommand(c, &sel, "init",
 		`Run "init" for the selected stack instances`,
 		`Run "init" for the selected stack instances, in dependency order.
 
@@ -263,17 +291,30 @@ needs --reconfigure to start afresh in the new backend, or --migrate-state
 to copy the existing state into it. With --migrate-state, OpenTofu or
 Terraform asks in every stack before copying, unless --force-copy is given.
 `+runHelp,
-		runAction(runner.Init))
-	initCmd.Flags().Bool("backend", true, "configure the state backend; --backend=false only installs providers and modules, and reads no secrets")
-	initCmd.Flags().Bool("upgrade", false, "upgrade providers and modules within their version constraints, updating .terraform.lock.hcl")
-	initCmd.Flags().Bool("reconfigure", false, "configure the backend afresh, ignoring the saved backend configuration and any existing state")
-	initCmd.Flags().Bool("migrate-state", false, "copy the existing state into a changed backend, asking in every stack first")
-	initCmd.Flags().Bool("force-copy", false, "copy the existing state into a changed backend without asking; implies --migrate-state")
-	initCmd.Flags().String("lockfile", "", "set the lock file `MODE`; readonly fails instead of changing .terraform.lock.hcl")
-	_ = initCmd.RegisterFlagCompletionFunc("lockfile", cobra.FixedCompletions([]string{"readonly"}, cobra.ShellCompDirectiveNoFileComp))
-	initCmd.PreRunE = checkInitFlags
+		func() error {
+			ropts.NoBackend = !backend
+			if err := checkInitFlags(ropts); err != nil {
+				return err
+			}
+			return exitCode(runSelected(c, &sel, runner.Init, ropts, planOptions{}))
+		})
+	flags := cmd.Flags()
+	flags.BoolVar(&backend, "backend", true, "configure the state backend; --backend=false only installs providers and modules, and reads no secrets")
+	flags.BoolVar(&ropts.Upgrade, "upgrade", false, "upgrade providers and modules within their version constraints, updating .terraform.lock.hcl")
+	flags.BoolVar(&ropts.Reconfigure, "reconfigure", false, "configure the backend afresh, ignoring the saved backend configuration and any existing state")
+	flags.BoolVar(&ropts.MigrateState, "migrate-state", false, "copy the existing state into a changed backend, asking in every stack first")
+	flags.BoolVar(&ropts.ForceCopy, "force-copy", false, "copy the existing state into a changed backend without asking; implies --migrate-state")
+	flags.StringVar(&ropts.Lockfile, "lockfile", "", "set the lock file `MODE`; readonly fails instead of changing .terraform.lock.hcl")
+	_ = cmd.RegisterFlagCompletionFunc("lockfile", cobra.FixedCompletions([]string{"readonly"}, cobra.ShellCompDirectiveNoFileComp))
 
-	planCmd := selecting("plan",
+	return cmd
+}
+
+func newPlanCommand(c *cli) *cobra.Command {
+	var sel selection
+	var ropts runner.Options
+	var plan planOptions
+	cmd := selectingCommand(c, &sel, "plan",
 		`Run "init" and "plan" for the selected stack instances`,
 		`Run "init" and "plan" for the selected stack instances, in dependency
 order, and summarize the plans: what each stack changes, which resources are
@@ -285,77 +326,51 @@ after a stack fails, so that the summary covers every stack.
 With --summary json or markdown, the summary is the only output on stdout,
 and the output of the run goes to stderr.
 `+runHelp,
-		runAction(runner.Plan))
-	planCmd.Flags().String("summary", "text", "print the summary as `FORMAT`: text, json or markdown (for a pull request comment)")
-	_ = planCmd.RegisterFlagCompletionFunc("summary", cobra.FixedCompletions(summaryFormats, cobra.ShellCompDirectiveNoFileComp))
-	planCmd.Flags().Bool("fail-on-destroy", false, "exit with status 1 when a plan destroys or replaces a resource")
-	planCmd.Flags().Bool("detailed-exitcode", false, "exit with status 2 when every plan succeeded and any of them has changes")
-	withLockTimeout(planCmd)
-	checkLockTimeout := planCmd.PreRunE
-	planCmd.PreRunE = func(cmd *cobra.Command, args []string) error {
-		format, _ := cmd.Flags().GetString("summary")
-		if !slices.Contains(summaryFormats, format) {
-			return fmt.Errorf("--summary must be one of %s, but got %q", strings.Join(summaryFormats, ", "), format)
-		}
-		return checkLockTimeout(cmd, args)
-	}
+		func() error {
+			if !slices.Contains(summaryFormats, plan.summary) {
+				return fmt.Errorf("--summary must be one of %s, but got %q", strings.Join(summaryFormats, ", "), plan.summary)
+			}
+			if err := checkLockTimeout(ropts.LockTimeout); err != nil {
+				return err
+			}
+			return exitCode(runSelected(c, &sel, runner.Plan, ropts, plan))
+		})
+	cmd.Flags().StringVar(&plan.summary, "summary", "text", "print the summary as `FORMAT`: text, json or markdown (for a pull request comment)")
+	_ = cmd.RegisterFlagCompletionFunc("summary", cobra.FixedCompletions(summaryFormats, cobra.ShellCompDirectiveNoFileComp))
+	cmd.Flags().BoolVar(&plan.failOnDestroy, "fail-on-destroy", false, "exit with status 1 when a plan destroys or replaces a resource")
+	cmd.Flags().BoolVar(&plan.detailedExitcode, "detailed-exitcode", false, "exit with status 2 when every plan succeeded and any of them has changes")
+	addLockTimeoutFlag(cmd, &ropts.LockTimeout)
 
-	explainCmd := plain("explain <instance> [path]",
-		"Show where each setting of a stack instance comes from",
-		`Print every setting of one stack instance with its value, the layer that set
-it and the lower layers it replaced. Settings in blocks such as labels or
-variables are listed one per argument, so that a partial override is visible.
-A path such as "labels.team" or "variable.region.value" limits the output to
-that setting or block. Values from secrets are shown as references, and a
-setting whose value the instance does not keep, such as a variable's type, is
-shown as written.`,
-		explain)
-	explainCmd.Args = explainArgs
-	explainCmd.Flags().Bool("json", false, "print the settings as JSON")
-	explainCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		if len(args) > 0 {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		return completeFilters(&dir)(cmd, args, toComplete)
-	}
+	return cmd
+}
 
-	graphCmd := selecting("graph",
-		"Print the dependencies between stack instances as DOT",
-		"Print the dependencies between stack instances in Graphviz's DOT language.\nWith filters, the selected instances are highlighted. With --json, the graph\nis printed as nodes and edges instead.\n"+filtersHelp,
-		graphCommand)
-	graphCmd.Flags().Bool("json", false, "print the graph as JSON nodes and edges")
+func newApplyCommand(c *cli) *cobra.Command {
+	var sel selection
+	var ropts runner.Options
+	cmd := selectingCommand(c, &sel, "apply",
+		`Run "init" and "apply" for the selected stack instances`,
+		`Run "init" and "apply" for the selected stack instances, in dependency
+order. OpenTofu or Terraform asks for approval in every stack unless
+--auto-approve is given.
+`+runHelp,
+		func() error {
+			if err := checkLockTimeout(ropts.LockTimeout); err != nil {
+				return err
+			}
+			return exitCode(runSelected(c, &sel, runner.Apply, ropts, planOptions{}))
+		})
+	cmd.Flags().BoolVar(&ropts.AutoApprove, "auto-approve", false, "apply without asking for approval in every stack")
+	addLockTimeoutFlag(cmd, &ropts.LockTimeout)
 
-	listCmd := selecting("list",
-		"Print the selected stack instances in run order",
-		"Print the selected stack instances in the order they run, one per line. With\n--json, every instance is printed with its env, stack, folder and needs.\n"+filtersHelp,
-		list)
-	listCmd.Flags().Bool("json", false, "print the instances as JSON")
+	return cmd
+}
 
-	consoleCmd := plain("console [instance]",
-		"Evaluate expressions in the context of a stack instance",
-		`Read expressions from standard input, one per line, and print the value of
-each as HCL, the way "tofu console" does. With a stack instance, expressions
-see what the instance's own configuration sees: env, stack, stacks, params,
-needs, secret and the global names. Without one, they see the global names
-only: local, data, envs, provider, required_provider and secret_source.
-
-Secrets and outputs of needed stacks are shown as the references they stand
-for, such as "${secret.token}": no secret source runs and no state is read.
-The exit status is 1 if any expression failed.
-
-  echo 'params.domain' | curdle console prod/api`,
-		console)
-	consoleCmd.Args = consoleArgs
-	consoleCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		if len(args) > 0 {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		return completeFilters(&dir)(cmd, args, toComplete)
-	}
-
-	forceUnlockCmd := plain("force-unlock <instance> <lock-id>",
-		"Release a state lock of a stack instance",
-		`Release the state lock with the given ID of one stack instance, such as one
+func newForceUnlockCommand(c *cli) *cobra.Command {
+	var ropts runner.Options
+	cmd := &cobra.Command{
+		Use:   "force-unlock <instance> <lock-id>",
+		Short: "Release a state lock of a stack instance",
+		Long: `Release the state lock with the given ID of one stack instance, such as one
 left behind by a run that was killed or lost its connection. The lock ID is
 in the error of the run that met the lock. OpenTofu or Terraform asks before
 releasing it unless --force is given.
@@ -364,17 +379,20 @@ releasing it unless --force is given.
 "curdle init" passes, since backend credentials can come from secrets. The
 stack's files are left as they are, so that the lock is released in the
 backend of the stack's last run.`,
-		forceUnlock)
-	forceUnlockCmd.Args = forceUnlockArgs
-	forceUnlockCmd.Flags().Bool("force", false, "release the lock without asking")
-	forceUnlockCmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		if len(args) > 0 {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		return completeFilters(&dir)(cmd, args, toComplete)
+		Args:              forceUnlockArgs,
+		ValidArgsFunction: completeFirstArg(completeFilters(&c.dir)),
+		RunE: func(_ *cobra.Command, args []string) error {
+			ropts.LockID = args[1]
+			return exitCode(forceUnlock(c, args[0], ropts))
+		},
 	}
+	cmd.Flags().BoolVar(&ropts.Force, "force", false, "release the lock without asking")
 
-	providersCmd := &cobra.Command{
+	return cmd
+}
+
+func newProvidersCommand(c *cli) *cobra.Command {
+	cmd := &cobra.Command{
 		Use:   "providers",
 		Short: "Manage the providers of the stack instances",
 		// Cobra checks no arguments of a command that cannot run, so an
@@ -387,7 +405,10 @@ backend of the stack's last run.`,
 			return cmd.Help()
 		},
 	}
-	lockCmd := selecting("lock",
+
+	var sel selection
+	var ropts runner.Options
+	lockCmd := selectingCommand(c, &sel, "lock",
 		"Record provider checksums for every platform in the lock files",
 		`Run "providers lock" for the selected stack instances, so that each stack's
 .terraform.lock.hcl holds the checksums of its providers for every platform
@@ -399,68 +420,84 @@ OpenTofu and Terraform lock providers only once modules are installed, so
 "init -backend=false" runs first in each stack. Neither reads any secret.
 The generated files of the selected instances are updated first.
 `+filtersHelp,
-		runAction(runner.ProvidersLock))
-	lockCmd.Flags().StringSlice("platform", nil, "record checksums for `PLATFORM`, such as linux_amd64; repeat it or separate platforms with commas")
-	providersCmd.AddCommand(lockCmd)
+		func() error { return exitCode(runSelected(c, &sel, runner.ProvidersLock, ropts, planOptions{})) })
+	lockCmd.Flags().StringSliceVar(&ropts.Platforms, "platform", nil, "record checksums for `PLATFORM`, such as linux_amd64; repeat it or separate platforms with commas")
+	cmd.AddCommand(lockCmd)
 
-	validateCmd := plain("validate",
-		"Check the configuration for errors",
-		"Load the configuration, build the dependency graph and generate every stack\ninstance in memory, without writing anything. Exits with status 1 if the\nconfiguration has errors. With --diagnostics, errors are printed in a format\nthat editors and CI systems read.",
-		validate)
-	withDiagnostics(validateCmd)
-
-	// A command without Run is a help topic: "curdle help filters" shows
-	// it, and the root help lists it apart from the commands.
-	root.AddCommand(&cobra.Command{
-		Use:   "filters",
-		Short: "How filters select stack instances",
-		Long:  filtersTopic,
-	})
-
-	root.AddCommand(
-		plain("generate",
-			"Write the generated files of every stack instance",
-			"Write the generated files of every stack instance into the stacks folder.\nFiles whose content did not change are left untouched.",
-			generate),
-		validateCmd,
-		format,
-		plain("check",
-			"Check that the generated files are up to date",
-			"Compare the generated files with the stacks folder without writing anything,\nand exit with status 1 if any file differs or a folder matches no stack\ninstance.",
-			check),
-		graphCmd,
-		listCmd,
-		initCmd,
-		planCmd,
-		apply,
-		forceUnlockCmd,
-		providersCmd,
-		explainCmd,
-		consoleCmd,
-		plain("inspect",
-			"Print the evaluated stack instances as JSON",
-			"Print the evaluated configuration and its stack instances as JSON.",
-			inspect),
-	)
-
-	return root
+	return cmd
 }
 
-// withLockTimeout adds the --lock-timeout flag to cmd, and checks that it is
-// a duration as the tools read it.
-func withLockTimeout(cmd *cobra.Command) {
-	cmd.Flags().String("lock-timeout", "", "wait up to `DURATION`, such as 5m, for a state lock held by another run, instead of failing at once")
-	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
-		value, _ := cmd.Flags().GetString("lock-timeout")
-		if value == "" {
-			return nil
-		}
-		// Both tools read the flag with Go's duration syntax.
-		if d, err := time.ParseDuration(value); err != nil || d < 0 {
-			return fmt.Errorf("--lock-timeout must be a duration such as 30s or 5m, but got %q", value)
-		}
+func newExplainCommand(c *cli) *cobra.Command {
+	var jsonOutput bool
+	cmd := &cobra.Command{
+		Use:   "explain <instance> [path]",
+		Short: "Show where each setting of a stack instance comes from",
+		Long: `Print every setting of one stack instance with its value, the layer that set
+it and the lower layers it replaced. Settings in blocks such as labels or
+variables are listed one per argument, so that a partial override is visible.
+A path such as "labels.team" or "variable.region.value" limits the output to
+that setting or block. Values from secrets are shown as references, and a
+setting whose value the instance does not keep, such as a variable's type, is
+shown as written.`,
+		Args:              explainArgs,
+		ValidArgsFunction: completeFirstArg(completeFilters(&c.dir)),
+		RunE: func(_ *cobra.Command, args []string) error {
+			var path []string
+			if len(args) == 2 {
+				path = strings.Split(args[1], ".")
+			}
+			return exitCode(explain(c, args[0], path, jsonOutput))
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the settings as JSON")
+
+	return cmd
+}
+
+func newConsoleCommand(c *cli) *cobra.Command {
+	return &cobra.Command{
+		Use:   "console [instance]",
+		Short: "Evaluate expressions in the context of a stack instance",
+		Long: `Read expressions from standard input, one per line, and print the value of
+each as HCL, the way "tofu console" does. With a stack instance, expressions
+see what the instance's own configuration sees: env, stack, stacks, params,
+needs, secret and the global names. Without one, they see the global names
+only: local, data, envs, provider, required_provider and secret_source.
+
+Secrets and outputs of needed stacks are shown as the references they stand
+for, such as "${secret.token}": no secret source runs and no state is read.
+The exit status is 1 if any expression failed.
+
+  echo 'params.domain' | curdle console prod/api`,
+		Args:              consoleArgs,
+		ValidArgsFunction: completeFirstArg(completeFilters(&c.dir)),
+		RunE: func(_ *cobra.Command, args []string) error {
+			var id string
+			if len(args) == 1 {
+				id = args[0]
+			}
+			return exitCode(console(c, id))
+		},
+	}
+}
+
+// addLockTimeoutFlag adds the --lock-timeout flag to cmd, bound to value.
+func addLockTimeoutFlag(cmd *cobra.Command, value *string) {
+	cmd.Flags().StringVar(value, "lock-timeout", "", "wait up to `DURATION`, such as 5m, for a state lock held by another run, instead of failing at once")
+}
+
+// checkLockTimeout checks that the value of --lock-timeout is a duration as
+// the tools read it.
+func checkLockTimeout(value string) error {
+	if value == "" {
 		return nil
 	}
+	// Both tools read the flag with Go's duration syntax.
+	if d, err := time.ParseDuration(value); err != nil || d < 0 {
+		return fmt.Errorf("--lock-timeout must be a duration such as 30s or 5m, but got %q", value)
+	}
+
+	return nil
 }
 
 // forceUnlockArgs requires a stack instance and a lock ID.
@@ -474,19 +511,25 @@ func forceUnlockArgs(cmd *cobra.Command, args []string) error {
 
 // checkInitFlags rejects combinations of init's flags that OpenTofu and
 // Terraform refuse, before any stack runs.
-func checkInitFlags(cmd *cobra.Command, _ []string) error {
-	flags := cmd.Flags()
-	if mode, _ := flags.GetString("lockfile"); mode != "" && mode != "readonly" {
-		return fmt.Errorf("--lockfile must be readonly, but got %q", mode)
+func checkInitFlags(ropts runner.Options) error {
+	if ropts.Lockfile != "" && ropts.Lockfile != "readonly" {
+		return fmt.Errorf("--lockfile must be readonly, but got %q", ropts.Lockfile)
 	}
 
 	var backendFlags []string
-	for _, name := range []string{"reconfigure", "migrate-state", "force-copy"} {
-		if set, _ := flags.GetBool(name); set {
-			backendFlags = append(backendFlags, "--"+name)
+	for _, flag := range []struct {
+		name string
+		set  bool
+	}{
+		{"--reconfigure", ropts.Reconfigure},
+		{"--migrate-state", ropts.MigrateState},
+		{"--force-copy", ropts.ForceCopy},
+	} {
+		if flag.set {
+			backendFlags = append(backendFlags, flag.name)
 		}
 	}
-	if backend, _ := flags.GetBool("backend"); !backend && len(backendFlags) > 0 {
+	if ropts.NoBackend && len(backendFlags) > 0 {
 		return fmt.Errorf("%s configures the backend, which --backend=false leaves alone", backendFlags[0])
 	}
 	if len(backendFlags) > 1 && backendFlags[0] == "--reconfigure" {
@@ -496,20 +539,23 @@ func checkInitFlags(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// withDiagnostics adds the --diagnostics flag to cmd. Only validate and fmt
-// have it: they are what editors and CI run to report configuration errors,
-// and on other commands only part of the output would change.
-func withDiagnostics(cmd *cobra.Command) {
-	cmd.Flags().String("diagnostics", "text",
+// addDiagnosticsFlag adds the --diagnostics flag to cmd, bound to
+// c.diagnostics. Only validate and fmt have it: they are what editors and CI
+// run to report configuration errors, and on other commands only part of the
+// output would change.
+func addDiagnosticsFlag(cmd *cobra.Command, c *cli) {
+	cmd.Flags().StringVar(&c.diagnostics, "diagnostics", "text",
 		"print configuration errors as `FORMAT`: text, compact (file:line:column: message), json (one object per line) or github (workflow annotations)")
 	_ = cmd.RegisterFlagCompletionFunc("diagnostics", cobra.FixedCompletions(diagnosticFormats, cobra.ShellCompDirectiveNoFileComp))
-	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
-		format, _ := cmd.Flags().GetString("diagnostics")
-		if !slices.Contains(diagnosticFormats, format) {
-			return fmt.Errorf("--diagnostics must be one of %s, but got %q", strings.Join(diagnosticFormats, ", "), format)
-		}
-		return nil
+}
+
+// checkDiagnostics checks the value of --diagnostics.
+func checkDiagnostics(format string) error {
+	if !slices.Contains(diagnosticFormats, format) {
+		return fmt.Errorf("--diagnostics must be one of %s, but got %q", strings.Join(diagnosticFormats, ", "), format)
 	}
+
+	return nil
 }
 
 // noArgs rejects arguments with a clearer message than cobra.NoArgs, which
@@ -520,6 +566,17 @@ func noArgs(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// completeFirstArg completes the first argument with complete, and nothing
+// after it.
+func completeFirstArg(complete cobra.CompletionFunc) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return complete(cmd, args, toComplete)
+	}
 }
 
 // completeFilters completes filters from the configuration that the other

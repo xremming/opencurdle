@@ -29,39 +29,40 @@ func explainArgs(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func explain(opts *options) int {
-	cfg, loader, _ := loadWithSource(opts)
+// explain prints the settings of the instance id. path holds the keys of
+// the path argument, or is nil without one.
+func explain(c *cli, id string, path []string, jsonOutput bool) int {
+	cfg, loader, _ := loadWithSource(c)
 	if cfg == nil {
 		return 1
 	}
 
-	inst := findInstance(cfg, opts.filters[0], opts.stderr)
+	inst := findInstance(cfg, id, c.stderr)
 	if inst == nil {
 		return 1
 	}
 
 	settings := inst.Settings
-	if len(opts.filters) == 2 {
-		want := strings.Split(opts.filters[1], ".")
+	if path != nil {
 		settings = slices.DeleteFunc(slices.Clone(settings), func(s *config.Setting) bool {
 			keys := pathKeys(s.Path)
-			return len(keys) < len(want) || !slices.Equal(keys[:len(want)], want)
+			return len(keys) < len(path) || !slices.Equal(keys[:len(path)], path)
 		})
 		if len(settings) == 0 {
-			fmt.Fprintf(opts.stderr, "The stack instance %s has no setting %q.\n", inst.ID, opts.filters[1])
+			fmt.Fprintf(c.stderr, "The stack instance %s has no setting %q.\n", inst.ID, strings.Join(path, "."))
 			return 1
 		}
 	}
 
 	files := loader.Files()
 	var err error
-	if opts.json {
-		err = writeExplainJSON(opts.stdout, inst, settings, files)
+	if jsonOutput {
+		err = writeExplainJSON(c.stdout, inst, settings, files)
 	} else {
-		err = writeExplainText(opts.stdout, inst, settings, files)
+		err = writeExplainText(c.stdout, inst, settings, files)
 	}
 	if err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to write the settings: %s.\n", err)
+		fmt.Fprintf(c.stderr, "Failed to write the settings: %s.\n", err)
 		return 1
 	}
 

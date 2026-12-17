@@ -705,3 +705,36 @@ stack "api" { envs = [envs.dev, envs.prod] }
 		}
 	})
 }
+
+// TestRunFlagsReachTheTool checks that the flags of the commands that run
+// the tool reach it.
+func TestRunFlagsReachTheTool(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte("env \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := fakeTool(t, "{}")
+
+	for _, args := range [][]string{
+		{"init", "--backend=false", "--upgrade"},
+		{"apply", "--auto-approve", "--lock-timeout=5m"},
+		{"plan", "--lock-timeout=1m"},
+	} {
+		if code, _, stderr := runCommand(t, append(args, "--dir", dir)...); code != 0 {
+			t.Fatalf("%q: code %d, stderr %q", args, code, stderr)
+		}
+	}
+	content, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"app init -input=false -backend=false -upgrade\n",
+		"app apply -input=false -auto-approve -lock-timeout=5m\n",
+		"app plan -input=false -lock-timeout=1m -out=",
+	} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("tofu calls do not contain %q:\n%s", want, content)
+		}
+	}
+}

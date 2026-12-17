@@ -22,65 +22,79 @@ import (
 	"github.com/xremming/opencurdle/internal/textdiff"
 )
 
-// options holds the parsed arguments of a command.
-type options struct {
-	dir         string
+// cli holds what every command shares: the configuration folder, the format
+// of diagnostics and the standard streams.
+type cli struct {
+	// dir is the --dir flag.
+	dir string
+
+	// diagnostics is the format of the --diagnostics flag. Only validate and
+	// fmt have it; the other commands keep the text format.
 	diagnostics string
-	withDeps    bool
-	autoApprove bool
-	check       bool
-	json        bool
-	filters     []string
-
-	// summary is the format of plan's summary, and failOnDestroy makes plan
-	// fail when a stack would destroy or replace a resource.
-	// detailedExitcode makes it exit with 2 when a plan has changes.
-	summary                         string
-	failOnDestroy, detailedExitcode bool
-
-	// These are init's flags of the same names, with noBackend for
-	// --backend=false.
-	noBackend, upgrade, reconfigure, migrateState, forceCopy bool
-	lockfile                                                 string
-
-	// platforms are providers lock's --platform flags.
-	platforms []string
-
-	// lockTimeout is plan's and apply's --lock-timeout, and force is
-	// force-unlock's --force.
-	lockTimeout string
-	force       bool
 
 	stdin          io.Reader
 	stdout, stderr io.Writer
 }
 
+// selection holds the filters of a command that selects stack instances.
+type selection struct {
+	// filters are the arguments, followed by an excluding filter for every
+	// --exclude.
+	filters  []string
+	excludes []string
+	withDeps bool
+}
+
+// set sets the filters from the arguments and --exclude.
+func (s *selection) set(args []string) error {
+	s.filters = slices.Clone(args)
+	// An --exclude value is the same filter as one starting with "!", for
+	// shells where "!" needs quoting.
+	for _, e := range s.excludes {
+		if strings.HasPrefix(e, "!") {
+			return fmt.Errorf("--exclude takes a filter without \"!\", such as %q, but got %q", strings.TrimLeft(e, "!"), e)
+		}
+		s.filters = append(s.filters, "!"+e)
+	}
+
+	return nil
+}
+
+// planOptions holds the flags of plan that do not reach the tool.
+type planOptions struct {
+	// summary is the format of the summary, and failOnDestroy makes plan
+	// fail when a stack would destroy or replace a resource.
+	// detailedExitcode makes it exit with 2 when a plan has changes.
+	summary                         string
+	failOnDestroy, detailedExitcode bool
+}
+
 // diagnosticWriter returns a writer for diagnostics in the format chosen
 // with --diagnostics. files provides the source for the text format.
-func (opts *options) diagnosticWriter(files func() map[string]*hcl.File) *diagnosticWriter {
-	return &diagnosticWriter{format: opts.diagnostics, stdout: opts.stdout, stderr: opts.stderr, files: files}
+func (c *cli) diagnosticWriter(files func() map[string]*hcl.File) *diagnosticWriter {
+	return &diagnosticWriter{format: c.diagnostics, stdout: c.stdout, stderr: c.stderr, files: files}
 }
 
 // load loads the configuration and prints its diagnostics. It returns nil
 // when the configuration has errors. The returned function prints later
 // diagnostics with the configuration's source.
-func load(opts *options) (*config.Config, func(hcl.Diagnostics)) {
-	cfg, _, printDiags := loadWithSource(opts)
+func load(c *cli) (*config.Config, func(hcl.Diagnostics)) {
+	cfg, _, printDiags := loadWithSource(c)
 	return cfg, printDiags
 }
 
 // loadWithSource is load that also returns the loader, whose files hold the
 // configuration's source.
-func loadWithSource(opts *options) (*config.Config, *config.Loader, func(hcl.Diagnostics)) {
+func loadWithSource(c *cli) (*config.Config, *config.Loader, func(hcl.Diagnostics)) {
 	loader := config.NewLoader()
-	writer := opts.diagnosticWriter(loader.Files)
+	writer := c.diagnosticWriter(loader.Files)
 	printDiags := func(diags hcl.Diagnostics) {
 		if err := writer.write(diags); err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to write diagnostics: %s.\n", err)
+			fmt.Fprintf(c.stderr, "Failed to write diagnostics: %s.\n", err)
 		}
 	}
 
-	dir, diags := configDir(loader, opts.dir)
+	dir, diags := configDir(loader, c.dir)
 	if diags.HasErrors() {
 		printDiags(diags)
 		return nil, loader, printDiags
@@ -122,13 +136,13 @@ func configDir(loader *config.Loader, flag string) (string, hcl.Diagnostics) {
 
 // loadAndRender loads the configuration in dir and renders its files. It
 // returns a nil configuration after printing the reason when either fails.
-func loadAndRender(opts *options) (*config.Config, []render.File) {
-	cfg, _ := load(opts)
+func loadAndRender(c *cli) (*config.Config, []render.File) {
+	cfg, _ := load(c)
 	if cfg == nil {
 		return nil, nil
 	}
 
-	files, ok := renderFiles(opts, cfg)
+	files, ok := renderFiles(c, cfg)
 	if !ok {
 		return nil, nil
 	}
@@ -140,10 +154,10 @@ func loadAndRender(opts *options) (*config.Config, []render.File) {
 // reports the reason as a diagnostic, so that it reaches tools in the format
 // they read, and returns false. Loading the configuration reports every
 // mistake in it, so a failure here is a bug.
-func renderFiles(opts *options, cfg *config.Config) ([]render.File, bool) {
+func renderFiles(c *cli, cfg *config.Config) ([]render.File, bool) {
 	files, err := render.Render(cfg)
 	if err != nil {
-		_ = opts.diagnosticWriter(nil).write(hcl.Diagnostics{{
+		_ = c.diagnosticWriter(nil).write(hcl.Diagnostics{{
 			Severity: hcl.DiagError,
 			Summary:  "Failed to generate the stacks",
 			Detail:   capitalize(err.Error()) + ".\n\nThis is a bug in OpenCurdle. Please report it.",
@@ -154,14 +168,14 @@ func renderFiles(opts *options, cfg *config.Config) ([]render.File, bool) {
 	return files, true
 }
 
-func generate(opts *options) int {
-	stdout, stderr := opts.stdout, opts.stderr
-	cfg, files := loadAndRender(opts)
+func generate(c *cli) int {
+	stdout, stderr := c.stdout, c.stderr
+	cfg, files := loadAndRender(c)
 	if cfg == nil {
 		return 1
 	}
 
-	changed, ok := writeStacks(opts, cfg, files, stdout)
+	changed, ok := writeStacks(c, cfg, files, stdout)
 	if !ok {
 		return 1
 	}
@@ -186,7 +200,7 @@ func generate(opts *options) int {
 
 // writeStacks writes the generated files and prints the ones that changed to
 // log. When they cannot be written, it prints why and returns false.
-func writeStacks(opts *options, cfg *config.Config, files []render.File, log io.Writer) ([]string, bool) {
+func writeStacks(c *cli, cfg *config.Config, files []render.File, log io.Writer) ([]string, bool) {
 	changed, err := render.Write(cfg.StacksDir, files)
 	for _, p := range changed {
 		fmt.Fprintf(log, "Wrote %s.\n", stackPath(cfg, p))
@@ -196,23 +210,23 @@ func writeStacks(opts *options, cfg *config.Config, files []render.File, log io.
 	switch {
 	case errors.As(err, &notGenerated):
 		for _, p := range notGenerated.Paths {
-			fmt.Fprintf(opts.stderr, "%s was not generated by OpenCurdle.\n", stackPath(cfg, p))
+			fmt.Fprintf(c.stderr, "%s was not generated by OpenCurdle.\n", stackPath(cfg, p))
 		}
-		fmt.Fprintln(opts.stderr, "OpenCurdle only replaces files it generated, so no stack was written. "+
+		fmt.Fprintln(c.stderr, "OpenCurdle only replaces files it generated, so no stack was written. "+
 			"Rename or remove the files above and run the command again. "+
 			"Hand-written configuration can stay in the stack folder under another name, such as main.tf.json.")
 		return nil, false
 	case err != nil:
-		fmt.Fprintf(opts.stderr, "Failed to write the stacks: %s.\n", err)
+		fmt.Fprintf(c.stderr, "Failed to write the stacks: %s.\n", err)
 		return nil, false
 	}
 
 	return changed, true
 }
 
-func check(opts *options) int {
-	stdout, stderr := opts.stdout, opts.stderr
-	cfg, files := loadAndRender(opts)
+func check(c *cli) int {
+	stdout, stderr := c.stdout, c.stderr
+	cfg, files := loadAndRender(c)
 	if cfg == nil {
 		return 1
 	}
@@ -309,46 +323,46 @@ func orphanMessage(cfg *config.Config, orphan render.Orphan) string {
 // loadGraph loads the configuration, builds its graph and selects the
 // instances matching the filters. It returns a nil graph after printing the
 // reason when any step fails.
-func loadGraph(opts *options) (*config.Config, *graph.Graph, []string) {
-	cfg, _ := load(opts)
+func loadGraph(c *cli, sel *selection) (*config.Config, *graph.Graph, []string) {
+	cfg, _ := load(c)
 	if cfg == nil {
 		return nil, nil, nil
 	}
 
 	g, err := graph.Build(cfg)
 	if err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to order the stack instances: %s.\n", err)
+		fmt.Fprintf(c.stderr, "Failed to order the stack instances: %s.\n", err)
 		return nil, nil, nil
 	}
 
 	var filters []graph.Filter
-	for _, arg := range opts.filters {
+	for _, arg := range sel.filters {
 		filter, err := graph.ParseFilter(arg)
 		if err != nil {
-			fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
+			fmt.Fprintf(c.stderr, "%s.\n", capitalize(err.Error()))
 			return nil, nil, nil
 		}
 		filters = append(filters, filter)
 	}
 
-	selected, err := g.Select(filters, opts.withDeps)
+	selected, err := g.Select(filters, sel.withDeps)
 	if err != nil {
-		fmt.Fprintf(opts.stderr, "%s.\n", capitalize(err.Error()))
+		fmt.Fprintf(c.stderr, "%s.\n", capitalize(err.Error()))
 		return nil, nil, nil
 	}
 
 	return cfg, g, selected
 }
 
-func graphCommand(opts *options) int {
-	cfg, g, selected := loadGraph(opts)
+func graphCommand(c *cli, sel *selection, jsonOutput bool) int {
+	cfg, g, selected := loadGraph(c, sel)
 	if g == nil {
 		return 1
 	}
 
-	if opts.json {
-		if err := writeJSON(opts.stdout, graphToJSON(cfg, g, selected, matchedIDs(g, opts.filters))); err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to write the graph: %s.\n", err)
+	if jsonOutput {
+		if err := writeJSON(c.stdout, graphToJSON(cfg, g, selected, matchedIDs(g, sel.filters))); err != nil {
+			fmt.Fprintf(c.stderr, "Failed to write the graph: %s.\n", err)
 			return 1
 		}
 		return 0
@@ -356,101 +370,97 @@ func graphCommand(opts *options) int {
 
 	// Without filters everything is selected, which highlighting would not
 	// make any clearer.
-	if len(opts.filters) == 0 {
+	if len(sel.filters) == 0 {
 		selected = nil
 	}
-	if err := g.WriteDOT(opts.stdout, selected); err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to write the graph: %s.\n", err)
+	if err := g.WriteDOT(c.stdout, selected); err != nil {
+		fmt.Fprintf(c.stderr, "Failed to write the graph: %s.\n", err)
 		return 1
 	}
 
 	return 0
 }
 
-func list(opts *options) int {
-	cfg, g, selected := loadGraph(opts)
+func list(c *cli, sel *selection, jsonOutput bool) int {
+	cfg, g, selected := loadGraph(c, sel)
 	if g == nil {
 		return 1
 	}
 
-	if opts.json {
-		if err := writeJSON(opts.stdout, listJSON(cfg, g, selected, matchedIDs(g, opts.filters))); err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to write the stack instances: %s.\n", err)
+	if jsonOutput {
+		if err := writeJSON(c.stdout, listJSON(cfg, g, selected, matchedIDs(g, sel.filters))); err != nil {
+			fmt.Fprintf(c.stderr, "Failed to write the stack instances: %s.\n", err)
 			return 1
 		}
 		return 0
 	}
 
 	for _, id := range selected {
-		fmt.Fprintln(opts.stdout, id)
+		fmt.Fprintln(c.stdout, id)
 	}
 
 	return 0
 }
 
-// runAction returns a command that runs OpenTofu for the selected instances.
-func runAction(action runner.Action) func(opts *options) int {
-	return func(opts *options) int {
-		cfg, g, selected := loadGraph(opts)
-		if g == nil {
-			return 1
-		}
-
-		files, ok := renderFiles(opts, cfg)
-		if !ok {
-			return 1
-		}
-
-		// A JSON or Markdown summary is the product of the command, so it has
-		// stdout to itself and the log of the run goes to stderr.
-		log := opts.stdout
-		machineSummary := action == runner.Plan && opts.summary != "" && opts.summary != "text"
-		if machineSummary {
-			log = opts.stderr
-		}
-
-		// Only the selected stacks are updated, so that a run never touches
-		// the files of stacks it does not run.
-		dirs := map[string]bool{}
-		instances := make([]*config.Instance, 0, len(selected))
-		for _, id := range selected {
-			inst := g.Instance(id)
-			dirs[inst.Dir] = true
-			instances = append(instances, inst)
-		}
-		files = slices.DeleteFunc(files, func(f render.File) bool { return !dirs[path.Dir(f.Path)] })
-
-		if _, ok := writeStacks(opts, cfg, files, log); !ok {
-			return 1
-		}
-
-		return runInstances(opts, cfg, action, instances, log, runner.Options{})
+// runSelected runs action for the selected instances, with the runner
+// options that the command's flags set. plan holds plan's own flags, and is
+// zero for every other action.
+func runSelected(c *cli, sel *selection, action runner.Action, ropts runner.Options, plan planOptions) int {
+	cfg, g, selected := loadGraph(c, sel)
+	if g == nil {
+		return 1
 	}
+
+	files, ok := renderFiles(c, cfg)
+	if !ok {
+		return 1
+	}
+
+	// A JSON or Markdown summary is the product of the command, so it has
+	// stdout to itself and the log of the run goes to stderr.
+	log := c.stdout
+	if plan.summary != "" && plan.summary != "text" {
+		log = c.stderr
+	}
+
+	// Only the selected stacks are updated, so that a run never touches
+	// the files of stacks it does not run.
+	dirs := map[string]bool{}
+	instances := make([]*config.Instance, 0, len(selected))
+	for _, id := range selected {
+		inst := g.Instance(id)
+		dirs[inst.Dir] = true
+		instances = append(instances, inst)
+	}
+	files = slices.DeleteFunc(files, func(f render.File) bool { return !dirs[path.Dir(f.Path)] })
+
+	if _, ok := writeStacks(c, cfg, files, log); !ok {
+		return 1
+	}
+
+	return runInstances(c, cfg, action, instances, log, ropts, plan)
 }
 
 // forceUnlock releases a state lock of one stack instance. The stack's files
 // are left as they are: the lock belongs to the backend of the stack's last
 // run, and generating a changed backend would make init refuse to go on.
-func forceUnlock(opts *options) int {
-	cfg, _ := load(opts)
+func forceUnlock(c *cli, id string, ropts runner.Options) int {
+	cfg, _ := load(c)
 	if cfg == nil {
 		return 1
 	}
 
-	inst := findInstance(cfg, opts.filters[0], opts.stderr)
+	inst := findInstance(cfg, id, c.stderr)
 	if inst == nil {
 		return 1
 	}
 	if _, err := os.Stat(filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))); err != nil {
-		fmt.Fprintf(opts.stderr, "The folder of %s, %s, does not exist, so no run can have locked its state. Run \"curdle generate\" to create it.\n",
+		fmt.Fprintf(c.stderr, "The folder of %s, %s, does not exist, so no run can have locked its state. Run \"curdle generate\" to create it.\n",
 			inst.ID, stackPath(cfg, inst.Dir))
 		return 1
 	}
 
-	return runInstances(opts, cfg, runner.ForceUnlock, []*config.Instance{inst}, opts.stdout, runner.Options{
-		LockID: opts.filters[1],
-		Force:  opts.force,
-	})
+	return runInstances(c, cfg, runner.ForceUnlock, []*config.Instance{inst}, c.stdout, ropts, planOptions{})
 }
 
 // findInstance returns the instance with the given ID, or prints that there
@@ -467,8 +477,8 @@ func findInstance(cfg *config.Config, id string, stderr io.Writer) *config.Insta
 
 // runInstances runs OpenTofu for the instances, writing the log of the run to
 // log, and returns the exit status. ropts holds the runner options that the
-// command's flags do not set.
-func runInstances(opts *options, cfg *config.Config, action runner.Action, instances []*config.Instance, log io.Writer, ropts runner.Options) int {
+// command's flags set, and plan holds plan's own flags.
+func runInstances(c *cli, cfg *config.Config, action runner.Action, instances []*config.Instance, log io.Writer, ropts runner.Options, plan planOptions) int {
 	executable := os.Getenv("CURDLE_TOFU")
 	if cfg.Tool.Name == config.ToolTerraform {
 		executable = os.Getenv("CURDLE_TERRAFORM")
@@ -482,9 +492,8 @@ func runInstances(opts *options, cfg *config.Config, action runner.Action, insta
 	defer signal.Stop(sigs)
 
 	// Platforms given on the command line replace the configured ones.
-	platforms := cfg.Tool.LockPlatforms
-	if len(opts.platforms) > 0 {
-		platforms = opts.platforms
+	if len(ropts.Platforms) == 0 {
+		ropts.Platforms = cfg.Tool.LockPlatforms
 	}
 
 	ropts.Signals = sigs
@@ -493,34 +502,25 @@ func runInstances(opts *options, cfg *config.Config, action runner.Action, insta
 	// state locks. Any other interrupt was sent to OpenCurdle alone.
 	ropts.ForwardInterrupt = !inForeground()
 	ropts.Executable = executable
-	ropts.AutoApprove = opts.autoApprove
-	ropts.NoBackend = opts.noBackend
-	ropts.Upgrade = opts.upgrade
-	ropts.Reconfigure = opts.reconfigure
-	ropts.MigrateState = opts.migrateState
-	ropts.ForceCopy = opts.forceCopy
-	ropts.Lockfile = opts.lockfile
-	ropts.Platforms = platforms
-	ropts.LockTimeout = opts.lockTimeout
 	ropts.Environ = os.Environ()
-	ropts.Stdin = opts.stdin
+	ropts.Stdin = c.stdin
 	ropts.Stdout = log
-	ropts.Stderr = opts.stderr
+	ropts.Stderr = c.stderr
 	ropts.Display = displayPath
-	ropts.PlanText = opts.summary == "markdown"
+	ropts.PlanText = plan.summary == "markdown"
 	results, err := runner.Run(context.Background(), cfg, instances, action, ropts)
 	if results != nil {
-		if err := writePlanSummary(opts, cfg, results); err != nil {
-			fmt.Fprintf(opts.stderr, "Failed to write the plan summary: %s.\n", err)
+		if err := writePlanSummary(c, plan.summary, cfg, results); err != nil {
+			fmt.Fprintf(c.stderr, "Failed to write the plan summary: %s.\n", err)
 			return 1
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(opts.stderr, "\nThe run failed: %s.\n", err)
+		fmt.Fprintf(c.stderr, "\nThe run failed: %s.\n", err)
 		return 1
 	}
-	if opts.failOnDestroy && failsOnDestroy(results) {
-		fmt.Fprintf(opts.stderr, "\nFailing because a plan destroys or replaces resources and --fail-on-destroy is set.\n")
+	if plan.failOnDestroy && failsOnDestroy(results) {
+		fmt.Fprintf(c.stderr, "\nFailing because a plan destroys or replaces resources and --fail-on-destroy is set.\n")
 		return 1
 	}
 
@@ -529,21 +529,21 @@ func runInstances(opts *options, cfg *config.Config, action runner.Action, insta
 	}
 	// As with "tofu plan -detailed-exitcode", 2 means that the run
 	// succeeded and something would change.
-	if opts.detailedExitcode && slices.ContainsFunc(results, func(r *runner.PlanResult) bool { return r.Changes.Any() }) {
+	if plan.detailedExitcode && slices.ContainsFunc(results, func(r *runner.PlanResult) bool { return r.Changes.Any() }) {
 		return 2
 	}
 
 	return 0
 }
 
-func inspect(opts *options) int {
-	cfg, _ := load(opts)
+func inspect(c *cli) int {
+	cfg, _ := load(c)
 	if cfg == nil {
 		return 1
 	}
 
-	if err := writeJSON(opts.stdout, inspectConfig(cfg)); err != nil {
-		fmt.Fprintf(opts.stderr, "Failed to write the configuration: %s.\n", err)
+	if err := writeJSON(c.stdout, inspectConfig(cfg)); err != nil {
+		fmt.Fprintf(c.stderr, "Failed to write the configuration: %s.\n", err)
 		return 1
 	}
 
@@ -552,14 +552,14 @@ func inspect(opts *options) int {
 
 // writePlanSummary writes the summary of a plan run in the format chosen
 // with --summary.
-func writePlanSummary(opts *options, cfg *config.Config, results []*runner.PlanResult) error {
-	switch opts.summary {
+func writePlanSummary(c *cli, format string, cfg *config.Config, results []*runner.PlanResult) error {
+	switch format {
 	case "json":
-		return writeJSON(opts.stdout, planSummary(cfg, results))
+		return writeJSON(c.stdout, planSummary(cfg, results))
 	case "markdown":
-		writePlanMarkdown(opts.stdout, results, cfg.Tool)
+		writePlanMarkdown(c.stdout, results, cfg.Tool)
 	default:
-		writePlanText(opts.stdout, results, cfg.Tool)
+		writePlanText(c.stdout, results, cfg.Tool)
 	}
 
 	return nil
