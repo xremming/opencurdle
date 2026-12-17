@@ -118,7 +118,7 @@ stack "api" {
 		})
 	}
 
-	if code, _, stderr := runCommand(t, "validate", "--dir", dir, "--diagnostics", "xml"); code != 2 || !strings.Contains(stderr, "--diagnostics must be one of") {
+	if code, _, stderr := runCommand(t, "validate", "--dir", dir, "--diagnostics", "xml"); code != 1 || !strings.Contains(stderr, "--diagnostics must be one of") {
 		t.Errorf("unknown format: code %d, stderr %q", code, stderr)
 	}
 }

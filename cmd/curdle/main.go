@@ -99,7 +99,9 @@ func main() {
 }
 
 // run executes the command line in args and returns the exit status: 0 on
-// success, 1 when a command fails and 2 for invalid usage.
+// success and 1 when a command fails, including for invalid usage. As with
+// tofu, 2 is left to "plan --detailed-exitcode", where it means changes, so
+// that a CI script never mistakes a usage error for a plan with changes.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := newRootCommand(stdin)
 	root.SetArgs(args)
@@ -116,7 +118,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exit.code
 	default:
 		fmt.Fprintf(stderr, "%s.\nRun \"curdle --help\" for usage.\n", capitalize(err.Error()))
-		return 2
+		return 1
 	}
 }
 

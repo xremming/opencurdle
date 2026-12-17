@@ -50,16 +50,17 @@ cd $WORK/reference
 status 1
 stdout '^::error file=curdle.hcl,line=8,col=14,'
 
-# Usage errors exit with status 2.
+# Usage errors exit with status 1, as with the tools, since 2 means that a
+# plan has changes under --detailed-exitcode.
 ! curdle generate extra
-status 2
+status 1
 stderr '^Generate takes no arguments'
 
 ! curdle validate --diagnostics xml
-status 2
+status 1
 
 ! curdle no-such-command
-status 2
+status 1
 
 -- syntax/curdle.hcl --
 env "dev" {

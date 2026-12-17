@@ -76,8 +76,8 @@ CI for GitHub to match annotations to files.
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date or that `fmt --check` found unformatted, or a failed OpenTofu run. |
-| 2 | Usage error: an unknown command or flag, or arguments to a command that takes none. With [`plan --detailed-exitcode`](#plan-summary), also a successful plan with changes, as with `tofu plan -detailed-exitcode`. |
+| 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date or that `fmt --check` found unformatted, or a failed OpenTofu run. Usage errors, such as an unknown command or flag, or arguments to a command that takes none, also exit with 1, as with OpenTofu. |
+| 2 | Only with [`plan --detailed-exitcode`](#plan-summary): every plan succeeded and at least one has changes, as with `tofu plan -detailed-exitcode`. |
 
 ## Filters
 
@@ -439,8 +439,9 @@ unnoticed.
 `--detailed-exitcode` makes `plan` exit with status 2 when every plan
 succeeded and any of them has changes, including moves or changes to
 outputs only, as `tofu plan -detailed-exitcode` does for one stack. A failed
-plan still exits with 1, and so does a plan that `--fail-on-destroy`
-rejects. Status 0 means that nothing changes.
+plan still exits with 1, and so do a plan that `--fail-on-destroy` rejects
+and a usage error, so 2 always means changes. Status 0 means that nothing
+changes.
 
 The plans are saved in a temporary folder that only the user can read, since
 plan files can hold secrets, and removed when the run ends. OpenTofu's

@@ -210,7 +210,7 @@ func TestConsoleCommandErrors(t *testing.T) {
 	}
 
 	code, _, stderr = runConsole(t, "", "prod/network", "prod/database")
-	if code != 2 || !strings.Contains(stderr, "Console takes at most one stack instance") {
+	if code != 1 || !strings.Contains(stderr, "Console takes at most one stack instance") {
 		t.Errorf("code %d, stderr %q", code, stderr)
 	}
 }

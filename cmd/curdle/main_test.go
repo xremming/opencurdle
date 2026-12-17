@@ -120,12 +120,12 @@ func TestUsage(t *testing.T) {
 	}{
 		{nil, 0},
 		{[]string{"help"}, 0},
-		{[]string{"nope"}, 2},
-		{[]string{"check", "a"}, 2},
-		{[]string{"check", "--with-deps"}, 2},
-		{[]string{"list", "--nope"}, 2},
+		{[]string{"nope"}, 1},
+		{[]string{"check", "a"}, 1},
+		{[]string{"check", "--with-deps"}, 1},
+		{[]string{"list", "--nope"}, 1},
 		{[]string{"providers"}, 0},
-		{[]string{"providers", "nope"}, 2},
+		{[]string{"providers", "nope"}, 1},
 	}
 	for _, tt := range tests {
 		if code, _, _ := runCommand(t, tt.args...); code != tt.code {
@@ -410,7 +410,7 @@ func TestInitFlags(t *testing.T) {
 	}
 	for _, tt := range tests {
 		code, _, stderr := runCommand(t, append([]string{"init"}, tt.args...)...)
-		if code != 2 || !strings.Contains(stderr, tt.message) {
+		if code != 1 || !strings.Contains(stderr, tt.message) {
 			t.Errorf("init %q: code %d, stderr %q", tt.args, code, stderr)
 		}
 	}
@@ -448,6 +448,10 @@ func TestPlanDetailedExitcode(t *testing.T) {
 		{"only moves", moves, []string{"--detailed-exitcode"}, 2},
 		{"changes without the flag", changes, nil, 0},
 		{"failed show", "not json", []string{"--detailed-exitcode"}, 1},
+		// A usage error must not read as "changes" to a CI script that
+		// checks for 2, so it exits with 1, as the tools do.
+		{"invalid flag value", changes, []string{"--detailed-exitcode", "--lock-timeout", "5"}, 1},
+		{"unknown flag", changes, []string{"--detailed-exitcode", "--bogus"}, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -499,7 +503,7 @@ func TestForceUnlockCommand(t *testing.T) {
 		code    int
 		message string
 	}{
-		{[]string{"dev/app"}, 2, `Force-unlock takes a stack instance and a lock ID, but got ["dev/app"]`},
+		{[]string{"dev/app"}, 1, `Force-unlock takes a stack instance and a lock ID, but got ["dev/app"]`},
 		{[]string{"dev/nope", "1d2e3f"}, 1, `No stack instance "dev/nope" exists`},
 		{[]string{"dev/app", "1d2e3f"}, 1, `does not exist, so no run can have locked its state. Run "curdle generate" to create it.`},
 	} {
@@ -536,18 +540,18 @@ func TestForceUnlockCommand(t *testing.T) {
 
 func TestLockTimeoutFlag(t *testing.T) {
 	for _, args := range [][]string{{"plan", "--lock-timeout=5x"}, {"apply", "--lock-timeout=-1s"}} {
-		if code, _, stderr := runCommand(t, args...); code != 2 || !strings.Contains(stderr, "--lock-timeout must be a duration such as 30s or 5m") {
+		if code, _, stderr := runCommand(t, args...); code != 1 || !strings.Contains(stderr, "--lock-timeout must be a duration such as 30s or 5m") {
 			t.Errorf("%q: code %d, stderr %q", args, code, stderr)
 		}
 	}
 	// The summary format is still checked alongside it.
-	if code, _, stderr := runCommand(t, "plan", "--lock-timeout=5m", "--summary", "xml"); code != 2 || !strings.Contains(stderr, "--summary must be one of") {
+	if code, _, stderr := runCommand(t, "plan", "--lock-timeout=5m", "--summary", "xml"); code != 1 || !strings.Contains(stderr, "--summary must be one of") {
 		t.Errorf("plan --summary xml: code %d, stderr %q", code, stderr)
 	}
 }
 
 func TestApplyFlags(t *testing.T) {
-	if code, _, stderr := runCommand(t, "plan", "--auto-approve"); code != 2 || !strings.Contains(stderr, "auto-approve") {
+	if code, _, stderr := runCommand(t, "plan", "--auto-approve"); code != 1 || !strings.Contains(stderr, "auto-approve") {
 		t.Errorf("plan -auto-approve: code %d, stderr %q", code, stderr)
 	}
 }
@@ -599,7 +603,7 @@ func TestExcludeFlag(t *testing.T) {
 	}
 
 	code, _, stderr := runCommand(t, "list", "--dir", dir, "-x", "!dev/")
-	if code != 2 || !strings.Contains(stderr, `--exclude takes a filter without "!", such as "dev/", but got "!dev/".`) {
+	if code != 1 || !strings.Contains(stderr, `--exclude takes a filter without "!", such as "dev/", but got "!dev/".`) {
 		t.Errorf("list -x !dev/: code %d, stderr %q", code, stderr)
 	}
 
@@ -611,7 +615,7 @@ func TestExcludeFlag(t *testing.T) {
 
 func TestNoArgsMessage(t *testing.T) {
 	code, _, stderr := runCommand(t, "check", "extra")
-	if code != 2 || !strings.Contains(stderr, `Check takes no arguments, but got ["extra"].`) {
+	if code != 1 || !strings.Contains(stderr, `Check takes no arguments, but got ["extra"].`) {
 		t.Errorf("check extra: code %d, stderr %q", code, stderr)
 	}
 }

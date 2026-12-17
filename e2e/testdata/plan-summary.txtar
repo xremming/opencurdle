@@ -72,7 +72,11 @@ curdle plan --lock-timeout=1s dev/quiet
 stdout 'plan -input=false -lock-timeout=1s -out='
 
 ! curdle plan --summary xml
-status 2
+status 1
+
+# A usage error is not mistaken for changes.
+! curdle plan --detailed-exitcode --bogus
+status 1
 
 -- curdle.hcl --
 env "dev" {}
