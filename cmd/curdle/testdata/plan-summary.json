@@ -1,0 +1,186 @@
+{
+  "tool": "opentofu",
+  "instances": [
+    {
+      "id": "global/projects",
+      "env": "global",
+      "stack": "projects",
+      "dir": "stacks/global_projects",
+      "status": "planned",
+      "changes": {
+        "add": 0,
+        "change": 2,
+        "replace": 0,
+        "destroy": 0,
+        "forget": 0,
+        "import": 1,
+        "move": 0,
+        "outputs": 0
+      },
+      "replaced": [],
+      "destroyed": [],
+      "forgotten": [],
+      "waits_for": []
+    },
+    {
+      "id": "dev/database",
+      "env": "dev",
+      "stack": "database",
+      "dir": "stacks/dev_database",
+      "status": "planned",
+      "changes": {
+        "add": 0,
+        "change": 0,
+        "replace": 2,
+        "destroy": 5,
+        "forget": 0,
+        "import": 0,
+        "move": 0,
+        "outputs": 0
+      },
+      "replaced": [
+        "terraform_data.r1",
+        "terraform_data.r2"
+      ],
+      "destroyed": [
+        "terraform_data.a",
+        "terraform_data.b",
+        "terraform_data.c",
+        "terraform_data.d",
+        "terraform_data.e"
+      ],
+      "forgotten": [],
+      "waits_for": []
+    },
+    {
+      "id": "dev/cache",
+      "env": "dev",
+      "stack": "cache",
+      "dir": "stacks/dev_cache",
+      "status": "planned",
+      "changes": {
+        "add": 0,
+        "change": 0,
+        "replace": 0,
+        "destroy": 0,
+        "forget": 1,
+        "import": 0,
+        "move": 0,
+        "outputs": 0
+      },
+      "replaced": [],
+      "destroyed": [],
+      "forgotten": [
+        "terraform_data.old"
+      ],
+      "waits_for": []
+    },
+    {
+      "id": "prod/network",
+      "env": "prod",
+      "stack": "network",
+      "dir": "stacks/prod_network",
+      "status": "planned",
+      "changes": {
+        "add": 0,
+        "change": 0,
+        "replace": 1,
+        "destroy": 0,
+        "forget": 0,
+        "import": 0,
+        "move": 0,
+        "outputs": 0
+      },
+      "replaced": [
+        "terraform_data.n"
+      ],
+      "destroyed": [],
+      "forgotten": [],
+      "waits_for": []
+    },
+    {
+      "id": "dev/web",
+      "env": "dev",
+      "stack": "web",
+      "dir": "stacks/dev_web",
+      "status": "planned",
+      "changes": {
+        "add": 0,
+        "change": 0,
+        "replace": 0,
+        "destroy": 0,
+        "forget": 0,
+        "import": 0,
+        "move": 0,
+        "outputs": 0
+      },
+      "replaced": [],
+      "destroyed": [],
+      "forgotten": [],
+      "waits_for": [
+        "dev/cache",
+        "dev/database"
+      ]
+    },
+    {
+      "id": "dev/api",
+      "env": "dev",
+      "stack": "api",
+      "dir": "stacks/dev_api",
+      "status": "failed",
+      "changes": {
+        "add": 0,
+        "change": 0,
+        "replace": 0,
+        "destroy": 0,
+        "forget": 0,
+        "import": 0,
+        "move": 0,
+        "outputs": 0
+      },
+      "replaced": [],
+      "destroyed": [],
+      "forgotten": [],
+      "waits_for": [],
+      "error": "Exit status 1."
+    },
+    {
+      "id": "prod/api",
+      "env": "prod",
+      "stack": "api",
+      "dir": "stacks/prod_api",
+      "status": "not_planned",
+      "changes": {
+        "add": 0,
+        "change": 0,
+        "replace": 0,
+        "destroy": 0,
+        "forget": 0,
+        "import": 0,
+        "move": 0,
+        "outputs": 0
+      },
+      "replaced": [],
+      "destroyed": [],
+      "forgotten": [],
+      "waits_for": [
+        "dev/api"
+      ]
+    }
+  ],
+  "totals": {
+    "add": 0,
+    "change": 2,
+    "replace": 3,
+    "destroy": 5,
+    "forget": 1,
+    "import": 1,
+    "move": 0,
+    "outputs": 0,
+    "instances": 7,
+    "changed": 4,
+    "failed": 1,
+    "not_planned": 1,
+    "waiting": 2
+  }
+}

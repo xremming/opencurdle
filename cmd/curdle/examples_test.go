@@ -20,7 +20,7 @@ import (
 	"github.com/xremming/opencurdle/internal/render"
 )
 
-var update = flag.Bool("update", false, "regenerate the example's stacks folder")
+var update = flag.Bool("update", false, "regenerate the example's stacks folder and the expected output in testdata")
 
 var exampleDir = filepath.Join("..", "..", "examples", "multi-env")
 

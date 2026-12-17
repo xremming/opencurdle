@@ -1,0 +1,15 @@
+
+Plan summary for 7 stack instances:
+
+  global/projects  1 to import, 2 to change
+  dev/database     2 to replace (terraform_data.r1, terraform_data.r2), 5 to destroy (terraform_data.a, terraform_data.b, terraform_data.c and 2 more)
+  dev/cache        1 to forget (terraform_data.old)
+  prod/network     1 to replace (terraform_data.n)
+  dev/web          no changes
+                   may change once dev/cache and dev/database are applied
+  dev/api          failed: see the output above
+  prod/api         not planned
+                   may change once dev/api is applied
+
+Found 5 destroys and 3 replacements in 2 stack instances.
+2 plans may change once the stack instances they need are applied: OpenTofu plans each stack against the current state of the stacks it needs, which does not include their planned changes yet. Apply them first and plan again to see the final changes.

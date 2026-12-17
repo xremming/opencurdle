@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -162,5 +164,103 @@ func TestPlanMarkdownEscaping(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+// summaryResults is a run with every kind of change and status that the
+// summaries word differently.
+func summaryResults() []*runner.PlanResult {
+	instance := func(env, name string) *config.Instance {
+		return &config.Instance{ID: env + "/" + name, Env: env, Name: name, Dir: env + "_" + name}
+	}
+	result := func(env, name string, status runner.PlanStatus, c runner.PlanChanges) *runner.PlanResult {
+		return &runner.PlanResult{Instance: instance(env, name), Status: status, Changes: c}
+	}
+
+	projects := result("global", "projects", runner.Planned, runner.PlanChanges{Import: 1, Change: 2})
+	projects.Text = "  ~ resource\n"
+	database := result("dev", "database", runner.Planned, runner.PlanChanges{
+		Replace: 2, Replaced: []string{"terraform_data.r1", "terraform_data.r2"},
+		Destroy: 5, Destroyed: []string{"terraform_data.a", "terraform_data.b", "terraform_data.c", "terraform_data.d", "terraform_data.e"},
+	})
+	database.Text = "  - resource\n"
+	cache := result("dev", "cache", runner.Planned, runner.PlanChanges{Forget: 1, Forgotten: []string{"terraform_data.old"}})
+	cache.Text = "  . resource\n"
+	network := result("prod", "network", runner.Planned, runner.PlanChanges{Replace: 1, Replaced: []string{"terraform_data.n"}})
+	network.Text = "  -/+ resource\n"
+	web := result("dev", "web", runner.Planned, runner.PlanChanges{})
+	web.WaitsFor = []string{"dev/cache", "dev/database"}
+	api := result("dev", "api", runner.PlanFailed, runner.PlanChanges{})
+	api.Err = errors.New("exit status 1")
+	prodAPI := result("prod", "api", runner.NotPlanned, runner.PlanChanges{})
+	prodAPI.WaitsFor = []string{"dev/api"}
+
+	return []*runner.PlanResult{projects, database, cache, network, web, api, prodAPI}
+}
+
+// The summaries are what people and CI jobs read after a plan, so their
+// wording is compared in full.
+func TestPlanSummaryText(t *testing.T) {
+	var b strings.Builder
+	writePlanText(&b, summaryResults(), config.Tool{Name: config.ToolOpenTofu})
+	golden(t, "plan-summary.txt", b.String())
+}
+
+func TestPlanSummaryMarkdown(t *testing.T) {
+	golden(t, "plan-summary.md", markdown(summaryResults()))
+}
+
+func TestPlanSummaryJSON(t *testing.T) {
+	wd := t.TempDir()
+	t.Chdir(wd)
+	cfg := &config.Config{Tool: config.Tool{Name: config.ToolOpenTofu}, StacksDir: filepath.Join(wd, "stacks")}
+
+	var b strings.Builder
+	if err := writeJSON(&b, planSummary(cfg, summaryResults())); err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "plan-summary.json", b.String())
+}
+
+func TestFailsOnDestroy(t *testing.T) {
+	tests := []struct {
+		changes runner.PlanChanges
+		want    bool
+	}{
+		{runner.PlanChanges{Add: 1, Change: 1, Forget: 1, Import: 1, Move: 1, Outputs: 1}, false},
+		{runner.PlanChanges{Destroy: 1}, true},
+		{runner.PlanChanges{Replace: 1}, true},
+	}
+	for _, tt := range tests {
+		results := []*runner.PlanResult{planned("dev/quiet", runner.PlanChanges{}), planned("dev/app", tt.changes)}
+		if got := failsOnDestroy(results); got != tt.want {
+			t.Errorf("failsOnDestroy with %+v = %t, want %t", tt.changes, got, tt.want)
+		}
+	}
+}
+
+func TestCodeSpan(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"a.b", "`a.b`"},
+		{"a`b", "``a`b``"},
+		{"a``b", "```a``b```"},
+		// A backtick at either end needs a space, or it would join the fence.
+		{"`a", "`` `a ``"},
+		{"a`", "`` a` ``"},
+	}
+	for _, tt := range tests {
+		if got := codeSpan(tt.in); got != tt.want {
+			t.Errorf("codeSpan(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestWaitingSentenceForOnePlan(t *testing.T) {
+	got := waitingSentence(planTotals{Waiting: 1}, config.Tool{Name: config.ToolTerraform})
+	want := "1 plan may change once the stack instances it needs are applied: Terraform plans each stack"
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("waitingSentence = %q, want it to start with %q", got, want)
 	}
 }

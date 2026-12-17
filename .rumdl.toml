@@ -3,6 +3,9 @@
 
 [global]
 line-length = 80
+# The expected output of tests, such as a Markdown plan summary, is whatever
+# the code writes.
+exclude = ["cmd/curdle/testdata/**"]
 
 [MD013]
 # Code blocks show real command output and generated files, which cannot be
