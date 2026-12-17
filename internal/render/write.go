@@ -180,5 +180,5 @@ func IsGenerated(content []byte) bool {
 		return false
 	}
 
-	return root.Comment == generatedComment
+	return strings.HasPrefix(root.Comment, generatedMarker)
 }
