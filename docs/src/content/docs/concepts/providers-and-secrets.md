@@ -113,6 +113,18 @@ declaration serves every env. The declaration itself is not a
 between instances come only from the expressions in it. `providers` in a
 stack is a layer setting, so it can differ per env.
 
+`dynamic` blocks are not expanded, and are an error. To compute nested
+blocks, set the block type as an argument to a list of objects, one for each
+block. The generated file is JSON, in which OpenTofu reads such a list as
+blocks:
+
+```hcl
+provider "aws" {
+  region      = "eu-north-1"
+  assume_role = [for arn in local.role_arns : { role_arn = arn }]
+}
+```
+
 ## Aliases
 
 Some stacks need more than one configuration of a provider: an AWS stack

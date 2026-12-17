@@ -1063,6 +1063,22 @@ func evalBody(body hcl.Body, ctx *hcl.EvalContext, s scope) (*Body, hcl.Diagnost
 	labelCounts := map[string]int{}
 	for _, block := range parts.blocks {
 		rng := block.defRange
+		// Without this, the content of a dynamic block would be evaluated as
+		// an ordinary block, and its iterator reported as an unknown name.
+		if block.typ == "dynamic" {
+			name := "<type>"
+			if len(block.labels) == 1 && hclsyntax.ValidIdentifier(block.labels[0]) {
+				name = block.labels[0]
+			}
+			diags = append(diags, &hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  "Unsupported dynamic block",
+				Detail: fmt.Sprintf("OpenCurdle does not expand dynamic blocks. Write the blocks out, or set %s as an argument to a list of objects, one for each block, "+
+					"as in %s = [for v in local.values : { ... }]; OpenTofu reads such a list in the generated file as blocks.", name, name),
+				Subject: &rng,
+			})
+			continue
+		}
 		if _, isArgument := parts.attrs[block.typ]; isArgument {
 			diags = append(diags, &hcl.Diagnostic{
 				Severity: hcl.DiagError,

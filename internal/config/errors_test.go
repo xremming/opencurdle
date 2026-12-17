@@ -1050,6 +1050,29 @@ stack "app" {
 			line:    5,
 		},
 		{
+			// The content would otherwise be evaluated as an ordinary
+			// block, and fail on the unknown iterator.
+			name: "dynamic block in a provider",
+			src: `env "dev" {}
+required_provider "aws" {
+  source  = "hashicorp/aws"
+  version = "~> 6.0"
+}
+provider "aws" {
+  dynamic "assume_role" {
+    for_each = ["arn:a"]
+    content { role_arn = assume_role.value }
+  }
+}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.aws]
+}`,
+			summary: "Unsupported dynamic block",
+			detail:  "set assume_role as an argument to a list of objects",
+			line:    7,
+		},
+		{
 			// OpenTofu rejects a version for a local module at init, which
 			// is easy to hit when a stack replaces a registry source.
 			name: "version for a local app",

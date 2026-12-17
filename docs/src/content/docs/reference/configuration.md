@@ -194,8 +194,10 @@ stack instance. It can use secrets.
 | `alias` | Optional. A literal name for an additional configuration, referenced as `provider.<name>.<alias>`. Cannot be `alias` or `name`. |
 | everything else | The provider configuration, written into the generated `provider` block. |
 
-`source`, `version`, `count`, `depends_on` and `for_each` are errors. Each
-provider has at most one configuration without an alias. See [Providers and
+`source`, `version`, `count`, `depends_on` and `for_each` are errors, and so
+are `dynamic` blocks, here and in backends; set the block type to a list of
+objects instead. Each provider has at most one configuration without an
+alias. See [Providers and
 secrets](/concepts/providers-and-secrets/#provider-configurations).
 
 ### secret_source
