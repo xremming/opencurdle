@@ -155,6 +155,21 @@ func (st *state) evaluate() *Config {
 			joinList(f.instances), joinList(quoted))
 	}
 
+	// A stack folder belongs to its stack, with the stack's hand-written
+	// files, OpenTofu's data and possibly its local state, so it cannot
+	// also hold the folder of another stack.
+	for _, dir := range dirOrder {
+		f := dirs[dir]
+		for parent := path.Dir(dir); parent != "."; parent = path.Dir(parent) {
+			if outer, ok := dirs[parent]; ok {
+				st.errorf(&f.subject, "Nested stack folder",
+					"The stack instance %s would be generated in the folder %q, inside the folder %q of %s. A stack folder belongs to its stack, with its hand-written files and OpenTofu's data, so it cannot hold another one. Set dir so that no stack folder is inside another.",
+					joinList(f.instances), f.names[0], outer.names[0], joinList(outer.instances))
+				break
+			}
+		}
+	}
+
 	// A failed instance is missing from the configuration, so its
 	// dependencies and the outputs it reads are unknown, and these checks
 	// would miss a cycle through it.
@@ -330,21 +345,21 @@ func (ev *instanceEval) run() *Instance {
 func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
 	ctx := ev.ctx(nil)
 
+	// The default folder is checked too, because env and stack names can
+	// be reserved on Windows, such as con or nul.
+	subject := &inst.DeclRange
+	dirOK := true
 	if attr := attrs["dir"]; attr != nil {
 		ev.dirRange = attr.Expr.Range().Ptr()
+		subject = ev.dirRange
 		dir, diags := evalString(attr, ctx, layerScope)
-		if ev.append(diags) {
-			// Folder names are compared and joined with forward slashes, so
-			// that a configuration generates the same layout on every
-			// platform.
-			dir = path.Clean(filepath.ToSlash(dir))
-			if !filepath.IsLocal(filepath.FromSlash(dir)) {
-				ev.errorf(attr.Expr.Range().Ptr(), "Invalid stack folder",
-					"The folder %q must be a relative path inside the stacks folder.", dir)
-			} else {
-				inst.Dir = dir
-			}
-		}
+		// Folder names are compared and joined with forward slashes, so that
+		// a configuration generates the same layout on every platform.
+		inst.Dir = path.Clean(dir)
+		dirOK = ev.append(diags)
+	}
+	if problem := stackDirProblem(inst.Dir); dirOK && problem != "" {
+		ev.errorf(subject, "Invalid stack folder", "%s", problem)
 	}
 
 	if attr := attrs["needs"]; attr != nil {
@@ -405,6 +420,47 @@ func (ev *instanceEval) evalSettings(inst *Instance, attrs hcl.Attributes) {
 			inst.IncludeWithDependents = include
 		}
 	}
+}
+
+// windowsReservedNames are the file names that Windows reserves for
+// devices, with or without an extension.
+var windowsReservedNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true, "CONIN$": true, "CONOUT$": true,
+	"COM0": true, "COM1": true, "COM2": true, "COM3": true, "COM4": true,
+	"COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT0": true, "LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true,
+	"LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+// stackDirProblem explains why dir, a cleaned path with forward slashes,
+// cannot be the folder of a stack instance, or returns "" when it can. The
+// rules are the same on every platform, so that a configuration never
+// generates a layout that another platform cannot check out.
+func stackDirProblem(dir string) string {
+	switch {
+	case dir == ".":
+		return "The folder of a stack instance cannot be the stacks folder itself, which holds the other stack folders and OpenTofu's plugin cache."
+	case path.IsAbs(dir) || dir == ".." || strings.HasPrefix(dir, "../"):
+		return fmt.Sprintf("The folder %q must be a relative path inside the stacks folder.", dir)
+	case strings.Contains(dir, `\`):
+		return fmt.Sprintf("The folder %q contains a backslash, which separates folders only on Windows. Use forward slashes, which work on every platform.", dir)
+	}
+
+	for part := range strings.SplitSeq(dir, "/") {
+		base, _, _ := strings.Cut(part, ".")
+		switch {
+		case strings.HasPrefix(part, "."):
+			return fmt.Sprintf("The folder %q has a part that starts with a dot, %q. Such folders hold the data of other tools, such as OpenTofu's .terraform, and OpenCurdle skips them when it looks for stack folders that are no longer in the configuration.", dir, part)
+		case strings.ContainsFunc(part, func(r rune) bool { return r < 0x20 || strings.ContainsRune(`<>:"|?*`, r) }):
+			return fmt.Sprintf("The folder %q has a part with a character that Windows does not allow in file names, %q. Leave out control characters and <>:\"|?*.", dir, part)
+		case strings.HasSuffix(part, ".") || strings.HasSuffix(part, " "):
+			return fmt.Sprintf("The folder %q has a part that ends with a dot or a space, %q, which Windows drops from file names.", dir, part)
+		case windowsReservedNames[strings.ToUpper(base)]:
+			return fmt.Sprintf("The folder %q has a part that Windows reserves for a device, %q. Set dir to another folder, or rename the env or the stack.", dir, part)
+		}
+	}
+
+	return ""
 }
 
 // evalVariables combines the variables block, whose types are inferred, with

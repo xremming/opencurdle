@@ -1,0 +1,38 @@
+# Stack folders follow the same rules on every platform: not the stacks
+# folder itself, no dot folders, which check skips when it looks for
+# leftovers, nothing Windows cannot hold, and no stack folder inside
+# another.
+
+! curdle validate --diagnostics compact
+status 1
+stderr '^curdle.hcl:5:10: error: Invalid stack folder: The folder of a stack instance cannot be the stacks folder itself'
+stderr '^curdle.hcl:10:10: error: Invalid stack folder: The folder ".terraform" has a part that starts with a dot'
+stderr '^curdle.hcl:13:1: error: Invalid stack folder: The folder "dev/aux" has a part that Windows reserves for a device'
+stderr '^curdle.hcl:23:10: error: Nested stack folder: The stack instance dev/inner would be generated in the folder "dev/outer/inner", inside the folder "dev/outer" of dev/outer'
+! exists stacks
+
+-- curdle.hcl --
+env "dev" {}
+
+stack "root" {
+  envs = [envs.dev]
+  dir  = "."
+}
+
+stack "dot" {
+  envs = [envs.dev]
+  dir  = ".terraform"
+}
+
+stack "aux" {
+  envs = [envs.dev]
+}
+
+stack "outer" {
+  envs = [envs.dev]
+}
+
+stack "inner" {
+  envs = [envs.dev]
+  dir  = "dev/outer/inner"
+}

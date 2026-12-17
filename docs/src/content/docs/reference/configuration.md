@@ -290,10 +290,24 @@ dir = "${env.id}_${stack.name}"
 ```
 
 The folder of the instance's generated files, relative to the stacks folder.
-It must stay inside the stacks folder, and no two instances can share one.
-Folders that differ only in case count as the same folder on every platform,
-because they are one folder on the default file systems of macOS and Windows.
-Forward slashes create nested folders on every platform.
+Forward slashes create nested folders on every platform. The folder must be
+inside the stacks folder, and not the stacks folder itself. No two instances
+can share a folder, and no instance's folder can be inside another's, because
+a stack folder also holds the stack's hand-written files and OpenTofu's data.
+
+The rules are the same on every platform, so that a configuration generates
+the same layout on any machine and every platform can check it out:
+
+- Folders that differ only in case count as the same folder, because they
+  are one folder on the default file systems of macOS and Windows.
+- No part of the path can start with a dot. Such folders, like OpenTofu's
+  `.terraform`, belong to other tools, and OpenCurdle skips them when it
+  [looks for leftover stack folders](/reference/cli/#check).
+- Backslashes, control characters and `<>:"|?*` are errors, and so are
+  parts that end with a dot or a space, or that Windows reserves for
+  devices, such as `con`, `nul` or `com1`, with or without an extension.
+  This applies to the default folder too, so an env or a stack named `nul`
+  needs another `dir`.
 
 ### needs
 

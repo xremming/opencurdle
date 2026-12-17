@@ -672,6 +672,101 @@ stack "app" {
 			summary: "Invalid stack folder",
 		},
 		{
+			name: "stacks folder as a stack folder",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "./"
+}`,
+			summary: "Invalid stack folder",
+			detail:  "cannot be the stacks folder itself",
+			line:    4,
+		},
+		{
+			// Orphans skips dot folders, so such a stack would never be
+			// reported as left over once it is removed.
+			name: "stack folder starting with a dot",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "envs/.terraform"
+}`,
+			summary: "Invalid stack folder",
+			detail:  `a part that starts with a dot, ".terraform"`,
+			line:    4,
+		},
+		{
+			name: "stack folder with a backslash",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "dev\\app"
+}`,
+			summary: "Invalid stack folder",
+			detail:  "contains a backslash",
+			line:    4,
+		},
+		{
+			name: "stack folder with a character Windows does not allow",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "dev/app?"
+}`,
+			summary: "Invalid stack folder",
+			detail:  `a character that Windows does not allow in file names, "app?"`,
+			line:    4,
+		},
+		{
+			name: "stack folder ending with a space",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "dev /app"
+}`,
+			summary: "Invalid stack folder",
+			detail:  `ends with a dot or a space, "dev "`,
+			line:    4,
+		},
+		{
+			// The default folder is checked too, and the error points at
+			// the stack, since no dir is set.
+			name: "default stack folder reserved on Windows",
+			src: `env "dev" {}
+stack "nul" {
+  envs = [envs.dev]
+}`,
+			summary: "Invalid stack folder",
+			detail:  `The folder "dev/nul" has a part that Windows reserves for a device, "nul"`,
+			line:    2,
+		},
+		{
+			name: "stack folder reserved on Windows with an extension",
+			src: `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  dir  = "Com1.d/app"
+}`,
+			summary: "Invalid stack folder",
+			detail:  `reserves for a device, "Com1.d"`,
+			line:    4,
+		},
+		{
+			name: "nested stack folders",
+			src: `env "dev" {}
+stack "outer" {
+  envs = [envs.dev]
+  dir  = "dev"
+}
+stack "inner" {
+  envs = [envs.dev]
+  dir  = "DEV/inner/x"
+}`,
+			summary: "Nested stack folder",
+			detail:  `dev/inner would be generated in the folder "DEV/inner/x", inside the folder "dev" of dev/outer`,
+			line:    8,
+		},
+		{
 			name: "unsupported data source type",
 			src: `data "yaml" "x" {
   path = "x.yaml"
