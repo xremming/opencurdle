@@ -1068,3 +1068,83 @@ stack "app" {
 		})
 	}
 }
+
+// waitingSecrets logs every key it is asked for and waits for $RELEASE to
+// exist before printing a value, unless SIGTERM ends it first.
+const waitingSecrets = `#!/bin/sh
+trap 'echo "$1 got TERM" >> "$SECRET_LOG"; exit 143' TERM
+echo "$1" >> "$SECRET_LOG"
+while [ ! -f "$RELEASE" ]; do sleep 0.01; done
+echo "value-of-$1"
+`
+
+func TestSignalStopsSecrets(t *testing.T) {
+	// Even an interrupt that OpenCurdle does not forward to OpenTofu stops
+	// a secret command, which holds no state lock.
+	for _, signal := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		t.Run(signal.String(), func(t *testing.T) {
+			release := filepath.Join(t.TempDir(), "release")
+			h := newHarness(t, twoEnvs, "RELEASE="+release)
+			h.writeScript("secrets", waitingSecrets)
+
+			sigs := make(chan os.Signal)
+			result := make(chan error, 1)
+			go func() {
+				_, err := Run(context.Background(), h.cfg, h.instances("dev/app", "prod/app"), Plan, Options{
+					Executable: filepath.Join(h.dir, "tofu"),
+					Environ:    h.environ,
+					Stdout:     &strings.Builder{},
+					Stderr:     &strings.Builder{},
+					Signals:    sigs,
+				})
+				result <- err
+			}()
+
+			waitForLine(t, h.secretLog, "token-dev")
+			sigs <- signal
+
+			err := awaitRun(t, result, release)
+			if want := "stopped while reading secrets, because OpenCurdle received " + signal.String(); err == nil || err.Error() != want {
+				t.Errorf("error = %v, want %q", err, want)
+			}
+			if diff := cmp.Diff([]string{"token-dev", "token-dev got TERM"}, h.lines(h.secretLog)); diff != "" {
+				t.Errorf("secret reads (-want +got):\n%s", diff)
+			}
+			if calls := h.lines(h.tofuLog); len(calls) != 0 {
+				t.Errorf("OpenTofu ran: %v", calls)
+			}
+		})
+	}
+}
+
+// waitForLine waits until the file at path has the given line.
+func waitForLine(t *testing.T, path, line string) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		content, _ := os.ReadFile(path)
+		if slices.Contains(strings.Split(string(content), "\n"), line) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never got the line %q:\n%s", path, line, content)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// awaitRun returns the error of a run, or fails the test when the run does
+// not end in time, after releasing what the run waits for.
+func awaitRun(t *testing.T, result <-chan error, release string) error {
+	t.Helper()
+
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(10 * time.Second):
+		_ = os.WriteFile(release, nil, 0o600)
+		t.Fatal("the run did not stop")
+		return nil
+	}
+}

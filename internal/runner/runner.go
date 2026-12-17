@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/xremming/opencurdle/internal/config"
 )
@@ -92,10 +94,11 @@ type Options struct {
 
 	// Signals delivers the signals OpenCurdle received. After any of them
 	// the run stops before its next step, and fails even when no step
-	// follows. Every signal except os.Interrupt is also forwarded to the
-	// running OpenTofu process. An interrupt from Ctrl-C already reaches
-	// OpenTofu through the terminal, and a second one would make it shut
-	// down without releasing state locks. It may be nil.
+	// follows. A running secret command is sent SIGTERM, and no further
+	// secret is read. Every signal except os.Interrupt is also forwarded to
+	// the running OpenTofu process. An interrupt from Ctrl-C already
+	// reaches OpenTofu through the terminal, and a second one would make it
+	// shut down without releasing state locks. It may be nil.
 	Signals <-chan os.Signal
 
 	// ForwardInterrupt forwards os.Interrupt as well. Set it when OpenCurdle
@@ -132,7 +135,12 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 	opts.Executable = executable
 
-	sig := &signals{forwardInterrupt: opts.ForwardInterrupt}
+	// Secret commands hold no state locks, so unlike OpenTofu they are
+	// stopped as soon as a signal arrives, instead of every remaining one
+	// running first, each perhaps asking to unlock a secret manager.
+	secretCtx, cancelSecrets := context.WithCancel(ctx)
+	defer cancelSecrets()
+	sig := &signals{forwardInterrupt: opts.ForwardInterrupt, onSignal: cancelSecrets}
 	if opts.Signals != nil {
 		done := make(chan struct{})
 		defer close(done)
@@ -151,7 +159,12 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	var errs []error
 	var omitted []string
 	for _, inst := range instances {
-		environ, left, err := resolver.environ(ctx, inst, scope)
+		environ, left, err := resolver.environ(secretCtx, inst, scope)
+		// A secret command that a signal stopped fails, which is no reason
+		// to report it.
+		if received := sig.received(); received != nil {
+			return nil, fmt.Errorf("stopped while reading secrets, because OpenCurdle received %s", received)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("stack instance %s: %w", inst.ID, err))
 			continue
@@ -475,6 +488,9 @@ type signals struct {
 	// forwardInterrupt forwards os.Interrupt too, for runs outside a
 	// terminal.
 	forwardInterrupt bool
+
+	// onSignal is called on every signal. It may be nil.
+	onSignal func()
 }
 
 func (s *signals) watch(ch <-chan os.Signal, done <-chan struct{}) {
@@ -489,6 +505,9 @@ func (s *signals) watch(ch <-chan os.Signal, done <-chan struct{}) {
 				s.forward(s.process, received)
 			}
 			s.mu.Unlock()
+			if s.onSignal != nil {
+				s.onSignal()
+			}
 		}
 	}
 }
@@ -759,6 +778,10 @@ func (r *secretResolver) warnShell(w io.Writer) {
 	}
 }
 
+// secretStopDelay is how long a secret command may take to end after a
+// signal stopped the run, before it is killed.
+const secretStopDelay = 5 * time.Second
+
 // read runs a secret's source command, substituting its key for "$KEY".
 func (r *secretResolver) read(ctx context.Context, s *config.InstanceSecret) (string, error) {
 	cacheKey := [2]string{s.Source, s.Key}
@@ -778,6 +801,10 @@ func (r *secretResolver) read(ctx context.Context, s *config.InstanceSecret) (st
 
 	var stdout strings.Builder
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	// A stopped run asks the command to end, so that one waiting for a
+	// password can restore the terminal, and kills it only if it does not.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = secretStopDelay
 	cmd.Env = r.opts.Environ
 	// Secret managers may ask the user to unlock them, so the command gets
 	// the terminal; only its output is captured.

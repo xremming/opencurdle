@@ -375,6 +375,10 @@ it was sent to OpenCurdle alone, for example by `kill -INT` or a CI runner
 cancelling the job. A run that receives either signal always fails, even
 when the OpenTofu command it interrupted was the last one and finished.
 
+A signal that arrives while secrets are read stops the run at once: the
+running secret command is sent `SIGTERM`, and killed if it has not ended
+five seconds later, and no further secret is read.
+
 ### Plan summary
 
 `plan` ends with a summary of every plan, in run order:
