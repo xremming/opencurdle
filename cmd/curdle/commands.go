@@ -516,6 +516,9 @@ func runInstances(c *cli, cfg *config.Config, action runner.Action, instances []
 		}
 	}
 	if err != nil {
+		if runErr, ok := errors.AsType[*runner.RunError](err); ok {
+			writeRunSummary(log, action, runErr.Instances)
+		}
 		fmt.Fprintf(c.stderr, "\nThe run failed: %s.\n", err)
 		return 1
 	}
@@ -534,6 +537,34 @@ func runInstances(c *cli, cfg *config.Config, action runner.Action, instances []
 	}
 
 	return 0
+}
+
+// writeRunSummary lists how far a run other than a plan got with each
+// instance. A run of one instance needs no list, since its error says it.
+func writeRunSummary(w io.Writer, action runner.Action, outcomes []runner.InstanceOutcome) {
+	if len(outcomes) < 2 {
+		return
+	}
+
+	width := 0
+	for _, o := range outcomes {
+		width = max(width, len(o.ID))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nSummary of \"%s\" for %s:\n\n", action, plural(len(outcomes), "stack instance"))
+	for _, o := range outcomes {
+		status := "not run"
+		switch o.Status {
+		case runner.Completed:
+			status = "completed"
+		case runner.Failed:
+			status = "failed: " + strings.TrimPrefix(o.Err.Error(), "stack instance "+o.ID+": ")
+		case runner.Stopped:
+			status = "stopped before completing"
+		}
+		fmt.Fprintf(&b, "  %-*s  %s\n", width, o.ID, status)
+	}
+	_, _ = io.WriteString(w, b.String())
 }
 
 func inspect(c *cli) int {

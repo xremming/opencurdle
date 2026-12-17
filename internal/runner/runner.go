@@ -115,10 +115,11 @@ type Options struct {
 // configures providers. With NoBackend, init reads none, and neither does providers
 // lock.
 //
-// Init, apply, providers lock and force-unlock stop at the first failure. A plan changes
-// nothing, so a plan run goes on after a failed instance, to report on every
-// instance, and returns the result of each, in the given order, even when it
-// fails.
+// Init, apply, providers lock and force-unlock stop at the first failure.
+// Once the secrets are read, their error is a *RunError, which says how far
+// each instance got. A plan changes nothing, so a plan run goes on after
+// a failed instance, to report on every instance, and returns the result of
+// each, in the given order, even when it fails.
 func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, action Action, opts Options) ([]*PlanResult, error) {
 	tool := cfg.Tool
 	if opts.Executable == "" {
@@ -213,12 +214,23 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		}
 		return nil
 	}
-	// finish completes the results of a plan run that ends with err.
+	// outcomes says how far each instance of a run other than a plan got.
+	outcomes := make([]InstanceOutcome, len(instances))
+	for i, inst := range instances {
+		outcomes[i] = InstanceOutcome{ID: inst.ID, Status: NotRun}
+	}
+	// finish completes the results of a run that ends with err.
 	finish := func(err error) ([]*PlanResult, error) {
-		markWaits(results)
 		if err == nil {
 			err = interrupted()
 		}
+		if action != Plan {
+			if err == nil {
+				return nil, nil
+			}
+			return nil, &RunError{Err: err, Instances: outcomes}
+		}
+		markWaits(results)
 		return results, err
 	}
 
@@ -254,7 +266,10 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		}
 
 		var stepErr error
-		for _, args := range steps {
+		for j, args := range steps {
+			if j > 0 {
+				outcomes[i].Status = Stopped
+			}
 			if err := ctx.Err(); err != nil {
 				return finish(err)
 			}
@@ -273,10 +288,13 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		var stop *stopError
 		switch {
 		case stepErr == nil:
+			outcomes[i].Status = Completed
 		case errors.As(stepErr, &stop):
 			return finish(stepErr)
 		case action != Plan:
-			return nil, stepErr
+			outcomes[i].Status = Failed
+			outcomes[i].Err = stepErr
+			return finish(stepErr)
 		default:
 			results[i].Status = PlanFailed
 			results[i].Err = stepErr
@@ -289,9 +307,6 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		}
 	}
 
-	if action != Plan {
-		return nil, interrupted()
-	}
 	if len(failed) > 0 {
 		return finish(fmt.Errorf("planning failed for %s", strings.Join(failed, ", ")))
 	}
@@ -495,6 +510,47 @@ func runToolTo(dir string, args, environ []string, stdout io.Writer, opts Option
 
 	return cmd.Wait()
 }
+
+// RunError is the error of an init, apply, providers lock or force-unlock run
+// that failed or stopped once an instance had started. After a partial apply,
+// which instances were applied matters as much as the error.
+type RunError struct {
+	Err error
+
+	// Instances says how far each instance got, in run order.
+	Instances []InstanceOutcome
+}
+
+func (e *RunError) Error() string { return e.Err.Error() }
+
+func (e *RunError) Unwrap() error { return e.Err }
+
+// InstanceOutcome is how far a run got with one instance.
+type InstanceOutcome struct {
+	ID     string
+	Status RunStatus
+
+	// Err is why the instance failed.
+	Err error
+}
+
+// RunStatus says how far a run got with an instance.
+type RunStatus string
+
+const (
+	// Completed means that every step of the instance succeeded.
+	Completed RunStatus = "completed"
+
+	// Failed means that a step of the instance failed.
+	Failed RunStatus = "failed"
+
+	// Stopped means that the run stopped after some steps of the instance,
+	// such as after the init of an apply.
+	Stopped RunStatus = "stopped"
+
+	// NotRun means that the run stopped before the instance.
+	NotRun RunStatus = "not_run"
+)
 
 // stopError is the error of a run that a signal stopped before a step.
 type stopError struct {

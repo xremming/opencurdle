@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/zclconf/go-cty/cty"
 
@@ -451,12 +453,72 @@ func TestSecretFailuresStopBeforeOpenTofu(t *testing.T) {
 func TestApplyStopsAtFirstFailure(t *testing.T) {
 	h := newHarness(t, twoEnvs, "FAIL_ON=dev_app apply")
 
-	err := h.run(Apply, true, "dev/app", "prod/app")
-	if err == nil || !strings.Contains(err.Error(), "dev/app: tofu apply: exit status 3") {
+	err := h.run(Apply, true, "dev/slow", "dev/app", "prod/app")
+	if err == nil || err.Error() != "stack instance dev/app: tofu apply: exit status 3" {
 		t.Errorf("error = %v", err)
 	}
-	if got := h.lines(h.tofuLog); len(got) != 2 {
+	if got := h.lines(h.tofuLog); len(got) != 4 {
 		t.Errorf("tofu calls after the failure: %v", got)
+	}
+
+	// The error says how far each instance got.
+	var runErr *RunError
+	if !errors.As(err, &runErr) {
+		t.Fatalf("error %v is not a *RunError", err)
+	}
+	want := []InstanceOutcome{
+		{ID: "dev/slow", Status: Completed},
+		{ID: "dev/app", Status: Failed, Err: runErr.Err},
+		{ID: "prod/app", Status: NotRun},
+	}
+	if diff := cmp.Diff(want, runErr.Instances, cmpopts.EquateErrors()); diff != "" {
+		t.Errorf("outcomes (-want +got):\n%s", diff)
+	}
+}
+
+func TestStoppedRunOutcomes(t *testing.T) {
+	// A run that stops between the steps of an instance has started it,
+	// but not completed it.
+	release := filepath.Join(t.TempDir(), "release")
+	h := newHarness(t, signalStacks, "RELEASE="+release, "SLOW_STEP=init")
+	h.writeScript("tofu", signalTofu)
+
+	sigs := make(chan os.Signal)
+	done := make(chan outcome, 1)
+	go func() {
+		results, err := Run(context.Background(), h.cfg, h.instances("dev/first", "dev/slow", "dev/app"), Apply, Options{
+			Executable: filepath.Join(h.dir, "tofu"),
+			Environ:    h.environ,
+			Stdout:     &strings.Builder{},
+			Stderr:     &strings.Builder{},
+			Signals:    sigs,
+		})
+		done <- outcome{results, err}
+	}()
+	waitForLine(t, h.tofuLog, "dev_slow init started")
+	sigs <- os.Interrupt
+	// A second send returns once the run has recorded the first signal,
+	// so the step cannot end before it.
+	sigs <- os.Interrupt
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := awaitRun(t, done, release)
+	var runErr *RunError
+	if !errors.As(run.err, &runErr) {
+		t.Fatalf("error %v is not a *RunError", run.err)
+	}
+	want := []InstanceOutcome{
+		{ID: "dev/first", Status: Completed},
+		{ID: "dev/slow", Status: Stopped},
+		{ID: "dev/app", Status: NotRun},
+	}
+	if diff := cmp.Diff(want, runErr.Instances); diff != "" {
+		t.Errorf("outcomes (-want +got):\n%s", diff)
+	}
+	if got, want := runErr.Error(), "stopped before running dev/slow, because OpenCurdle received interrupt"; got != want {
+		t.Errorf("error = %q, want %q", got, want)
 	}
 }
 

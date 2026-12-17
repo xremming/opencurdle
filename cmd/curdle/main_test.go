@@ -723,6 +723,41 @@ func TestForceUnlockCommand(t *testing.T) {
 	}
 }
 
+func TestRunSummaryAfterFailure(t *testing.T) {
+	dir := t.TempDir()
+	src := "env \"dev\" {}\nstack \"a\" {\n  envs = [envs.dev]\n}\nstack \"b\" {\n  envs = [envs.dev]\n}\nstack \"c\" {\n  envs = [envs.dev]\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tofu := filepath.Join(t.TempDir(), "tofu")
+	script := "#!/bin/sh\nif [ \"$(basename \"$PWD\") $1\" = \"b apply\" ]; then exit 3; fi\n"
+	if err := os.WriteFile(tofu, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CURDLE_TOFU", tofu)
+	t.Setenv("TF_PLUGIN_CACHE_DIR", "")
+
+	// After a partial apply, which instances were applied matters as much
+	// as the error.
+	code, stdout, stderr := runCommand(t, "apply", "--dir", dir, "--auto-approve")
+	if code != 1 || !strings.Contains(stderr, "The run failed: stack instance dev/b: tofu apply: exit status 3.") {
+		t.Errorf("apply: code %d, stderr %q", code, stderr)
+	}
+	want := "\nSummary of \"apply\" for 3 stack instances:\n\n" +
+		"  dev/a  completed\n" +
+		"  dev/b  failed: tofu apply: exit status 3\n" +
+		"  dev/c  not run\n"
+	if !strings.HasSuffix(stdout, want) {
+		t.Errorf("stdout = %q, want it to end with %q", stdout, want)
+	}
+
+	// The error of a run of one instance says it all.
+	code, stdout, _ = runCommand(t, "apply", "--dir", dir, "--auto-approve", "dev/b")
+	if code != 1 || strings.Contains(stdout, "Summary of") {
+		t.Errorf("apply dev/b: code %d, stdout %q", code, stdout)
+	}
+}
+
 func TestLockTimeoutFlag(t *testing.T) {
 	for _, args := range [][]string{{"plan", "--lock-timeout=5x"}, {"apply", "--lock-timeout=-1s"}} {
 		if code, _, stderr := runCommand(t, args...); code != 1 || !strings.Contains(stderr, "--lock-timeout must be a duration such as 30s or 5m") {

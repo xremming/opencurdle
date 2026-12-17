@@ -324,6 +324,24 @@ stack instances:
    nothing, so it goes on with the next instance, to summarize every plan.
    Either way, OpenCurdle exits with status 1 when a command failed.
 
+When `init`, `apply` or [`providers lock`](#providers-lock) fails or is
+[stopped by a signal](#signals) in a run of more than one instance, it ends
+with a summary of how far it got with each instance, in run order, since
+after a partial apply which stacks were applied matters as much as the
+error:
+
+```text
+Summary of "apply" for 3 stack instances:
+
+  dev/network   completed
+  dev/database  failed: tofu apply: exit status 1
+  dev/app       not run
+```
+
+An instance that the run stopped between its `init` and its `apply` is
+listed as "stopped before completing". [`plan`](#plan-summary) has a summary
+of its own.
+
 ### Init flags
 
 `init` takes flags of its own, which it passes to `tofu init` in every
@@ -365,6 +383,8 @@ changes planned for it. The [summary](#plan-summary) marks such plans.
 OpenTofu is the `CURDLE_TOFU` environment variable if it is set, and
 `tofu` from `PATH` otherwise. Terraform is `CURDLE_TERRAFORM` or
 `terraform` from `PATH`.
+
+### Signals
 
 Pressing Ctrl-C lets the current OpenTofu command handle the interruption as
 usual and then stops the run before the next OpenTofu command, including the
