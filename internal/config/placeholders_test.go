@@ -172,3 +172,28 @@ func TestRemoteStateName(t *testing.T) {
 		t.Errorf("RemoteStateName = %s", got)
 	}
 }
+
+func TestReadablePlaceholders(t *testing.T) {
+	const explanation = " Secrets and outputs of other stacks are only known when OpenTofu runs, so they can only be used as they are or inserted into strings."
+
+	tests := []struct {
+		detail string
+		want   string
+	}{
+		{"No placeholder here.", "No placeholder here."},
+		{
+			`Got "Bearer \x00curdle-secret:token\x00".`,
+			`Got "Bearer ${secret.token}".` + explanation,
+		},
+		{
+			`Got "\x00curdle-output:global/dns\x01.zones[\"a\"]\x00".`,
+			`Got "${needs[\"global/dns\"].zones[\"a\"]}".` + explanation,
+		},
+	}
+
+	for _, tt := range tests {
+		if got := readablePlaceholders(tt.detail); got != tt.want {
+			t.Errorf("readablePlaceholders(%s) =\n%s\nwant\n%s", tt.detail, got, tt.want)
+		}
+	}
+}

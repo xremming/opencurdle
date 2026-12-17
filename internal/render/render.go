@@ -412,7 +412,7 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 			}
 			// Property names of objects in expressions are templates too.
 			if template {
-				key = escapeTemplate(key)
+				key = config.EscapeTemplate(key)
 			}
 			out[key] = val
 		}
@@ -424,10 +424,10 @@ func (r *renderer) convert(v cty.Value, template bool, from origin) (any, error)
 }
 
 func (r *renderer) convertString(s string, template bool, from origin) (any, error) {
-	parts, malformed := config.SplitPlaceholders(s)
+	t, err := config.ParseTemplate(s)
 	secrets, outputs := 0, 0
 	unmarkedSecret, unmarkedOutput := false, false
-	for _, part := range parts {
+	for _, part := range t {
 		switch {
 		case part.Secret != "":
 			secrets++
@@ -437,6 +437,7 @@ func (r *renderer) convertString(s string, template bool, from origin) (any, err
 			unmarkedOutput = unmarkedOutput || !slices.Contains(from.refs, any(*part.Output))
 		}
 	}
+	malformed := err != nil
 
 	switch {
 	case unmarkedOutput || (malformed && from.output):
@@ -453,36 +454,19 @@ func (r *renderer) convertString(s string, template bool, from origin) (any, err
 		return s, nil
 	}
 
-	var out strings.Builder
-	for i, part := range parts {
-		switch {
-		case part.Secret != "":
-			r.secrets[part.Secret] = true
-			fmt.Fprintf(&out, "${var.%s}", part.Secret)
-			continue
-		case part.Output != nil:
-			r.outputs[part.Output.Instance] = true
-			fmt.Fprintf(&out, "${data.terraform_remote_state.%s.outputs%s}", remoteStateName(part.Output.Instance), part.Output.Path)
-			continue
-		}
-
-		text := escapeTemplate(part.Text)
-		// A literal "$" right before a reference would turn the reference
-		// into the escape sequence "$${", so it is written as an
-		// interpolation of its own.
-		if i+1 < len(parts) && !parts[i+1].IsText() && strings.HasSuffix(text, "$") {
-			text = strings.TrimSuffix(text, "$") + `${"$"}`
-		}
-		out.WriteString(text)
-	}
-
-	return out.String(), nil
+	return t.Format(r.ref, nil), nil
 }
 
-// remoteStateName names the terraform_remote_state data source that reads
-// the state of an instance, such as "global_dns" for global/dns.
-func remoteStateName(id string) string {
-	return strings.ReplaceAll(id, "/", "_")
+// ref returns the OpenTofu expression that a secret or an output reference
+// becomes, and records what it uses.
+func (r *renderer) ref(p config.StringPart) string {
+	if p.Secret != "" {
+		r.secrets[p.Secret] = true
+		return "var." + p.Secret
+	}
+
+	r.outputs[p.Output.Instance] = true
+	return "data.terraform_remote_state." + config.RemoteStateName(p.Output.Instance) + ".outputs" + p.Output.Path
 }
 
 // remoteStates returns the terraform_remote_state data sources for the
@@ -503,7 +487,7 @@ func (r *renderer) remoteStates(cfg *config.Config, inst *config.Instance) (map[
 			return nil, fmt.Errorf("the outputs of %s are read, but it is not being generated", id)
 		}
 
-		name := remoteStateName(id)
+		name := config.RemoteStateName(id)
 		if previous, ok := readers[name]; ok {
 			return nil, fmt.Errorf("the outputs of %s and %s would both be read through data.terraform_remote_state.%s; rename an env or a stack", previous, id, name)
 		}
@@ -610,13 +594,6 @@ func (r *renderer) object(b *config.Body) (map[string]any, error) {
 	}
 
 	return out, nil
-}
-
-// escapeTemplate escapes the sequences OpenTofu would read as the start of an
-// interpolation or a directive.
-func escapeTemplate(s string) string {
-	s = strings.ReplaceAll(s, "${", "$${")
-	return strings.ReplaceAll(s, "%{", "%%{")
 }
 
 // inferType derives a variable type from a value. Tuples whose elements share

@@ -225,19 +225,3 @@ func EscapeTemplate(s string) string {
 func RemoteStateName(instanceID string) string {
 	return strings.ReplaceAll(instanceID, "/", "_")
 }
-
-// IsText reports whether the part is literal text.
-func (p StringPart) IsText() bool {
-	return !p.isRef()
-}
-
-// SplitPlaceholders splits s like ParseTemplate, and reports whether s
-// contained a malformed placeholder instead of an error.
-func SplitPlaceholders(s string) ([]StringPart, bool) {
-	t, err := ParseTemplate(s)
-	if err != nil {
-		return nil, true
-	}
-
-	return t, false
-}

@@ -227,7 +227,7 @@ func writeMapping(b *strings.Builder, val cty.Value, indent int) error {
 	for it := val.ElementIterator(); it.Next(); {
 		key, elem := it.Element()
 		b.WriteString("\n" + strings.Repeat(" ", indent+2))
-		b.WriteString(quotedString([]templateSegment{{text: key.AsString()}}))
+		b.WriteString(`"` + quoteText(config.EscapeTemplate(key.AsString())) + `"`)
 		b.WriteString(" = ")
 		if err := writeValue(b, elem, indent+2, true); err != nil {
 			return err
@@ -245,76 +245,20 @@ func writeMapping(b *strings.Builder, val cty.Value, indent int) error {
 // stacks are interpolations of the references they stand for and literal
 // text is escaped.
 func writeString(b *strings.Builder, s string, indent int, heredoc bool) error {
-	parts, malformed := config.SplitPlaceholders(s)
-	if malformed {
+	t, err := config.ParseTemplate(s)
+	if err != nil {
 		return errors.New("a function changed a secret or an output of another stack, which are only known when OpenTofu runs; they can only be used as they are or inserted into strings")
 	}
 
-	var segments []templateSegment
-	for i, part := range parts {
-		switch {
-		case part.Secret != "":
-			segments = append(segments, templateSegment{interpolation: "secret." + part.Secret})
-		case part.Output != nil:
-			segments = append(segments, templateSegment{interpolation: `needs["` + part.Output.Instance + `"]` + part.Output.Path})
-		default:
-			// Literal "$" signs right before an interpolation would escape
-			// it, so they are interpolated themselves.
-			text := strings.TrimRight(part.Text, "$")
-			if signs := len(part.Text) - len(text); signs > 0 && i+1 < len(parts) && !parts[i+1].IsText() {
-				segments = append(segments,
-					templateSegment{text: text},
-					templateSegment{interpolation: `"` + strings.Repeat("$", signs) + `"`})
-				continue
-			}
-			segments = append(segments, templateSegment{text: part.Text})
-		}
-	}
-
-	if text, ok := heredocString(segments, indent); heredoc && ok {
+	if text, ok := heredocString(t.Format(config.StringPart.Expr, nil), indent); heredoc && ok {
 		b.WriteString(text)
 	} else {
-		b.WriteString(quotedString(segments))
+		// Only literal text is quoted, because an interpolation holds an
+		// expression, whose own strings keep their quotes.
+		b.WriteString(`"` + t.Format(config.StringPart.Expr, quoteText) + `"`)
 	}
 
 	return nil
-}
-
-// templateSegment is a piece of a string written as an HCL template: literal
-// text or an interpolation.
-type templateSegment struct {
-	text string
-
-	// interpolation is the expression of an interpolation, or empty for
-	// literal text.
-	interpolation string
-}
-
-// templateText escapes the sequences that start an interpolation or a
-// directive in a template.
-func templateText(s string) string {
-	return strings.NewReplacer("${", "$${", "%{", "%%{").Replace(s)
-}
-
-// template joins segments into the source of a template, without quotes.
-func template(segments []templateSegment, escape func(string) string) string {
-	var b strings.Builder
-	for _, segment := range segments {
-		if segment.interpolation != "" {
-			b.WriteString("${" + segment.interpolation + "}")
-		} else {
-			b.WriteString(escape(templateText(segment.text)))
-		}
-	}
-
-	return b.String()
-}
-
-// quotedString writes a template as a quoted HCL string. Only literal text
-// is escaped, because an interpolation holds an expression, whose own
-// strings keep their quotes.
-func quotedString(segments []templateSegment) string {
-	return `"` + template(segments, quoteText) + `"`
 }
 
 // quoteText escapes text for a quoted HCL string. HCL has fewer escape
@@ -344,16 +288,16 @@ func quoteText(text string) string {
 	return b.String()
 }
 
-// heredocString writes a template as a heredoc when it has several lines and
-// a heredoc reads back as the same string: it must end with a newline and
-// have no other control characters or line breaks than newlines, and no
-// other whitespace than spaces and tabs.
+// heredocString writes the source of a template as a heredoc when it has
+// several lines and a heredoc reads back as the same string: it must end
+// with a newline and have no other control characters or line breaks than
+// newlines, and no other whitespace than spaces and tabs.
 //
 // Nested heredocs are indented with <<-, which removes the common
 // indentation of the lines that are not blank, so they also need a line that
 // starts without whitespace. Blank lines are left as they are.
-func heredocString(segments []templateSegment, indent int) (string, bool) {
-	body, ok := strings.CutSuffix(template(segments, func(s string) string { return s }), "\n")
+func heredocString(template string, indent int) (string, bool) {
+	body, ok := strings.CutSuffix(template, "\n")
 	if !ok || !strings.Contains(body, "\n") {
 		return "", false
 	}

@@ -335,7 +335,9 @@ required_provider "acme" {
   version = "1.0"
 }
 provider "acme" {
-  token = "Bearer ${secret.token}"
+  token   = "Bearer ${secret.token}"
+  escaped = "$${x} ${secret.token}"
+  plain   = "$${x}"
 }
 stack "database" {
   envs = [envs.dev]
@@ -365,6 +367,10 @@ stack "api" {
 	}
 	for _, want := range []string{
 		`"token": "Bearer ${secret.token}"`,
+		// A string with references is shown as template source, in which a
+		// literal "${" is escaped, and any other string as it is.
+		`"escaped": "$${x} ${secret.token}"`,
+		`"plain": "${x}"`,
 		`"host": "${needs[\"dev/database\"].hosts[\"primary\"]}:5432"`,
 		`"reads": [`,
 		`"url": {

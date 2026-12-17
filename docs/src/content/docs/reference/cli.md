@@ -592,9 +592,10 @@ backend "s3"                                     stack "database" (stacks.hcl:12
   another type, has its own line.
 - `dir`, `parallelism` and `include_with_dependents` are listed even when no
   layer sets them, as built-in defaults.
-- Values from secrets appear as `${secret.<name>}`. A setting whose value the
-  instance does not keep, such as the source of an app, appears as written. A
-  variable's type appears as in the generated files, with its defaults.
+- Values from secrets appear as `${secret.<name>}`, as in
+  [inspect](#inspect). A setting whose value the instance does not keep,
+  such as the source of an app, appears as written. A variable's type
+  appears as in the generated files, with its defaults.
 
 A path limits the output to one block or setting, with block labels as
 separate parts: `labels`, `labels.team`, `variable.region.type` or
@@ -694,7 +695,10 @@ Each instance has:
 | `secrets` | The secrets the instance uses, with their `name`, `source` and `key`. |
 
 Values from secrets appear as `${secret.<name>}`, and outputs of other stacks
-as `${needs["<id>"].<output>}`.
+as `${needs["<id>"].<output>}`. A string that contains such a reference is
+shown as a template, in which a literal `${` or `%{` is escaped as `$${` or
+`%%{`, so that references can be told apart from text. Any other string is
+shown as it is.
 
 ## JSON output
 

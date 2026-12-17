@@ -259,7 +259,7 @@ func quoteHCL(s string) string {
 	_ = enc.Encode(s)
 	quoted := strings.TrimSuffix(b.String(), "\n")
 
-	return strings.NewReplacer("${", "$${", "%{", "%%{").Replace(quoted)
+	return EscapeTemplate(quoted)
 }
 
 func hclIdentifier(s string) bool {

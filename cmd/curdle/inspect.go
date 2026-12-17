@@ -218,26 +218,20 @@ func plainValue(val cty.Value) any {
 	}
 }
 
-// plainString shows placeholders as the references they stand for.
+// plainString shows a string with references to secrets and outputs as the
+// source of a template, such as "Bearer ${secret.token}", in which literal
+// "${" and "%{" are escaped so that the references can be told apart. A
+// string without references is shown as it is.
 func plainString(s string) string {
-	parts, malformed := config.SplitPlaceholders(s)
-	if malformed {
+	t, err := config.ParseTemplate(s)
+	if err != nil {
+		return strings.ReplaceAll(s, "\x00", `\u0000`)
+	}
+	if !t.HasRefs() {
 		return s
 	}
 
-	var out strings.Builder
-	for _, part := range parts {
-		switch {
-		case part.Secret != "":
-			out.WriteString("${secret." + part.Secret + "}")
-		case part.Output != nil:
-			out.WriteString(`${needs["` + part.Output.Instance + `"]` + part.Output.Path + "}")
-		default:
-			out.WriteString(part.Text)
-		}
-	}
-
-	return out.String()
+	return t.Format(config.StringPart.Expr, nil)
 }
 
 func orEmpty[T any](items []T) []T {

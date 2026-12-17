@@ -819,35 +819,24 @@ func environmentValue(v cty.Value, secret func(name string) (string, error)) (st
 		}
 	}
 
-	parts, malformed := config.SplitPlaceholders(v.AsString())
-	hasSecret := slices.ContainsFunc(parts, func(p config.StringPart) bool { return p.Secret != "" })
+	t, err := config.ParseTemplate(v.AsString())
+	hasSecret := slices.ContainsFunc(t, func(p config.StringPart) bool { return p.Secret != "" })
 	// A placeholder that no mark names was made by changing the text of
 	// another one, and would stand for a different secret.
-	unmarked := slices.ContainsFunc(parts, func(p config.StringPart) bool {
+	unmarked := slices.ContainsFunc(t, func(p config.StringPart) bool {
 		_, ok := marks[config.SecretRef{Name: p.Secret}]
 		return p.Secret != "" && !ok
 	})
-	if malformed || unmarked || (fromSecret && !hasSecret) {
+	if err != nil || unmarked || (fromSecret && !hasSecret) {
 		return "", errors.New("a secret was changed by a function; secrets can only be inserted into strings as they are")
 	}
 
-	var out strings.Builder
-	for _, part := range parts {
-		if part.Output != nil {
+	return t.Resolve(func(p config.StringPart) (string, error) {
+		if p.Output != nil {
 			return "", errors.New("an output of another stack cannot be used in an environment variable")
 		}
-		if part.Secret == "" {
-			out.WriteString(part.Text)
-			continue
-		}
-		value, err := secret(part.Secret)
-		if err != nil {
-			return "", err
-		}
-		out.WriteString(value)
-	}
-
-	return out.String(), nil
+		return secret(p.Secret)
+	})
 }
 
 // secretsInBody returns the names of the secrets a provider configuration
@@ -879,8 +868,8 @@ func secretsInValue(v cty.Value) []string {
 	switch {
 	case ty == cty.String:
 		var names []string
-		parts, _ := config.SplitPlaceholders(v.AsString())
-		for _, part := range parts {
+		t, _ := config.ParseTemplate(v.AsString())
+		for _, part := range t {
 			if part.Secret != "" {
 				names = append(names, part.Secret)
 			}

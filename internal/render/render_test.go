@@ -550,6 +550,53 @@ stack "app" {
 	}
 }
 
+// Literal "$" signs right before a reference must stay literal however many
+// there are. They come from locals, where "$$" is not an escape sequence.
+func TestRenderDollarsBeforeReferences(t *testing.T) {
+	src := secretPreamble + `
+locals {
+  one   = "a$"
+  two   = "a$$"
+  three = "a$$$"
+}
+required_provider "api" {
+  source  = "acme/api"
+  version = "1.0"
+}
+provider "api" {
+  one   = "${local.one}${secret.token}"
+  two   = "${local.two}${secret.token}"
+  three = "${local.three}${secret.token}"
+}
+stack "database" {
+  envs = [envs.dev]
+}
+stack "app" {
+  envs      = [envs.dev]
+  needs     = [stacks.database]
+  providers = [provider.api]
+  app {
+    source = "./apps/app"
+    one    = "${local.one}${needs.database.name}"
+    two    = "${local.two}${needs.database.name}"
+    three  = "${local.three}${needs.database.name}"
+  }
+}`
+	out := renderStack(t, src, "dev/app")
+
+	signs := map[string]string{"one": "$", "two": "$$", "three": "$$$"}
+	for name, dollars := range signs {
+		want := `a${"` + dollars + `"}${var.token}`
+		if got := get(t, out, "provider", "api", 0, name); got != want {
+			t.Errorf("provider argument %s = %#v, want %#v", name, got, want)
+		}
+		want = `a${"` + dollars + `"}${data.terraform_remote_state.dev_database.outputs.name}`
+		if got := get(t, out, "module", "app", name); got != want {
+			t.Errorf("app argument %s = %#v, want %#v", name, got, want)
+		}
+	}
+}
+
 func TestRenderEscapesObjectKeys(t *testing.T) {
 	cfg, vars := renderOne(t, `env "dev" {}
 stack "app" {

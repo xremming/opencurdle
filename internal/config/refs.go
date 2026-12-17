@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/zclconf/go-cty/cty"
@@ -163,15 +164,36 @@ func convertValue(val cty.Value, want cty.Type, expr hcl.Expression, ctx *hcl.Ev
 // bytes escaped.
 var (
 	quotedSecretPlaceholder = regexp.MustCompile(`\\x00curdle-secret:(.*?)\\x00`)
-	quotedOutputPlaceholder = regexp.MustCompile(`\\x00curdle-output:([^/]*)/(.*?)\\x01(.*?)\\x00`)
+	quotedOutputPlaceholder = regexp.MustCompile(`\\x00curdle-output:(.*?)\\x01(.*?)\\x00`)
 )
 
 // readablePlaceholders replaces the placeholders in a diagnostic's detail
 // with the references they stand for, and explains why they cannot be used
 // like other values.
 func readablePlaceholders(detail string) string {
-	replaced := quotedSecretPlaceholder.ReplaceAllString(detail, "${secret.$1}")
-	replaced = quotedOutputPlaceholder.ReplaceAllString(replaced, `${needs[\"$1/$2\"]$3}`)
+	replace := func(re *regexp.Regexp, part func(groups []string) StringPart) func(string) string {
+		return func(match string) string {
+			groups := re.FindStringSubmatch(match)
+			// The groups are quoted like the rest of the message, and so is
+			// the reference written in their place.
+			for i := 1; i < len(groups); i++ {
+				unquoted, err := strconv.Unquote(`"` + groups[i] + `"`)
+				if err != nil {
+					return match
+				}
+				groups[i] = unquoted
+			}
+			quoted := strconv.Quote("${" + part(groups).Expr() + "}")
+			return quoted[1 : len(quoted)-1]
+		}
+	}
+
+	replaced := quotedSecretPlaceholder.ReplaceAllStringFunc(detail, replace(quotedSecretPlaceholder, func(groups []string) StringPart {
+		return StringPart{Secret: groups[1]}
+	}))
+	replaced = quotedOutputPlaceholder.ReplaceAllStringFunc(replaced, replace(quotedOutputPlaceholder, func(groups []string) StringPart {
+		return StringPart{Output: &OutputRef{Instance: groups[1], Path: groups[2]}}
+	}))
 	if replaced == detail {
 		return detail
 	}
