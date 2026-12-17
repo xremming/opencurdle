@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -53,13 +55,70 @@ func Write(dir string, files []File) ([]string, error) {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return changed, err
 		}
-		if err := os.WriteFile(target, change.File.Content, 0o644); err != nil {
+		if err := replaceFile(target, change.File.Content); err != nil {
 			return changed, err
 		}
 		changed = append(changed, change.File.Path)
 	}
 
 	return changed, nil
+}
+
+// replaceFile writes content to a temporary file next to target and renames
+// it over target. An interrupted run therefore leaves either the old or the
+// new file, never a truncated one that plain OpenTofu cannot read, and a
+// symlink at target is replaced instead of followed out of the stacks
+// folder. An existing file keeps its permissions.
+func replaceFile(target string, content []byte) error {
+	perm, existing := fs.FileMode(0o644), false
+	if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() {
+		perm, existing = info.Mode().Perm(), true
+	}
+
+	tmp, err := createTemp(target, perm)
+	if err != nil {
+		return err
+	}
+	err = writeAndClose(tmp, content, perm, existing)
+	if err == nil {
+		err = os.Rename(tmp.Name(), target)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+
+	return nil
+}
+
+func writeAndClose(f *os.File, content []byte, perm fs.FileMode, chmod bool) error {
+	_, err := f.Write(content)
+	if err == nil && chmod {
+		// The umask applied when the file was created, but the permissions
+		// of the file it replaces are kept as they were.
+		err = f.Chmod(perm)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+
+	return errors.Join(err, f.Close())
+}
+
+// createTemp creates a new file in the folder of target, with a name that
+// OpenTofu ignores should the file be left behind: it starts with a dot and
+// does not end in .tf or .tf.json. Unlike os.CreateTemp, it creates the file
+// with perm, so that the umask applies as it does to other new files.
+func createTemp(target string, perm fs.FileMode) (*os.File, error) {
+	dir, name := filepath.Split(target)
+	for {
+		tmp := filepath.Join(dir, "."+name+"."+strconv.FormatUint(rand.Uint64(), 36)+".tmp")
+		f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return f, err
+	}
 }
 
 // Orphans returns the folders under dir, relative and with forward slashes,

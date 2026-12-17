@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -480,6 +481,72 @@ func TestWriteSkipsUnchangedFiles(t *testing.T) {
 	}
 	if len(changed) != 0 {
 		t.Errorf("second write changed %v", changed)
+	}
+}
+
+// A symlink in a stack folder must not redirect a write out of the stacks
+// folder: the link itself is replaced by the generated file.
+func TestWriteReplacesSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "dev", "app", VariablesFile)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, target); err != nil {
+		t.Skipf("cannot create symlinks: %v", err)
+	}
+
+	files := []File{{Path: "dev/app/" + VariablesFile, Content: []byte("{}\n")}}
+	if _, err := Write(dir, files); err != nil {
+		t.Fatal(err)
+	}
+
+	if content, err := os.ReadFile(outside); err != nil || string(content) != "outside\n" {
+		t.Errorf("the symlink's target was changed to %q, %v", content, err)
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() {
+		t.Errorf("%s is %s, want a regular file", target, info.Mode())
+	}
+}
+
+func TestWriteKeepsPermissionsAndLeavesNoTemporaryFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permissions")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, VariablesFile)
+	if err := os.WriteFile(target, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o664); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Write(dir, []File{{Path: VariablesFile, Content: []byte("{}\n")}}); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o664 {
+		t.Errorf("permissions = %s, want -rw-rw-r--", info.Mode().Perm())
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("the folder holds %v, want only %s", entries, VariablesFile)
 	}
 }
 

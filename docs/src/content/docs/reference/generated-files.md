@@ -17,6 +17,12 @@ Other files in the folder are left alone, so hand-written `.tf` files can sit
 next to the generated ones, and OpenTofu's `.terraform` folder and
 `.terraform.lock.hcl` are never touched.
 
+A changed file is written next to the old one under a temporary name and
+then renamed over it, so an interrupted run leaves either the old or the new
+file, never a truncated one. It may also leave the temporary file behind, a
+hidden file ending in `.tmp` that OpenTofu ignores and that you can delete. A
+symlink in place of a generated file is replaced by the file, not followed.
+
 Both files use OpenTofu's [JSON
 syntax](https://opentofu.org/docs/language/syntax/json/), with sorted keys and
 two-space indentation.
