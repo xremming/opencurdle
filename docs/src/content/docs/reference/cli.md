@@ -427,7 +427,8 @@ Found 1 destroy and 1 replacement in 2 stack instances.
   a reviewer has to look at. Imports, resources that move to a new address,
   and changed root module outputs are counted too. A move counts as a
   change even when nothing else about the resource changes, since applying
-  it rewrites the state.
+  it rewrites the state. An action that OpenCurdle does not know, from a
+  newer version of a tool, counts as a change, so that it is not hidden.
 - A stack that failed is listed as failed, and one the run did not reach,
   or whose plan it did not read, because it was interrupted, as not
   planned.

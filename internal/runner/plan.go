@@ -128,6 +128,11 @@ func parsePlan(data []byte) (PlanChanges, error) {
 		case slices.Contains(actions, "delete"):
 			c.Replace++
 			c.Replaced = append(c.Replaced, rc.Address)
+		// An action that a newer tool added does something, and a summary
+		// that calls it no change would hide it from a reviewer and from
+		// --detailed-exitcode.
+		case !slices.Equal(actions, []string{"no-op"}) && !slices.Equal(actions, []string{"read"}):
+			c.Change++
 		}
 	}
 	for _, oc := range plan.OutputChanges {

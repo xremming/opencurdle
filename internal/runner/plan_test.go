@@ -57,8 +57,78 @@ func TestParsePlan(t *testing.T) {
 		t.Errorf("a plan with only a move has no changes: %+v", moveOnly)
 	}
 
+	// An action that a newer tool adds counts as a change rather than as
+	// none.
+	unknown, err := parsePlan([]byte(`{"resource_changes": [{"address": "a.b", "mode": "managed", "change": {"actions": ["transmogrify"]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(PlanChanges{Change: 1}, unknown); diff != "" {
+		t.Errorf("unknown action (-want +got):\n%s", diff)
+	}
+
 	if _, err := parsePlan([]byte("not json")); err == nil {
 		t.Error("expected an error for invalid JSON")
+	}
+}
+
+func TestParseTerraformPlan(t *testing.T) {
+	// "show -json" of Terraform 1.17.3 for a plan that creates a resource,
+	// moves and updates another, and adds an output.
+	const plan = `{
+  "format_version": "1.2",
+  "terraform_version": "1.17.3",
+  "resource_changes": [
+    {
+      "address": "terraform_data.b",
+      "previous_address": "terraform_data.a",
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "b",
+      "provider_name": "terraform.io/builtin/terraform",
+      "change": {
+        "actions": ["update"],
+        "before": {"id": "a-id", "input": null, "output": null, "store": null, "triggers_replace": null},
+        "after": {"id": "a-id", "input": "x", "store": null, "triggers_replace": null},
+        "after_unknown": {"output": true},
+        "before_sensitive": {},
+        "after_sensitive": {}
+      }
+    },
+    {
+      "address": "terraform_data.new",
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "new",
+      "provider_name": "terraform.io/builtin/terraform",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"input": null, "output": null, "store": null, "triggers_replace": null},
+        "after_unknown": {"id": true},
+        "before_sensitive": false,
+        "after_sensitive": {}
+      }
+    }
+  ],
+  "output_changes": {
+    "o": {
+      "actions": ["create"],
+      "before": null,
+      "after": "v",
+      "after_unknown": false,
+      "before_sensitive": false,
+      "after_sensitive": false
+    }
+  }
+}`
+
+	got, err := parsePlan([]byte(plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(PlanChanges{Add: 1, Change: 1, Move: 1, Outputs: 1}, got); diff != "" {
+		t.Errorf("changes (-want +got):\n%s", diff)
 	}
 }
 
