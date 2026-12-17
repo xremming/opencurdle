@@ -14,6 +14,15 @@ curdle fmt --check
 curdle fmt
 cmp .tflint.hcl want/tflint.hcl
 
+# Another tool's file without a leading dot is loaded, and the error says
+# that it probably belongs to that tool and how to keep the two apart, even
+# though Terragrunt uses OpenCurdle's locals and terraform blocks too.
+cp terragrunt.txt terragrunt.hcl
+! curdle validate
+stderr 'on terragrunt\.hcl line 5'
+stderr 'terragrunt\.hcl is named like a file of another'
+stderr 'with a \.curdle file'
+
 -- curdle.hcl --
 env "dev" {}
 
@@ -32,6 +41,13 @@ tflint {
 plugin "terraform" {
   enabled = true
   preset  = "recommended"
+}
+-- terragrunt.txt --
+locals {
+  region = "eu-north-1"
+}
+terraform {
+  source = "../modules/vpc"
 }
 -- want/tflint.hcl --
 tflint {

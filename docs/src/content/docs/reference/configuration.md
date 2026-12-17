@@ -9,7 +9,11 @@ configuration. How you split blocks between files is up to you.
 
 Files whose name starts with a dot are skipped, so other tools' configuration
 in the same folder, such as TFLint's `.tflint.hcl`, is neither read nor
-formatted.
+formatted. Other tools' `.hcl` files without a dot, such as Terragrunt's
+`terragrunt.hcl` or Packer's `.pkr.hcl` files, are read and fail with errors
+about unexpected blocks. Keep the configuration in a folder of its own
+instead, and point to it with a [`.curdle` file](/reference/cli/#finding-the-configuration)
+at the repository root.
 
 Names of envs, stacks, providers, secret sources, secrets and data sources
 must start with a letter or an underscore and contain only letters, digits,

@@ -77,6 +77,7 @@ func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 		}}
 	}
 	if diags.HasErrors() {
+		hintForeignFiles(files, diags)
 		return nil, diags
 	}
 
@@ -95,6 +96,7 @@ func (l *Loader) LoadDir(dir string) (*Config, hcl.Diagnostics) {
 	cfg := st.load(files)
 	diags = append(diags, st.diags...)
 	if diags.HasErrors() {
+		hintForeignFiles(files, diags)
 		return nil, diags
 	}
 
@@ -190,6 +192,70 @@ func (st *state) errorf(subject *hcl.Range, summary, format string, args ...any)
 		Detail:   fmt.Sprintf(format, args...),
 		Subject:  subject,
 	})
+}
+
+// foreignFileSuffixes end the names of .hcl files that other tools keep
+// next to their configuration, such as Terragrunt's terragrunt.hcl or
+// Packer's templates. They are known by name because they often use
+// OpenCurdle's block names too, such as Terragrunt's locals and terraform.
+var foreignFileSuffixes = []string{
+	"terragrunt.hcl", ".terragrunt.hcl", "terragrunt.stack.hcl", "terragrunt.values.hcl",
+	".pkr.hcl", ".pkrvars.hcl", ".nomad.hcl", ".tftest.hcl", ".tfmock.hcl",
+}
+
+// hintForeignFiles explains the first error about each file that most likely
+// belongs to another tool: one named like another tool's file, or one in
+// which OpenCurdle knows none of the top-level blocks and arguments. HCL's
+// errors about unexpected blocks do not tell that such a file is not meant
+// for OpenCurdle, nor how to keep the two apart.
+func hintForeignFiles(files []*hcl.File, diags hcl.Diagnostics) {
+	bodies := map[string]*hclsyntax.Body{}
+	for _, file := range files {
+		if body, ok := file.Body.(*hclsyntax.Body); ok {
+			bodies[body.SrcRange.Filename] = body
+		}
+	}
+
+	seen := map[string]bool{}
+	for _, diag := range diags {
+		if diag.Subject == nil || seen[diag.Subject.Filename] {
+			continue
+		}
+		filename := diag.Subject.Filename
+		seen[filename] = true
+
+		name := filepath.Base(filename)
+		var reason string
+		switch {
+		case name == MarkerFile:
+			continue
+		case slices.ContainsFunc(foreignFileSuffixes, func(suffix string) bool { return name == suffix || strings.HasSuffix(name, suffix) }):
+			reason = fmt.Sprintf("%s is named like a file of another tool, so it probably belongs to that tool.", name)
+		case bodies[filename] != nil && foreignBody(bodies[filename]):
+			reason = fmt.Sprintf("None of the blocks and arguments in %s are OpenCurdle's, so it probably belongs to another tool.", name)
+		default:
+			continue
+		}
+		diag.Detail += fmt.Sprintf(" %s Every .hcl file next to %s is part of the configuration, unless its name starts with a dot: keep the configuration in a folder of its own, and point to it with a %s file.",
+			reason, MarkerFile, pointerFiles[0])
+	}
+}
+
+// foreignBody reports whether a file has top-level blocks or arguments, but
+// none that the root schema knows.
+func foreignBody(body *hclsyntax.Body) bool {
+	for name := range body.Attributes {
+		if slices.ContainsFunc(rootSchema.Attributes, func(attr hcl.AttributeSchema) bool { return attr.Name == name }) {
+			return false
+		}
+	}
+	for _, block := range body.Blocks {
+		if slices.ContainsFunc(rootSchema.Blocks, func(header hcl.BlockHeaderSchema) bool { return header.Type == block.Type }) {
+			return false
+		}
+	}
+
+	return len(body.Attributes)+len(body.Blocks) > 0
 }
 
 func (st *state) load(files []*hcl.File) *Config {

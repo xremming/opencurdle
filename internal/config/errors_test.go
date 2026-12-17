@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1303,6 +1304,43 @@ func TestLoadMultipleFiles(t *testing.T) {
 	}
 	if len(cfg.Instances) != 1 || cfg.Instances[0].ID != "dev/app" || cfg.Instances[0].Dir != "dev/app" {
 		t.Errorf("instances = %+v", cfg.Instances)
+	}
+}
+
+// TestForeignFileHint checks that the first error about a file named like
+// another tool's, or with nothing of OpenCurdle's in it, points it out as
+// another tool's, while a misspelling in a file of the configuration gets no
+// such hint.
+func TestForeignFileHint(t *testing.T) {
+	const hint = "keep the configuration in a folder of its own"
+
+	_, diags, _ := loadSource(t, map[string]string{
+		"curdle.hcl": `env "dev" {}`,
+		// Terragrunt uses OpenCurdle's locals and terraform blocks too, so
+		// only its name tells, and the first error is in the terraform block.
+		"terragrunt.hcl": `locals {
+  region = "eu-north-1"
+}
+terraform {
+  source = "../modules/vpc"
+}`,
+		"other.hcl": `remote_state {
+  backend = "s3"
+}
+inputs = {}`,
+		"stacks.hcl": `stack "app" { envs = [envs.dev] }
+stak "typo" {}`,
+	})
+
+	var hinted []string
+	for _, diag := range diags {
+		if strings.Contains(diag.Detail, hint) {
+			hinted = append(hinted, filepath.Base(diag.Subject.Filename))
+		}
+	}
+	slices.Sort(hinted)
+	if !slices.Equal(hinted, []string{"other.hcl", "terragrunt.hcl"}) {
+		t.Errorf("hinted at %v, want other.hcl and terragrunt.hcl once each in:\n%s", hinted, diags.Error())
 	}
 }
 
