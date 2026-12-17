@@ -34,23 +34,10 @@
     "required_version": "~> 1.12"
   },
   "variable": {
-    "env": {
-      "type": "string"
-    },
     "identity_admin_password": {
       "description": "The secret \"identity_admin_password\", which OpenCurdle passes as TF_VAR_identity_admin_password when it runs the stack.",
       "sensitive": true,
       "type": "string"
-    },
-    "project": {
-      "type": "string"
-    },
-    "region": {
-      "type": "string"
-    },
-    "tenants": {
-      "description": "Every tenant, keyed by ID.",
-      "type": "map(object({domains=list(string),name=string,plan=string}))"
     }
   }
 }

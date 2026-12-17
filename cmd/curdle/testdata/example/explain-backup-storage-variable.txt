@@ -1,8 +1,8 @@
-dev/api
+backups/backup-storage
 
 variable "tenants"
-  description = "Every tenant, keyed by ID."              defaults (curdle.hcl:47)
+  description = "Every tenant, keyed by ID."              stack "backup-storage" (stacks.hcl:109)
   type        = map(object({domains=list(string),name=string,plan=string}))
-                                                          defaults (curdle.hcl:49)
+                                                          stack "backup-storage" (stacks.hcl:111)
   value       = {"acme":{"domains":["example.com","www.example.com"],"name":"Acme","plan":"enterprise"},"globex":{"domains":["globex.example.org"],"name":"Globex","plan":"standard"},"initech":{"domains":["initech.example.net"],"name":"Initech","plan":"standard"}}
-                                                          defaults (curdle.hcl:48)
+                                                          stack "backup-storage" (stacks.hcl:110)

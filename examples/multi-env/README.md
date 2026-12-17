@@ -1,8 +1,9 @@
 # Multi-env example
 
 A realistic OpenCurdle setup for a made-up company, Acme. It is also the
-generator's acceptance test: the committed `stacks/` folder is the expected
-output, and CI fails when generating it again gives a different result.
+generator's acceptance test: the generated files in the committed `stacks/`
+folder are the expected output, and CI fails when generating them again gives
+a different result.
 
 ## What it shows
 
@@ -18,8 +19,11 @@ output, and CI fails when generating it again gives a different result.
   env, through `needs`.
 - Secrets in provider configuration (`keycloak`) and in `environment` blocks
   (`dns`, `ci-runners`), read with `pass` when OpenTofu runs.
-- A JSON data file, `data/tenants.json`, that every stack receives as a typed
-  `tenants` variable.
+- A JSON data file, `data/tenants.json`, read once and passed to the stacks
+  that need the tenants.
+- A stack without an app: the resources of `backup-storage` are in a
+  hand-written `main.tf` in its stack folder, which reads root variables that
+  the configuration declares, such as a typed `tenants` variable.
 - A provider alias: the `api` stack also uses `provider.google.shared` to
   publish DNS records in the shared project, and its app receives it.
 - Two versions of one provider: the `ci-runners` stack requires

@@ -86,9 +86,16 @@ stack "monitoring" {
   }
 }
 
+# A stack without an app: its resources are in a hand-written main.tf in its
+# stack folder, next to the generated files, and read the root variables
+# declared here.
 stack "backup-storage" {
   envs      = [envs.backups]
   providers = [provider.google]
+
+  variables {
+    location = "EU"
+  }
 
   variable "retention_days" {
     type        = number
@@ -96,10 +103,16 @@ stack "backup-storage" {
     value       = 35
   }
 
-  app {
-    source = "./apps/backup-storage"
-
-    location = "EU"
+  # An explicit type, because the one inferred from the value would be an
+  # object with an attribute per tenant.
+  variable "tenants" {
+    description = "Every tenant, keyed by ID."
+    value       = local.tenants
+    type = map(object({
+      name    = string
+      domains = list(string)
+      plan    = string
+    }))
   }
 }
 

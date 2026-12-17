@@ -110,7 +110,7 @@ func TestExampleOutputs(t *testing.T) {
 		{"example/graph-prod.dot", []string{"graph", "prod/"}},
 		{"example/explain-prod-api.txt", []string{"explain", "prod/api"}},
 		{"example/explain-prod-api-min-instances.json", []string{"explain", "--json", "prod/api", "app.min_instances"}},
-		{"example/explain-dev-api-variable.txt", []string{"explain", "dev/api", "variable.tenants"}},
+		{"example/explain-backup-storage-variable.txt", []string{"explain", "backups/backup-storage", "variable.tenants"}},
 	}
 	// The commands run in the example's folder, since they show the paths
 	// of files outside the working folder relative to it only inside a git
@@ -399,7 +399,8 @@ func fileExists(p string) bool {
 // TestExampleIsHermetic generates the example from scratch somewhere else,
 // with a different working directory and an environment in which no command
 // can run, and expects exactly the committed files. Generation must give the
-// same result on every machine and in CI.
+// same result on every machine and in CI. Hand-written files in the stack
+// folders stay, and must come through unchanged.
 func TestExampleIsHermetic(t *testing.T) {
 	ignored := gitignorePatterns(t, filepath.Join(exampleDir, ".gitignore"))
 	want := readTree(t, filepath.Join(exampleDir, "stacks"), ignored)
@@ -408,8 +409,12 @@ func TestExampleIsHermetic(t *testing.T) {
 	if err := os.CopyFS(copyDir, os.DirFS(exampleDir)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(copyDir, "stacks")); err != nil {
-		t.Fatal(err)
+	for file := range want {
+		if name := path.Base(file); name == render.ConfigFile || name == render.VariablesFile {
+			if err := os.Remove(filepath.Join(copyDir, "stacks", filepath.FromSlash(file))); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 
 	t.Chdir(t.TempDir())
@@ -418,7 +423,7 @@ func TestExampleIsHermetic(t *testing.T) {
 	t.Setenv("CURDLE_DIR", filepath.Join(t.TempDir(), "not-a-configuration"))
 	t.Setenv("CURDLE_TOFU", "/nonexistent/tofu")
 	t.Setenv("TF_DATA_DIR", "/nonexistent")
-	t.Setenv("TF_VAR_project", "from-the-environment")
+	t.Setenv("TF_VAR_location", "from-the-environment")
 	t.Setenv("TF_PLUGIN_CACHE_DIR", "/nonexistent")
 
 	code, _, stderr := runCommand(t, "generate", "--dir", copyDir)

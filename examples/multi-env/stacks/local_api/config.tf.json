@@ -72,20 +72,5 @@
       }
     },
     "required_version": "~> 1.12"
-  },
-  "variable": {
-    "env": {
-      "type": "string"
-    },
-    "project": {
-      "type": "string"
-    },
-    "region": {
-      "type": "string"
-    },
-    "tenants": {
-      "description": "Every tenant, keyed by ID.",
-      "type": "map(object({domains=list(string),name=string,plan=string}))"
-    }
   }
 }

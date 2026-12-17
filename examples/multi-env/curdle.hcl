@@ -6,7 +6,7 @@ opentofu {
   version = "~> 1.12"
 }
 
-# Every stack receives the tenants, so they are read once here.
+# Several stacks need the tenants, so they are read once here.
 data "json" "tenants" {
   path = "data/tenants.json"
 }
@@ -35,21 +35,5 @@ defaults {
     managed-by = "opencurdle"
     env        = env.id
     stack      = stack.name
-  }
-
-  variables {
-    env     = env.id
-    project = params.cloud_project
-    region  = params.region
-  }
-
-  variable "tenants" {
-    description = "Every tenant, keyed by ID."
-    value       = local.tenants
-    type = map(object({
-      name    = string
-      domains = list(string)
-      plan    = string
-    }))
   }
 }

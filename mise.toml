@@ -22,7 +22,7 @@ goreleaser = "2.20.6"
 description = "Format Go code and the example's OpenTofu and curdle files."
 run = [
   "golangci-lint fmt",
-  "tofu fmt -recursive examples/multi-env/apps",
+  "tofu fmt -recursive examples/multi-env",
   "go run ./cmd/curdle fmt --dir examples/multi-env",
 ]
 
@@ -46,8 +46,8 @@ description = "Check spelling in code and documentation."
 run = "typos"
 
 [tasks."lint:tofu"]
-description = "Check the formatting of the example apps, and validate them and the example's stacks."
-run = "tofu fmt -check -recursive examples/multi-env/apps && scripts/validate-example.sh"
+description = "Check the formatting of the example's OpenTofu files, and validate its apps and stacks."
+run = "tofu fmt -check -recursive examples/multi-env && scripts/validate-example.sh"
 
 [tasks."lint:hcl"]
 description = "Check the formatting of the example's configuration."

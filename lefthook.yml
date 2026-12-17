@@ -18,7 +18,7 @@ pre-commit:
       run: mise run lint:typos
     tofu-fmt:
       glob: "examples/**/*.tf"
-      run: tofu fmt -check -recursive examples/multi-env/apps
+      run: tofu fmt -check -recursive examples/multi-env
     hcl-fmt:
       glob: "examples/**/*.hcl"
       run: mise run lint:hcl
