@@ -1,0 +1,69 @@
+# A plan that only moves a resource rewrites the state on apply, so it has
+# changes: the summary counts the move and --detailed-exitcode exits with 2,
+# as the tools do. The stack starts from hand-written local state, so that
+# nothing is ever applied.
+
+[!tool] skip 'needs OpenTofu or Terraform'
+
+! curdle plan --detailed-exitcode
+status 2
+stdout 'terraform_data\.a has moved to terraform_data\.b'
+stdout '^  dev/app  1 to move$'
+
+curdle plan --summary json
+stdout '"move": 1,'
+stdout '"changed": 1,'
+
+curdle plan --summary markdown
+stdout '^\| `dev/app` \| 1 to move \|$'
+stdout '^<summary><code>dev/app</code>: 1 to move</summary>$'
+
+# The tool agrees.
+[tool] ! tf -chdir=stacks/dev_app plan -detailed-exitcode
+[tool] status 2
+
+-- curdle.hcl --
+env "dev" {}
+
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+
+stack "app" {
+  envs = [envs.dev]
+}
+-- stacks/dev_app/main.tf --
+resource "terraform_data" "b" {}
+
+moved {
+  from = terraform_data.a
+  to   = terraform_data.b
+}
+-- stacks/dev_app/terraform.tfstate --
+{
+  "version": 4,
+  "terraform_version": "1.6.0",
+  "serial": 1,
+  "lineage": "8f4b3c2a-0000-4000-8000-000000000003",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "a",
+      "provider": "provider[\"terraform.io/builtin/terraform\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "a-id",
+            "input": null,
+            "output": null,
+            "triggers_replace": null
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    }
+  ]
+}

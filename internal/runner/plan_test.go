@@ -22,6 +22,9 @@ func TestParsePlan(t *testing.T) {
     {"address": "a.forget", "mode": "managed", "change": {"actions": ["forget"]}},
     {"address": "a.import", "mode": "managed", "change": {"actions": ["no-op"], "importing": {"id": "x"}}},
     {"address": "a.import_update", "mode": "managed", "change": {"actions": ["update"], "importing": {"id": "y"}}},
+    {"address": "a.moved", "previous_address": "a.old", "mode": "managed", "change": {"actions": ["no-op"]}},
+    {"address": "a.moved_update", "previous_address": "a.older", "mode": "managed", "change": {"actions": ["update"]}},
+    {"address": "a.same", "previous_address": "a.same", "mode": "managed", "change": {"actions": ["no-op"]}},
     {"address": "data.a.read", "mode": "data", "change": {"actions": ["read"]}}
   ],
   "output_changes": {
@@ -35,13 +38,23 @@ func TestParsePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := PlanChanges{
-		Add: 1, Change: 2, Replace: 2, Destroy: 1, Forget: 1, Import: 2, Outputs: 1,
+		Add: 1, Change: 3, Replace: 2, Destroy: 1, Forget: 1, Import: 2, Move: 2, Outputs: 1,
 		Replaced:  []string{"a.replace", "a.replace_first"},
 		Destroyed: []string{"a.delete"},
 		Forgotten: []string{"a.forget"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("changes (-want +got):\n%s", diff)
+	}
+
+	// A plan that only moves a resource changes the state, so it has
+	// changes, as "plan -detailed-exitcode" says.
+	moveOnly, err := parsePlan([]byte(`{"resource_changes": [{"address": "a.new", "previous_address": "a.old", "mode": "managed", "change": {"actions": ["no-op"]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !moveOnly.Any() {
+		t.Errorf("a plan with only a move has no changes: %+v", moveOnly)
 	}
 
 	if _, err := parsePlan([]byte("not json")); err == nil {

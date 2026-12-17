@@ -56,6 +56,11 @@ func (r *PlanResult) Pending() bool {
 type PlanChanges struct {
 	Add, Change, Replace, Destroy, Forget, Import int
 
+	// Move counts the resources that move to a new address, whatever else
+	// happens to them. Applying a move rewrites the state, so it is a
+	// change even when nothing else about the resource is.
+	Move int
+
 	// Outputs counts the root module outputs that change.
 	Outputs int
 
@@ -66,16 +71,17 @@ type PlanChanges struct {
 
 // Any reports whether the plan changes anything.
 func (c PlanChanges) Any() bool {
-	return c.Add+c.Change+c.Replace+c.Destroy+c.Forget+c.Import+c.Outputs > 0
+	return c.Add+c.Change+c.Replace+c.Destroy+c.Forget+c.Import+c.Move+c.Outputs > 0
 }
 
 // planJSON is the part of "show -json <plan>" that a summary needs. OpenTofu
 // and Terraform write the same format.
 type planJSON struct {
 	ResourceChanges []struct {
-		Address string     `json:"address"`
-		Mode    string     `json:"mode"`
-		Change  changeJSON `json:"change"`
+		Address         string     `json:"address"`
+		PreviousAddress string     `json:"previous_address"`
+		Mode            string     `json:"mode"`
+		Change          changeJSON `json:"change"`
 	} `json:"resource_changes"`
 	OutputChanges map[string]changeJSON `json:"output_changes"`
 }
@@ -100,6 +106,9 @@ func parsePlan(data []byte) (PlanChanges, error) {
 		}
 		if len(rc.Change.Importing) > 0 && string(rc.Change.Importing) != "null" {
 			c.Import++
+		}
+		if rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address {
+			c.Move++
 		}
 		actions := rc.Change.Actions
 		switch {

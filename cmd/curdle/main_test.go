@@ -435,6 +435,9 @@ func TestInitFlags(t *testing.T) {
 
 func TestPlanDetailedExitcode(t *testing.T) {
 	const changes = `{"resource_changes":[{"address":"terraform_data.a","mode":"managed","change":{"actions":["create"]}}]}`
+	// A move rewrites the state, so "tofu plan -detailed-exitcode" exits
+	// with 2 for it too.
+	const moves = `{"resource_changes":[{"address":"terraform_data.b","previous_address":"terraform_data.a","mode":"managed","change":{"actions":["no-op"]}}]}`
 	tests := []struct {
 		name, plan string
 		args       []string
@@ -442,6 +445,7 @@ func TestPlanDetailedExitcode(t *testing.T) {
 	}{
 		{"no changes", "{}", []string{"--detailed-exitcode"}, 0},
 		{"changes", changes, []string{"--detailed-exitcode"}, 2},
+		{"only moves", moves, []string{"--detailed-exitcode"}, 2},
 		{"changes without the flag", changes, nil, 0},
 		{"failed show", "not json", []string{"--detailed-exitcode"}, 1},
 	}

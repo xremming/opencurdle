@@ -359,8 +359,10 @@ Found 1 destroy and 1 replacement in 2 stack instances.
 ```
 
 - Destroyed, replaced and forgotten resources are named, since they are what
-  a reviewer has to look at. Imports and changed root module outputs are
-  counted too.
+  a reviewer has to look at. Imports, resources that move to a new address,
+  and changed root module outputs are counted too. A move counts as a
+  change even when nothing else about the resource changes, since applying
+  it rewrites the state.
 - A stack that failed is listed as failed, and one the run did not reach,
   because it was interrupted, as not planned.
 
@@ -407,7 +409,7 @@ The JSON has the `tool` and one entry per instance, in run order:
 |---|---|
 | `id`, `env`, `stack`, `dir` | As in [`list --json`](#list). |
 | `status` | `planned`, `failed` or `not_planned`. |
-| `changes` | Counts of `add`, `change`, `replace`, `destroy`, `forget`, `import` and changed `outputs`. |
+| `changes` | Counts of `add`, `change`, `replace`, `destroy`, `forget`, `import`, `move` and changed `outputs`. |
 | `replaced`, `destroyed`, `forgotten` | The addresses of those resources. |
 | `waits_for` | The needed instances whose changes the plan does not include yet. Empty when the plan is final. |
 | `error` | Why the instance failed. |
@@ -420,10 +422,10 @@ or replaces a resource, for CI that should not let such changes through
 unnoticed.
 
 `--detailed-exitcode` makes `plan` exit with status 2 when every plan
-succeeded and any of them has changes, including changes to outputs only,
-as `tofu plan -detailed-exitcode` does for one stack. A failed plan still
-exits with 1, and so does a plan that `--fail-on-destroy` rejects. Status 0
-means that nothing changes.
+succeeded and any of them has changes, including moves or changes to
+outputs only, as `tofu plan -detailed-exitcode` does for one stack. A failed
+plan still exits with 1, and so does a plan that `--fail-on-destroy`
+rejects. Status 0 means that nothing changes.
 
 The plans are saved in a temporary folder that only the user can read, since
 plan files can hold secrets, and removed when the run ends. OpenTofu's

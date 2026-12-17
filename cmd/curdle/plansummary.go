@@ -39,6 +39,7 @@ func totalPlans(results []*runner.PlanResult) planTotals {
 		t.Destroy += c.Destroy
 		t.Forget += c.Forget
 		t.Import += c.Import
+		t.Move += c.Move
 		t.Outputs += c.Outputs
 		switch r.Status {
 		case runner.PlanFailed:
@@ -62,15 +63,15 @@ func totalPlans(results []*runner.PlanResult) planTotals {
 
 // describeChanges writes what a plan does, such as "2 to add, 1 to destroy".
 // Destroyed, replaced and forgotten resources are named, up to maxAddresses
-// each when limit is set, since they are what a reviewer has to look at.
-func describeChanges(c runner.PlanChanges, limit bool, code bool) string {
+// each, since they are what a reviewer has to look at.
+func describeChanges(c runner.PlanChanges, code bool) string {
 	named := func(n int, verb string, addresses []string) string {
 		text := fmt.Sprintf("%d to %s", n, verb)
 		if len(addresses) == 0 {
 			return text
 		}
 		shown := addresses
-		if limit && len(shown) > maxAddresses {
+		if len(shown) > maxAddresses {
 			shown = shown[:maxAddresses]
 		}
 		quoted := make([]string, len(shown))
@@ -96,6 +97,9 @@ func describeChanges(c runner.PlanChanges, limit bool, code bool) string {
 	}
 	if c.Change > 0 {
 		parts = append(parts, fmt.Sprintf("%d to change", c.Change))
+	}
+	if c.Move > 0 {
+		parts = append(parts, fmt.Sprintf("%d to move", c.Move))
 	}
 	if c.Replace > 0 {
 		parts = append(parts, named(c.Replace, "replace", c.Replaced))
@@ -169,7 +173,7 @@ func writePlanText(w io.Writer, results []*runner.PlanResult, tool config.Tool) 
 		var status string
 		switch r.Status {
 		case runner.Planned:
-			status = describeChanges(r.Changes, true, false)
+			status = describeChanges(r.Changes, false)
 		case runner.PlanFailed:
 			status = "failed: see the output above"
 		case runner.NotPlanned:
@@ -225,6 +229,7 @@ type planChangesJSON struct {
 	Destroy int `json:"destroy"`
 	Forget  int `json:"forget"`
 	Import  int `json:"import"`
+	Move    int `json:"move"`
 	Outputs int `json:"outputs"`
 }
 
@@ -241,7 +246,7 @@ type planTotalsJSON struct {
 func changesJSON(c runner.PlanChanges) planChangesJSON {
 	return planChangesJSON{
 		Add: c.Add, Change: c.Change, Replace: c.Replace, Destroy: c.Destroy,
-		Forget: c.Forget, Import: c.Import, Outputs: c.Outputs,
+		Forget: c.Forget, Import: c.Import, Move: c.Move, Outputs: c.Outputs,
 	}
 }
 
@@ -289,7 +294,7 @@ func writePlanMarkdown(w io.Writer, results []*runner.PlanResult, tool config.To
 		var status string
 		switch r.Status {
 		case runner.Planned:
-			status = describeChanges(r.Changes, true, true)
+			status = describeChanges(r.Changes, true)
 			if r.Changes.Destroy+r.Changes.Replace > 0 {
 				status = "**" + status + "**"
 			}
@@ -354,7 +359,7 @@ func planSection(r *runner.PlanResult) string {
 	fence := strings.Repeat("`", max(3, longestRun(text, '`')+1))
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n<details>\n<summary><code>%s</code>: %s</summary>\n\n", r.Instance.ID, describeChanges(r.Changes, true, false))
+	fmt.Fprintf(&b, "\n<details>\n<summary><code>%s</code>: %s</summary>\n\n", r.Instance.ID, describeChanges(r.Changes, false))
 	fmt.Fprintf(&b, "%stext\n%s\n%s\n\n</details>\n", fence, text, fence)
 
 	return b.String()

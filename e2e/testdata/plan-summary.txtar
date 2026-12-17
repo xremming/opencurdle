@@ -211,6 +211,7 @@ locals {
         "destroy": 0,
         "forget": 0,
         "import": 0,
+        "move": 0,
         "outputs": 0
       },
       "replaced": [],
@@ -232,6 +233,7 @@ locals {
         "destroy": 1,
         "forget": 0,
         "import": 0,
+        "move": 0,
         "outputs": 0
       },
       "replaced": [],
@@ -254,6 +256,7 @@ locals {
         "destroy": 0,
         "forget": 0,
         "import": 0,
+        "move": 0,
         "outputs": 1
       },
       "replaced": [
@@ -276,6 +279,7 @@ locals {
         "destroy": 0,
         "forget": 0,
         "import": 0,
+        "move": 0,
         "outputs": 0
       },
       "replaced": [],
@@ -296,6 +300,7 @@ locals {
         "destroy": 0,
         "forget": 0,
         "import": 0,
+        "move": 0,
         "outputs": 0
       },
       "replaced": [],
@@ -313,6 +318,7 @@ locals {
     "destroy": 1,
     "forget": 0,
     "import": 0,
+    "move": 0,
     "outputs": 1,
     "instances": 5,
     "changed": 3,
