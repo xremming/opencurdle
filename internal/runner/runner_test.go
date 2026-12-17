@@ -22,14 +22,19 @@ import (
 
 // fakeTofu logs the folder, arguments and secret-carrying environment of
 // every call, with saved plans as PLAN<n>, and fails when its folder and
-// command, with or without its first argument, match FAIL_ON. "show -json" prints the plan in $PLANS/<folder>.json,
-// or an empty plan.
+// command, with or without its first argument, match an entry of the
+// comma-separated FAIL_ON. "show -json" prints the plan in
+// $PLANS/<folder>.json, or an empty plan.
 const fakeTofu = `#!/bin/sh
 args=$(echo "$*" | sed -E 's#[^ =]*/([0-9]+)\.tfplan#PLAN\1#g')
 echo "$(basename "$PWD") $args TF_VAR_token=${TF_VAR_token-} API_KEY=${API_KEY-}" >> "$TOFU_LOG"
-if [ "$(basename "$PWD") $1" = "${FAIL_ON-}" ] || [ "$(basename "$PWD") $1 $2" = "${FAIL_ON-}" ]; then
-  exit 3
-fi
+IFS=,
+for fail in ${FAIL_ON-}; do
+  if [ "$(basename "$PWD") $1" = "$fail" ] || [ "$(basename "$PWD") $1 $2" = "$fail" ]; then
+    exit 3
+  fi
+done
+unset IFS
 if [ "$1 $2" = "show -json" ]; then
   plan="${PLANS-}/$(basename "$PWD").json"
   if [ -f "$plan" ]; then cat "$plan"; else echo '{"format_version":"1.2"}'; fi
@@ -777,14 +782,58 @@ func TestProvidersLock(t *testing.T) {
 		t.Errorf("secrets were read: %v", reads)
 	}
 
-	// Like init, it stops at the first failure.
+	// Like init, it goes on after a failure, since it changes no state.
 	h = newHarness(t, twoEnvs, "FAIL_ON=dev_app providers")
 	err := lock(h, "dev/app", "dev/slow")
-	if err == nil || !strings.Contains(err.Error(), "dev/app: tofu providers lock: exit status 3") {
+	if err == nil || err.Error() != "stack instance dev/app: tofu providers lock: exit status 3" {
 		t.Errorf("error = %v", err)
 	}
-	if got := h.lines(h.tofuLog); len(got) != 2 {
-		t.Errorf("tofu calls after the failure: %v", got)
+	if got := h.lines(h.tofuLog); len(got) != 4 {
+		t.Errorf("tofu calls: %v", got)
+	}
+}
+
+func TestInitGoesOnAfterFailures(t *testing.T) {
+	run := func(h *harness, opts Options) error {
+		opts.Executable = filepath.Join(h.dir, "tofu")
+		opts.Environ = h.environ
+		opts.Stdout = &strings.Builder{}
+		opts.Stderr = &strings.Builder{}
+		_, err := Run(context.Background(), h.cfg, h.instances("dev/app", "dev/slow", "prod/app"), Init, opts)
+		return err
+	}
+
+	// Init changes no state, so every failure shows in one run.
+	h := newHarness(t, twoEnvs, "FAIL_ON=dev_app init,prod_app init")
+	err := run(h, Options{})
+	if err == nil || err.Error() != "init failed for dev/app, prod/app" {
+		t.Errorf("error = %v", err)
+	}
+	if got := h.lines(h.tofuLog); len(got) != 3 {
+		t.Errorf("tofu calls: %v", got)
+	}
+	runErr, ok := errors.AsType[*RunError](err)
+	if !ok {
+		t.Fatalf("error %v is not a *RunError", err)
+	}
+	var statuses []RunStatus
+	for _, o := range runErr.Instances {
+		statuses = append(statuses, o.Status)
+	}
+	if diff := cmp.Diff([]RunStatus{Failed, Completed, Failed}, statuses); diff != "" {
+		t.Errorf("statuses (-want +got):\n%s", diff)
+	}
+
+	// Migrating state moves it, so a failure stops the run.
+	for _, opts := range []Options{{MigrateState: true}, {ForceCopy: true}} {
+		h = newHarness(t, twoEnvs, "FAIL_ON=dev_app init")
+		err = run(h, opts)
+		if err == nil || err.Error() != "stack instance dev/app: tofu init: exit status 3" {
+			t.Errorf("%+v: error = %v", opts, err)
+		}
+		if got := h.lines(h.tofuLog); len(got) != 1 {
+			t.Errorf("%+v: tofu calls after the failure: %v", opts, got)
+		}
 	}
 }
 

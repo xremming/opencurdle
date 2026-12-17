@@ -320,9 +320,12 @@ stack instances:
    With a `terraform` block, every command runs `terraform` instead of
    `tofu`.
 
-4. `init` and `apply` stop at the first command that fails. `plan` changes
-   nothing, so it goes on with the next instance, to summarize every plan.
-   Either way, OpenCurdle exits with status 1 when a command failed.
+4. `apply` stops at the first command that fails, since later instances
+   may build on what the failed one should have applied, and so does `init`
+   with `--migrate-state` or `--force-copy`, which move state. `plan` and
+   any other `init` change no state, so they go on with the next instance,
+   to show every failure in one run. Either way, OpenCurdle exits with
+   status 1 when a command failed.
 
 When `init`, `apply` or [`providers lock`](#providers-lock) fails or is
 [stopped by a signal](#signals) in a run of more than one instance, it ends
@@ -604,7 +607,8 @@ In each stack folder, after writing the generated files, it runs:
 The platforms are the `--platform` flags, which may also be separated by
 commas, or else [`lock_platforms`](/reference/configuration/#opentofu) in
 the `opentofu` or `terraform` block. Without either, OpenTofu records the
-current platform only. The run stops at the first stack that fails.
+current platform only. Like `init`, the run goes on after a stack that
+fails, and then ends with a [summary](#init-plan-and-apply) of every stack.
 
 ### Lock files
 

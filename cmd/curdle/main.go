@@ -72,7 +72,8 @@ const runHelp = filtersHelp + `
 The generated files of the selected instances are updated first. OpenTofu
 comes from the CURDLE_TOFU environment variable, or "tofu" from PATH.
 With a terraform block, Terraform comes from CURDLE_TERRAFORM, or
-"terraform" from PATH. Init and apply stop at the first stack that fails.
+"terraform" from PATH. Apply, and init with --migrate-state or --force-copy,
+stop at the first stack that fails; plan and any other init go on.
 Secrets are read before OpenTofu or Terraform starts; a secret already set in
 the environment as TF_VAR_<name>, or as the environment variable that uses it,
 is not read again.`

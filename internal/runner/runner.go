@@ -115,11 +115,12 @@ type Options struct {
 // configures providers. With NoBackend, init reads none, and neither does providers
 // lock.
 //
-// Init, apply, providers lock and force-unlock stop at the first failure.
-// Once the secrets are read, their error is a *RunError, which says how far
-// each instance got. A plan changes nothing, so a plan run goes on after
-// a failed instance, to report on every instance, and returns the result of
-// each, in the given order, even when it fails.
+// Apply, force-unlock and an init that migrates state stop at the first
+// failure. Plan, providers lock and any other init change no state, so they
+// go on after a failed instance, to report on every instance. A plan run
+// returns the result of each instance, in the given order, even when it
+// fails. Once the secrets are read, the error of any other run is a
+// *RunError, which says how far each instance got.
 func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, action Action, opts Options) ([]*PlanResult, error) {
 	tool := cfg.Tool
 	if opts.Executable == "" {
@@ -234,7 +235,13 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		return results, err
 	}
 
+	// Apply changes infrastructure that later instances may build on, and
+	// migrating state moves it, so after a failure neither should touch
+	// further instances. The other actions change no state, and going on
+	// shows every failure at once instead of one per run.
+	goesOn := action == Plan || action == ProvidersLock || action == Init && !opts.MigrateState && !opts.ForceCopy
 	var failed []string
+	var failedErr error
 	for i, inst := range instances {
 		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
 		planFile := filepath.Join(planDir, strconv.Itoa(i)+".tfplan")
@@ -291,27 +298,33 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 			outcomes[i].Status = Completed
 		case errors.As(stepErr, &stop):
 			return finish(stepErr)
-		case action != Plan:
+		default:
 			outcomes[i].Status = Failed
 			outcomes[i].Err = stepErr
-			return finish(stepErr)
-		default:
-			results[i].Status = PlanFailed
-			results[i].Err = stepErr
+			if action == Plan {
+				results[i].Status = PlanFailed
+				results[i].Err = stepErr
+			}
 			failed = append(failed, inst.ID)
+			failedErr = stepErr
 			// A step that failed because of a signal or a cancelled run ends
 			// the whole run.
-			if sig.received() != nil || ctx.Err() != nil {
+			if !goesOn || sig.received() != nil || ctx.Err() != nil {
 				return finish(stepErr)
 			}
 		}
 	}
 
-	if len(failed) > 0 {
+	switch {
+	case len(failed) == 0:
+		return finish(nil)
+	case action == Plan:
 		return finish(fmt.Errorf("planning failed for %s", strings.Join(failed, ", ")))
+	case len(failed) == 1:
+		return finish(failedErr)
+	default:
+		return finish(fmt.Errorf("%s failed for %s", action, strings.Join(failed, ", ")))
 	}
-
-	return finish(nil)
 }
 
 // initArgs returns the arguments of the init that starts every action.

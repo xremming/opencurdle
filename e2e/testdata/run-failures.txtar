@@ -1,0 +1,59 @@
+# init changes no state, so it goes on after a stack that fails, and a run
+# that failed ends with a summary of how far it got with each stack.
+
+[!tool] skip 'needs OpenTofu or Terraform'
+
+! curdle init --backend=false dev/a dev/b dev/c
+status 1
+stdout 'Running "tofu init -input=false -backend=false" for dev/c'
+stdout '^Summary of "init" for 3 stack instances:$'
+stdout '^  dev/a  completed$'
+stdout '^  dev/b  failed: tofu init: exit status 1$'
+stdout '^  dev/c  completed$'
+stderr '^The run failed: stack instance dev/b: tofu init: exit status 1\.$'
+
+# Two failures are named together.
+! curdle init --backend=false
+status 1
+stdout '^Summary of "init" for 4 stack instances:$'
+stdout '^  dev/d  failed: tofu init: exit status 1$'
+stderr '^The run failed: init failed for dev/b, dev/d\.$'
+
+# A run of one stack needs no summary.
+! curdle init --backend=false dev/b
+! stdout 'Summary of'
+
+-- curdle.hcl --
+env "dev" {}
+
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+
+stack "a" {
+  envs = [envs.dev]
+}
+
+stack "b" {
+  envs = [envs.dev]
+}
+
+stack "c" {
+  envs = [envs.dev]
+}
+
+stack "d" {
+  envs = [envs.dev]
+}
+-- stacks/dev_a/main.tf --
+resource "terraform_data" "a" {}
+-- stacks/dev_b/main.tf --
+module "gone" {
+  source = "./missing"
+}
+-- stacks/dev_c/main.tf --
+resource "terraform_data" "c" {}
+-- stacks/dev_d/main.tf --
+module "gone" {
+  source = "./missing"
+}
