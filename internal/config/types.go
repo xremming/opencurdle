@@ -1,8 +1,6 @@
 package config
 
 import (
-	"strings"
-
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/zclconf/go-cty/cty"
@@ -293,99 +291,6 @@ type OutputRead struct {
 
 	// Range is where the first of the outputs is referenced.
 	Range hcl.Range
-}
-
-// Placeholders are delimited by NUL bytes, which have no use in
-// configuration values, so a placeholder is not confused with text a user
-// wrote.
-const (
-	placeholderPrefix = "\x00curdle-"
-	placeholderSuffix = "\x00"
-	secretKind        = "secret:"
-	outputKind        = "output:"
-
-	// outputSeparator separates an output placeholder's instance from its
-	// path.
-	outputSeparator = "\x01"
-)
-
-// SecretPlaceholder returns the string that stands in for the value of the
-// named secret during evaluation. Placeholders survive string interpolation,
-// so "Bearer ${secret.token}" keeps its structure and the renderer can turn it
-// into a reference that OpenTofu resolves when it runs.
-func SecretPlaceholder(name string) string {
-	return placeholderPrefix + secretKind + name + placeholderSuffix
-}
-
-// OutputPlaceholder returns the string that stands in for an output of
-// another stack instance during evaluation, like SecretPlaceholder does for
-// secrets.
-func OutputPlaceholder(ref OutputRef) string {
-	return placeholderPrefix + outputKind + ref.Instance + outputSeparator + ref.Path + placeholderSuffix
-}
-
-// StringPart is a piece of a string that may contain placeholders: literal
-// text, a reference to a secret, or a reference to an output of another stack
-// instance.
-type StringPart struct {
-	Text string
-
-	// Secret is the name of the referenced secret, or empty.
-	Secret string
-
-	// Output is the referenced output, or nil.
-	Output *OutputRef
-}
-
-// IsText reports whether the part is literal text.
-func (p StringPart) IsText() bool {
-	return p.Secret == "" && p.Output == nil
-}
-
-// SplitPlaceholders splits s into literal text and the references its
-// placeholders stand for. It reports whether s contained a malformed
-// placeholder, which happens when a function such as upper changed a
-// placeholder's text.
-func SplitPlaceholders(s string) ([]StringPart, bool) {
-	var parts []StringPart
-	for {
-		start := strings.Index(s, placeholderPrefix)
-		if start < 0 {
-			break
-		}
-		rest := s[start+len(placeholderPrefix):]
-		content, after, ok := strings.Cut(rest, placeholderSuffix)
-		if !ok {
-			return nil, true
-		}
-		if start > 0 {
-			parts = append(parts, StringPart{Text: s[:start]})
-		}
-
-		if name, ok := strings.CutPrefix(content, secretKind); ok {
-			parts = append(parts, StringPart{Secret: name})
-		} else if ref, ok := strings.CutPrefix(content, outputKind); ok {
-			instance, path, ok := strings.Cut(ref, outputSeparator)
-			if !ok || instance == "" || path == "" {
-				return nil, true
-			}
-			parts = append(parts, StringPart{Output: &OutputRef{Instance: instance, Path: path}})
-		} else {
-			return nil, true
-		}
-		s = after
-	}
-	if s != "" {
-		parts = append(parts, StringPart{Text: s})
-	}
-
-	for _, part := range parts {
-		if strings.Contains(part.Text, "\x00") {
-			return nil, true
-		}
-	}
-
-	return parts, false
 }
 
 // Body is an evaluated block body whose structure is not known in advance,
