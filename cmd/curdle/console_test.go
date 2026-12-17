@@ -80,13 +80,6 @@ func TestFormatValue(t *testing.T) {
 	}
 }
 
-func TestFormatValueChangedPlaceholder(t *testing.T) {
-	changed := strings.ToUpper(config.SecretPlaceholder("token"))
-	if _, err := formatValue(cty.StringVal(changed)); err == nil {
-		t.Error("expected an error for a placeholder that a function changed")
-	}
-}
-
 // TestFormatValueRoundTrip checks that the output is HCL that evaluates to
 // the value it was formatted from.
 func TestFormatValueRoundTrip(t *testing.T) {

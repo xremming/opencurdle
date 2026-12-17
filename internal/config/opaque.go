@@ -391,10 +391,12 @@ func (w *opaqueWalker) opaque(expr hclsyntax.Expression) string {
 	return ""
 }
 
+const opaqueSummary = "Invalid use of a secret or output"
+
 func opaqueDiag(rng hcl.Range, format string, args ...any) hcl.Diagnostics {
 	return hcl.Diagnostics{{
 		Severity: hcl.DiagError,
-		Summary:  "Invalid use of a secret or output",
+		Summary:  opaqueSummary,
 		Detail:   fmt.Sprintf(format, args...),
 		Subject:  &rng,
 	}}

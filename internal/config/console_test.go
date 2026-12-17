@@ -154,3 +154,27 @@ func TestConsoleUnknownInstance(t *testing.T) {
 		t.Error("got a console for an instance that does not exist")
 	}
 }
+
+// TestConsoleChecksValues checks that the console rejects values whose
+// placeholders a function changed, as the configuration does, with the range
+// of the expression.
+func TestConsoleChecksValues(t *testing.T) {
+	cfg := loadFixture(t)
+	console, _ := cfg.Console("prod/auth-config")
+
+	for src, summary := range map[string]string{
+		`tomap({ a = secret.keycloak_password, b = "p" })["b"]`: "Invalid use of a secret or output",
+		`"\u0000curdle-secret:keycloak_password\u0000"`:         "Invalid character in string",
+	} {
+		t.Run(src, func(t *testing.T) {
+			_, diags := consoleEval(t, console, src)
+			if len(diags) != 1 || diags[0].Summary != summary {
+				t.Fatalf("want one error %q, got %s", summary, diags)
+			}
+			subject := diags[0].Subject
+			if subject == nil || subject.Filename != ConsoleFilename || subject.Start.Column != 1 || subject.End.Column != len(src)+1 {
+				t.Errorf("subject = %v, want the whole expression", subject)
+			}
+		})
+	}
+}

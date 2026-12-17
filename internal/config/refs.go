@@ -108,7 +108,9 @@ func (s scope) check(expr hcl.Expression) hcl.Diagnostics {
 }
 
 // evalExpr checks an expression's references against the scope, evaluates it
-// and converts the result to the wanted type.
+// and converts the result to the wanted type. It also checks the placeholders
+// in the result, so that every value that leaves it keeps the guarantees
+// that checkValue describes.
 func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type) (cty.Value, hcl.Diagnostics) {
 	diags := s.check(expr)
 	diags = append(diags, checkOpaqueUses(expr)...)
@@ -133,13 +135,20 @@ func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type)
 		return cty.DynamicVal, diags
 	}
 
-	if want == cty.DynamicPseudoType {
-		return val, diags
+	if want != cty.DynamicPseudoType {
+		var convDiags hcl.Diagnostics
+		val, convDiags = convertValue(val, want, expr, ctx)
+		diags = append(diags, convDiags...)
+		if convDiags.HasErrors() {
+			return cty.DynamicVal, diags
+		}
 	}
 
-	converted, convDiags := convertValue(val, want, expr, ctx)
+	if checkDiags := checkValue(val, expr); checkDiags.HasErrors() {
+		return cty.DynamicVal, append(diags, checkDiags...)
+	}
 
-	return converted, append(diags, convDiags...)
+	return val, diags
 }
 
 // convertValue converts the value of expr to want, reporting a failure at

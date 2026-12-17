@@ -453,6 +453,9 @@ func (ev *instanceEval) evalVariables(block *hcl.Block, variableBlocks []*hcl.Bl
 				continue
 			}
 		}
+		if !ev.append(checkWritable(val, valueExpr, name)) {
+			continue
+		}
 		variable.Value = val
 
 		if attr := content.Attributes["description"]; attr != nil {
@@ -532,8 +535,9 @@ func (ev *instanceEval) evalApp(block *hcl.Block, inst *Instance) *App {
 				"An app cannot take an argument named %q, because it is a meta-argument of module blocks.", attr.Name)
 			continue
 		}
-		val, diags := evalExpr(attr.Expr, ctx, layerScope.readingOutputs(ev.outputs), cty.DynamicPseudoType)
-		if ev.append(diags) {
+		s := layerScope.readingOutputs(ev.outputs)
+		val, diags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
+		if ev.append(diags) && ev.append(writable(val, attr.Expr, attr.Name, s)) {
 			app.Arguments[attr.Name] = val
 		}
 	}
@@ -955,6 +959,9 @@ func (ev *instanceEval) attributeMap(block *hcl.Block, s scope) (map[string]cty.
 	ok := true
 	for _, attr := range sortedAttributes(attrs) {
 		val, diags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
+		if !diags.HasErrors() {
+			diags = append(diags, writable(val, attr.Expr, attr.Name, s)...)
+		}
 		if !ev.append(diags) {
 			ok = false
 			continue
@@ -963,6 +970,17 @@ func (ev *instanceEval) attributeMap(block *hcl.Block, s scope) (map[string]cty.
 	}
 
 	return out, attrs, ok
+}
+
+// writable checks a value that is written to the generated files (see
+// checkWritable). When the needs list could not be evaluated, outputs of
+// needed stacks are unknown, and the error about needs already says why.
+func writable(val cty.Value, expr hcl.Expression, name string, s scope) hcl.Diagnostics {
+	if s.outputs != nil && s.outputs.unavailable {
+		return nil
+	}
+
+	return checkWritable(val, expr, name)
 }
 
 // evalBody evaluates a body whose structure is not known in advance, such as
@@ -975,6 +993,9 @@ func evalBody(body hcl.Body, ctx *hcl.EvalContext, s scope) (*Body, hcl.Diagnost
 
 	for _, attr := range sortedAttributes(parts.attrs) {
 		val, valDiags := evalExpr(attr.Expr, ctx, s, cty.DynamicPseudoType)
+		if !valDiags.HasErrors() {
+			valDiags = append(valDiags, writable(val, attr.Expr, attr.Name, s)...)
+		}
 		diags = append(diags, valDiags...)
 		out.Attributes[attr.Name] = val
 	}

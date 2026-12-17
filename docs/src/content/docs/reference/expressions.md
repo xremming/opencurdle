@@ -112,3 +112,19 @@ a literal format string, in which the verbs for secrets and outputs are a
 plain `%s`: padding, a precision or quoting, as in `%-30s`, `%.3s` or `%q`,
 would act on a value that is not known yet, and `%v` would write a list or an
 object that holds one as JSON.
+
+Some of these functions keep track of a secret for their whole result rather
+than for its elements, so an element taken out of their result, as in
+`tomap({ a = secret.token, b = "x" })["b"]`, cannot be told apart from the
+secret and is an error too. Take the element before converting instead.
+
+Strings cannot contain the NUL character `\u0000`, which OpenCurdle uses to
+stand for secrets and outputs while it evaluates expressions.
+
+## Values in the generated files
+
+Values that are written to the generated files, such as variables, provider
+and backend arguments and app arguments, cannot be infinite numbers, such as
+the result of `1 / 0`. Neither can params, which `curdle inspect` writes as
+JSON. Local values can, as long as only the values computed from them are
+written.

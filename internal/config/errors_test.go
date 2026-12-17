@@ -1310,3 +1310,152 @@ func TestDataSourceWithNUL(t *testing.T) {
 		})
 	}
 }
+
+// TestValuesAreChecked covers the values that evaluation rejects after the
+// static checks of opaque.go: placeholders that no mark backs, placeholders
+// that a function changed in a way the syntax does not show, and values that
+// cannot be written to the generated files. Each error points at the
+// expression.
+func TestValuesAreChecked(t *testing.T) {
+	const (
+		forgedSecret = `"\u0000curdle-secret:token\u0000"`
+		forgedOutput = `"\u0000curdle-output:dev/database\u0001.x\u0000"`
+	)
+
+	// stack declares a stack whose block on line 2 holds body.
+	stack := func(body string) string {
+		return "env \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n  " + body + "\n}"
+	}
+
+	tests := []struct {
+		name string
+		src  string
+
+		summary, detail string
+		line            int
+	}{
+		{
+			name:    "forged secret in a provider",
+			src:     opaqueSource(`"a"`, `"b"`, forgedSecret),
+			summary: "Invalid character in string",
+			detail:  "Strings cannot contain NUL characters",
+			line:    11,
+		},
+		{
+			name:    "forged secret in the environment",
+			src:     opaqueSource(`"a"`, forgedSecret, `"c"`),
+			summary: "Invalid character in string",
+			line:    27,
+		},
+		{
+			name:    "forged output in an app argument",
+			src:     opaqueSource(forgedOutput, `"b"`, `"c"`),
+			summary: "Invalid character in string",
+			line:    24,
+		},
+		{
+			name:    "forged secret in a list in an app argument",
+			src:     opaqueSource(`["a", `+forgedSecret+`]`, `"b"`, `"c"`),
+			summary: "Invalid character in string",
+			detail:  "In the element [1]:",
+			line:    24,
+		},
+		{
+			name:    "forged secret in params",
+			src:     stack("params { p = " + forgedSecret + " }"),
+			summary: "Invalid character in string",
+			line:    4,
+		},
+		{
+			name:    "forged secret in a variable",
+			src:     stack("variable \"v\" { value = " + forgedSecret + " }"),
+			summary: "Invalid character in string",
+			line:    4,
+		},
+		{
+			name:    "NUL from jsondecode",
+			src:     opaqueSource(`jsondecode("\"\\u0000\"")`, `"b"`, `"c"`),
+			summary: "Invalid character in string",
+			line:    24,
+		},
+		{
+			name:    "quoted secret in the environment",
+			src:     opaqueSource(`"a"`, `format("%q", secret.token)`, `"c"`),
+			summary: "Invalid use of a secret or output",
+			detail:  `The format verb "%q" cannot be applied to a secret`,
+			line:    27,
+		},
+		{
+			// tomap moves the secret's mark onto the whole map, so the
+			// element taken from it carries the mark without the secret.
+			// That is rejected rather than risk a wrong reference.
+			name:    "element of a map converted with a secret",
+			src:     opaqueSource(`"a"`, `"b"`, `tomap({ a = secret.token, b = "p" })["b"]`),
+			summary: "Invalid use of a secret or output",
+			detail:  "A function changed a secret",
+			line:    11,
+		},
+		{
+			name:    "infinite number in a provider",
+			src:     opaqueSource(`"a"`, `"b"`, `1 / 0`),
+			summary: "Invalid value",
+			detail:  `The value of "value" is infinite`,
+			line:    11,
+		},
+		{
+			name:    "infinite number in params",
+			src:     stack("params { p = { n = 1 / 0 } }"),
+			summary: "Invalid value",
+			detail:  `In the element ["n"]: The value of "p" is infinite`,
+			line:    4,
+		},
+		{
+			name:    "infinite number in a variable",
+			src:     stack("variable \"v\" { value = 1 / 0 }"),
+			summary: "Invalid value",
+			detail:  `The value of "v" is infinite`,
+			line:    4,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": tt.src})
+			if len(diags) != 1 || diags[0].Summary != tt.summary || !strings.Contains(diags[0].Detail, tt.detail) ||
+				diags[0].Subject == nil || diags[0].Subject.Start.Line != tt.line {
+				t.Errorf("want one error %q with detail %q on line %d, got:\n%s", tt.summary, tt.detail, tt.line, formatDiags(loader, diags))
+			}
+		})
+	}
+}
+
+func TestValuesThatKeepTheReference(t *testing.T) {
+	for _, expr := range []string{
+		`tolist([secret.token, "p"])`,
+		`coalescelist([secret.token, 1])`,
+		`concat([secret.token], ["p"])`,
+		`{ a = [secret.token, "p"] }`,
+	} {
+		t.Run(expr, func(t *testing.T) {
+			_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": opaqueSource(`"a"`, `"b"`, expr)})
+			if diags.HasErrors() {
+				t.Errorf("unexpected errors:\n%s", formatDiags(loader, diags))
+			}
+		})
+	}
+
+	// Locals may be infinite while they are only used to compute others.
+	_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": `locals {
+  inf = 1 / 0
+}
+env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  params {
+    big = local.inf > 0
+  }
+}`})
+	if diags.HasErrors() {
+		t.Errorf("unexpected errors:\n%s", formatDiags(loader, diags))
+	}
+}

@@ -87,6 +87,11 @@ func TestOpaqueUsesAreRejected(t *testing.T) {
 		{env, `jsonencode(secret.token)`, "The jsonencode function cannot be applied to a secret"},
 		{env, `secret.token == "" ? "a" : "b"`, "A condition cannot depend on a secret"},
 		{provider, `lower(secret.token)`, "The lower function cannot be applied to a secret"},
+		{provider, `trimspace(secret.token)`, "The trimspace function cannot be applied to a secret"},
+		{provider, `try(secret.token, "x")`, "try cannot fall back from a secret"},
+		{provider, `coalesce(secret.token, "x")`, "The coalesce function cannot be applied to a secret"},
+		{provider, `secret.token == "" ? "a" : secret.token`, "A condition cannot depend on a secret"},
+		{app, `local.flag && needs.database.enabled ? "a" : "b"`, "A condition cannot depend on an output of another stack"},
 	}
 
 	for _, tt := range tests {
