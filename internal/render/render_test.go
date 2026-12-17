@@ -881,6 +881,11 @@ stack "network" {
     path = "state/network.tfstate"
   }
 }
+stack "plain" {
+  envs = [envs.dev]
+  dir  = "plain/dev"
+  backend "local" {}
+}
 stack "remote" {
   envs = [envs.dev]
   dir  = "remote"
@@ -893,11 +898,12 @@ stack "remote" {
 }
 stack "api" {
   envs  = [envs.dev]
-  needs = [stacks.network, stacks.remote]
+  needs = [stacks.network, stacks.plain, stacks.remote]
   dir   = "api"
   app {
     source  = "./apps/api"
     network = needs.network.id
+    plain   = needs.plain.id
     remote  = needs.remote.id
   }
 }
@@ -906,6 +912,12 @@ stack "api" {
 		"dev_network": map[string]any{
 			"backend": "local",
 			"config":  map[string]any{"path": "../net/dev/state/network.tfstate"},
+		},
+		// The local backend's default path is in the other stack's folder,
+		// not the reading one's.
+		"dev_plain": map[string]any{
+			"backend": "local",
+			"config":  map[string]any{"path": "../plain/dev/terraform.tfstate"},
 		},
 		"dev_remote": map[string]any{
 			"backend": "remote",

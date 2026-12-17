@@ -522,7 +522,8 @@ func (r *renderer) remoteStates(cfg *config.Config, inst *config.Instance) (map[
 
 // remoteStateConfig returns the backend type and configuration that read the
 // state of other from the folder of inst. A stack without a backend keeps
-// its state in its own folder.
+// its state in its own folder, as does one with the local backend and no
+// path.
 func (r *renderer) remoteStateConfig(cfg *config.Config, inst, other *config.Instance) (string, map[string]any, error) {
 	dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
 	otherDir := filepath.Join(cfg.StacksDir, filepath.FromSlash(other.Dir))
@@ -537,26 +538,33 @@ func (r *renderer) remoteStateConfig(cfg *config.Config, inst, other *config.Ins
 		return filepath.ToSlash(rel), err
 	}
 
-	if other.Backend == nil {
-		path, err := rebase("terraform.tfstate")
-		return "local", map[string]any{"path": path}, err
+	backend, config := "local", map[string]any{}
+	if other.Backend != nil {
+		var err error
+		backend = other.Backend.Type
+		if config, err = r.object(other.Backend.Config); err != nil {
+			return "", nil, err
+		}
+	}
+	if backend != "local" {
+		return backend, config, nil
 	}
 
-	config, err := r.object(other.Backend.Config)
-	if err != nil {
-		return "", nil, err
+	// The data source would otherwise resolve OpenTofu's default path
+	// against its own folder, and read the state of the stack that reads.
+	if _, ok := config["path"]; !ok {
+		config["path"] = "terraform.tfstate"
 	}
-	if other.Backend.Type == "local" {
-		for _, key := range []string{"path", "workspace_dir"} {
-			if p, ok := config[key].(string); ok {
-				if config[key], err = rebase(p); err != nil {
-					return "", nil, err
-				}
+	for _, key := range []string{"path", "workspace_dir"} {
+		if p, ok := config[key].(string); ok {
+			var err error
+			if config[key], err = rebase(p); err != nil {
+				return "", nil, err
 			}
 		}
 	}
 
-	return other.Backend.Type, config, nil
+	return backend, config, nil
 }
 
 // object converts an evaluated body to the object that terraform_remote_state

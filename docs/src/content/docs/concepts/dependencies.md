@@ -164,8 +164,9 @@ instance's backend configuration, and refers to the output through it:
 "database": "${data.terraform_remote_state.dev_database.outputs.connection_name}"
 ```
 
-The stack folder keeps working with plain OpenTofu. A stack without a backend
-keeps its state in its own folder, and the data source reads it from there.
+The stack folder keeps working with plain OpenTofu. A stack without a
+backend, or with the local backend and no `path`, keeps its state in its own
+folder, and the data source reads it from there.
 
 - The other stack must have the output in its root module: listed in its
   app's [`outputs`](/concepts/apps/#outputs) block, or declared in an
