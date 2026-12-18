@@ -817,7 +817,8 @@ shown as it is.
 `inspect` print JSON for scripts, CI jobs and agents. Their shapes are a contract:
 
 - Fields are only added. Removing or renaming a field is called out in the
-  release notes.
+  [upgrade notes](https://github.com/xremming/opencurdle/blob/main/CHANGELOG.md)
+  of the release.
 - Empty lists are `[]`, not `null`.
 - Secrets appear only as references, never resolved.
 - Numbers in values are exact, with every digit the generated files have,

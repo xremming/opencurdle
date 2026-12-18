@@ -94,6 +94,10 @@ run = "go run ./cmd/curdle check --dir examples/multi-env"
 description = "Check the GoReleaser configuration."
 run = "goreleaser check"
 
+[tasks."release:notes"]
+description = "Check that a tag is ready to release and print its upgrade notes, as the release workflow does: mise run release:notes v0.1.0."
+run = "go run ./scripts/releasenotes"
+
 [tasks."release:snapshot"]
 description = "Build the release archives into dist/ without publishing them."
 run = "goreleaser release --snapshot --clean"

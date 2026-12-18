@@ -166,6 +166,25 @@ folder for its counters.
 
 ## Releases
 
+[`CHANGELOG.md`](CHANGELOG.md) holds the upgrade notes of each release. A
+change that rejects a configuration that used to be valid, changes the
+generated files, changes an exit status, removes or renames a field of a
+JSON output, or otherwise makes a setup that worked fail or behave
+differently adds a note under `## Unreleased` in the same commit: in a
+sentence or two, what changes for users and what they have to do about it.
+
+Before tagging a release, such as 0.1.0:
+
+1. Move the notes under `## Unreleased` into a new section `## 0.1.0` below
+   it, and leave `## Unreleased` empty.
+2. Run `mise run release:notes v0.1.0`, which fails if a step above was
+   missed and otherwise prints the notes as the release will show them.
+3. Commit the changes.
+
+The release workflow runs the same check on the tag and publishes nothing if
+it fails. The notes head the GitHub release, above the list of commits since
+the previous tag.
+
 Pushing a tag such as `v0.1.0` runs the
 [release workflow](.github/workflows/release.yml), which publishes a GitHub
 release with binaries for Linux, macOS and Windows, built by GoReleaser from

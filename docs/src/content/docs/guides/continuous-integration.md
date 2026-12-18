@@ -47,6 +47,12 @@ opentofu = "1.13.11"
 Actions from the release binaries, checked against their checksums, and
 caches them between runs.
 
+Before you raise the pin, read the upgrade notes at the top of each GitHub
+release in between, or in the repository's
+[`CHANGELOG.md`](https://github.com/xremming/opencurdle/blob/main/CHANGELOG.md).
+Then run `curdle generate` with the new version and commit the result with
+the new pin, since a release may change the generated files.
+
 ## GitHub Actions
 
 ```yaml

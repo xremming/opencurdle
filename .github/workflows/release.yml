@@ -42,10 +42,16 @@ jobs:
           install_args: go goreleaser
           cache: false
 
+      # Stops the release before anything is published when CHANGELOG.md
+      # has no notes for this version, and otherwise puts them at the top of
+      # the release, above GoReleaser's list of commits.
+      - name: Write the upgrade notes
+        run: go run ./scripts/releasenotes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/upgrade-notes.md"
+
       - name: Release
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: goreleaser release --clean
+        run: goreleaser release --clean --release-header "$RUNNER_TEMP/upgrade-notes.md"
 
   docs-build:
     runs-on: ubuntu-latest
