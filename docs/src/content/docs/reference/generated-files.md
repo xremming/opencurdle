@@ -37,10 +37,17 @@ two-space indentation.
 which keeps diffs in pull requests small and lets `check` fail only for real
 changes:
 
-- Generating reads only the configuration's `.hcl` files and its [data
-  sources](/reference/configuration/#data). It runs no commands, uses no
-  network and reads no environment variables, except `CURDLE_DIR` to find the
-  configuration.
+- The generated content comes only from the configuration's `.hcl` files
+  and its [data sources](/reference/configuration/#data). Generating runs no
+  commands, uses no network and reads no environment variables, except
+  `CURDLE_DIR` to find the configuration.
+- Generating also reads the hand-written files in stack folders, but only to
+  check them, never to change what it writes: it reports an error for a
+  `backend` or `cloud` block that [stacks reading the folder's
+  outputs](/concepts/dependencies/#reading-outputs-of-other-stacks) could not
+  follow, and refuses to replace a `config.tf.json` or
+  `variables.auto.tfvars.json` that it did not generate. Whether generating
+  succeeds can therefore depend on the stack folders.
 - Secrets are only read when `init`, `plan` and `apply` run OpenTofu, and
   never end up in the generated files.
 - Paths in the generated files, such as local app sources and the state of

@@ -103,8 +103,12 @@ modules](/concepts/apps/#stacks-apps-and-modules).
 
 ## Generating and checking
 
-`generate` and `check` only look at the two generated files of each folder.
-Hand-written files are never overwritten and never reported as differences.
+`generate` and `check` compare and write only the two generated files of
+each folder. Hand-written files are never overwritten and never reported as
+differences. Generating reads them for two checks only: it reports a
+hand-written `backend` or `cloud` block in a stack whose outputs another
+stack reads, as described above, and it refuses to replace a
+`config.tf.json` or `variables.auto.tfvars.json` that it did not generate.
 When a stack instance is removed from the configuration, its folder stays,
 hand-written files included, until you delete it; OpenCurdle only reports it
 as a leftover.
