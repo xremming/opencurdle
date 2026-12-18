@@ -85,10 +85,11 @@ Instances run layer by layer, and alphabetically by ID within a layer.
 `curdle list` prints this order, and `curdle graph` draws the graph.
 
 `init`, `plan` and `apply` currently run one stack instance at a time.
-`apply` stops at the first failure. `init` and `plan` change no
-infrastructure, so they go on with the next instance; `plan` reports every
-instance in its [summary](/reference/cli/#plan-summary). See
-[init, plan and apply](/reference/cli/#init-plan-and-apply).
+`apply` stops at the first failure, and so does `init` with
+`--migrate-state` or `--force-copy`, which move state. `plan` and any other
+`init` change no infrastructure, so they go on with the next instance;
+`plan` reports every instance in its [summary](/reference/cli/#plan-summary).
+See [init, plan and apply](/reference/cli/#init-plan-and-apply).
 
 ## Selecting instances
 
