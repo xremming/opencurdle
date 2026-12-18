@@ -489,7 +489,10 @@ next.
 
 With `json` and `markdown`, the summary is the only output on stdout, and
 the output of the run goes to stderr, so `curdle plan --summary markdown >
-plan.md` writes just the comment.
+plan.md` writes just the comment. Every plan that starts writes a summary,
+even one of a configuration without stack instances, but a plan that stops
+before it starts, such as when a secret cannot be read, writes only its
+error.
 
 The JSON has the `tool` and one entry per instance, in run order:
 
@@ -514,7 +517,8 @@ out, with a note that the job's log has it. Rows of the table come first,
 then the lines about replaced and destroyed resources, and then the plans.
 Each instance lists at most 10 replaced and 10 destroyed resources, and
 counts the rest, so that one stack that replaces many resources does not
-crowd out the others.
+crowd out the others. Without stack instances, a note that none were
+planned takes the place of the table.
 
 `--fail-on-destroy` makes `plan` exit with status 1 when any plan destroys
 or replaces a resource, for CI that should not let such changes through

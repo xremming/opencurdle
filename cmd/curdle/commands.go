@@ -589,7 +589,11 @@ func runInstances(c *cli, cfg *config.Config, action runner.Action, instances []
 	ropts.Display = displayPath
 	ropts.PlanText = plan.summary == "markdown"
 	results, err := runner.Run(context.Background(), cfg, instances, action, ropts)
-	if results != nil {
+	// A plan has a summary once it has started, even one of no instances at
+	// all, so that a script that reads it gets the documented shape. A plan
+	// that stopped before it started, such as when a secret cannot be read,
+	// has no results and only its error.
+	if action == runner.Plan && (results != nil || err == nil) {
 		if err := writePlanSummary(c, plan.summary, cfg, results); err != nil {
 			fmt.Fprintf(c.stderr, "Failed to write the plan summary: %s.\n", err)
 			return 1
@@ -607,7 +611,7 @@ func runInstances(c *cli, cfg *config.Config, action runner.Action, instances []
 		return 1
 	}
 
-	if results == nil {
+	if action != runner.Plan {
 		fmt.Fprintf(log, "\nRan \"%s\" for %s.\n", action, plural(len(instances), "stack instance"))
 	}
 	// As with "tofu plan -detailed-exitcode", 2 means that the run

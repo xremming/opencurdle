@@ -179,7 +179,10 @@ func writePlanText(w io.Writer, results []*runner.PlanResult, tool config.Tool) 
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "\nPlan summary for %s:\n\n", plural(len(results), "stack instance"))
+	fmt.Fprintf(&b, "\nPlan summary for %s:\n", plural(len(results), "stack instance"))
+	if len(results) > 0 {
+		b.WriteString("\n")
+	}
 	for _, r := range results {
 		var status string
 		switch r.Status {
@@ -326,7 +329,12 @@ func writePlanMarkdown(w io.Writer, results []*runner.PlanResult, tool config.To
 	}
 
 	fmt.Fprintf(&b, "### %s plan\n\n", tool.DisplayName())
-	b.WriteString("| Stack instance | Changes |\n| --- | --- |\n")
+	// A table without rows would show only its header.
+	if len(results) == 0 {
+		b.WriteString("No stack instances were planned.\n")
+	} else {
+		b.WriteString("| Stack instance | Changes |\n| --- | --- |\n")
+	}
 	var rowsLeft int
 	for _, r := range results {
 		row := markdownRow(r)

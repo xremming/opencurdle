@@ -799,6 +799,37 @@ func TestPlanSummaryUnreadablePlan(t *testing.T) {
 	}
 }
 
+// TestPlanWithoutInstances checks that a plan of a configuration without
+// stack instances still writes its summary, which scripts rely on, while a
+// plan that stops before it starts writes none.
+func TestPlanWithoutInstances(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "curdle.hcl"), []byte("env \"dev\" {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeTool(t, "{}")
+
+	tests := []struct {
+		format, want string
+	}{
+		{"text", "\nPlan summary for 0 stack instances:\n\nNo resources are destroyed or replaced.\n"},
+		{"markdown", "### OpenTofu plan\n\nNo stack instances were planned.\n\nNo resources are destroyed or replaced.\n"},
+		{"json", `"instances": [],`},
+	}
+	for _, tt := range tests {
+		code, stdout, stderr := runCommand(t, "plan", "--dir", dir, "--summary", tt.format)
+		if code != 0 || !strings.Contains(stdout, tt.want) {
+			t.Errorf("plan --summary %s: code %d, stderr %q, stdout %q, want it to contain %q", tt.format, code, stderr, stdout, tt.want)
+		}
+	}
+
+	t.Setenv("CURDLE_TOFU", filepath.Join(t.TempDir(), "missing"))
+	code, stdout, _ := runCommand(t, "plan", "--dir", dir, "--summary", "markdown")
+	if code != 1 || stdout != "" {
+		t.Errorf("plan without the tool: code %d, stdout %q", code, stdout)
+	}
+}
+
 func TestProvidersLockPlatforms(t *testing.T) {
 	dir := t.TempDir()
 	src := "opentofu {\n  lock_platforms = [\"linux_amd64\", \"darwin_arm64\"]\n}\nenv \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n"
