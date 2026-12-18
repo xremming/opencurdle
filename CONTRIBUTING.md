@@ -219,11 +219,6 @@ A tag with a prerelease part, such as `v0.2.0-rc.1`, publishes a GitHub
 prerelease, which is never marked as the latest release, and leaves the
 documentation site as it is.
 
-The release notes list the commits since the previous tag. When a release
-removes or renames a field of a JSON output, edit the notes on GitHub after
-the workflow has published them to call it out, as the
-[CLI reference](docs/src/content/docs/reference/cli.md#json-output) promises.
-
 Every release after v0.0.3 has a build provenance attestation for its
 archives and `checksums.txt`, which shows that they were built by the release
 workflow from the tagged commit. To check an archive:
