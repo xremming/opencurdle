@@ -85,6 +85,16 @@ generated folder keeps working wherever the stacks folder is:
 }
 ```
 
+A local source may lead out of the repository, such as to a modules
+repository checked out next to it, as `../../modules/api`. This differs from
+[`stacks_dir` and data paths](/reference/configuration/#stacks_dir), which
+must stay inside the repository: OpenCurdle reads data files into the
+generated files and writes the stacks folder, so those would depend on what
+is checked out next to the repository. A local app source is only written
+down as a path, which is the same in every checkout, and OpenTofu reads the
+module when it runs, as it would from a hand-written module block. When the
+folder is missing, `tofu init` reports it.
+
 Any other source, such as a registry address or a Git URL, is passed to
 OpenTofu as written. `version` is optional and is passed through too:
 

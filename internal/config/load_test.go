@@ -757,3 +757,32 @@ env "dev" {}
 		})
 	}
 }
+
+// TestAppSourceMayLeaveTheRepository pins that a local app source, unlike the
+// stacks folder and data paths, may lead out of the repository, as to a
+// sibling checkout of a modules repository. OpenCurdle only writes the path
+// down, so the generated files do not depend on what the module holds.
+func TestAppSourceMayLeaveTheRepository(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"outside/repo/.git/": "",
+		"outside/repo/infra/curdle.hcl": `env "dev" {}
+stack "app" {
+  envs = [envs.dev]
+  app {
+    source = "../../sibling/mod"
+  }
+}
+`,
+		"outside/sibling/mod/main.tf": "",
+	})
+
+	cfg, diags := NewLoader().LoadDir(filepath.Join(root, "outside", "repo", "infra"))
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors: %s", diags.Error())
+	}
+	app := cfg.Instances[0].App
+	want := string(filepath.Separator) + filepath.Join("outside", "sibling", "mod")
+	if !app.Local || !strings.HasSuffix(app.Source, want) {
+		t.Errorf("app source = %q (local %t), want a local path ending in %q", app.Source, app.Local, want)
+	}
+}
