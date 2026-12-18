@@ -8,6 +8,9 @@ import (
 	"github.com/xremming/opencurdle/internal/config"
 )
 
+// dataDirVar moves the data folder of OpenTofu and Terraform.
+const dataDirVar = "TF_DATA_DIR"
+
 // dataDir returns the folder in which OpenTofu running in dir with environ
 // keeps its backend configuration, modules and providers: TF_DATA_DIR,
 // relative to dir, or .terraform in dir.
@@ -15,7 +18,7 @@ func dataDir(dir string, environ []string) string {
 	data := ".terraform"
 	// The last value wins, as it does for the process.
 	for _, kv := range environ {
-		if value, ok := strings.CutPrefix(kv, "TF_DATA_DIR="); ok && value != "" {
+		if value, ok := strings.CutPrefix(kv, dataDirVar+"="); ok && value != "" {
 			data = value
 		}
 	}

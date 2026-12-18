@@ -1583,6 +1583,9 @@ func TestWorkspaces(t *testing.T) {
 		if got := h.lines(h.tofuLog); len(got) != 0 {
 			t.Errorf("%v: tofu ran: %v", tt.env, got)
 		}
+		if got := h.lines(h.secretLog); len(got) != 0 {
+			t.Errorf("%v: secrets were read: %v", tt.env, got)
+		}
 
 		if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("default"), 0o600); err != nil {
 			t.Fatal(err)
@@ -1787,5 +1790,112 @@ stack "b" {
 	}
 	if got := h.lines(h.tofuLog); len(got) != 0 {
 		t.Errorf("environment blocks: tofu ran: %v", got)
+	}
+
+	// A value that does not use a secret is known before any secret is
+	// read, so a run it refuses reads none. One that uses a secret is
+	// checked once the secret is read.
+	for _, tt := range []struct {
+		value   string
+		secrets []string
+	}{
+		{shared, nil},
+		{shared + "/${secret.dir}", []string{"token", "dir"}},
+	} {
+		h := newHarness(t, `env "dev" {}
+secret_source "fake" {
+  command = ["SECRETS", "$KEY"]
+}
+secret "token" {
+  source = secret_source.fake
+  key    = "token"
+}
+secret "dir" {
+  source = secret_source.fake
+  key    = "dir"
+}
+required_provider "api" {
+  source  = "acme/api"
+  version = "1.0"
+}
+provider "api" {
+  token = secret.token
+}
+defaults {
+  dir       = "${env.id}_${stack.name}"
+  providers = [provider.api]
+  environment {
+    TF_DATA_DIR = "`+tt.value+`"
+  }
+}
+stack "a" {
+  envs = [envs.dev]
+}
+stack "b" {
+  envs = [envs.dev]
+}
+`)
+		err := run(h, "dev/a", "dev/b")
+		if want := "TF_DATA_DIR makes stack instances share the data folder "; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: error = %v, want it to start with %q", tt.value, err, want)
+		}
+		if diff := cmp.Diff(tt.secrets, h.lines(h.secretLog), cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("%s: secret reads (-want +got):\n%s", tt.value, diff)
+		}
+		if got := h.lines(h.tofuLog); len(got) != 0 {
+			t.Errorf("%s: tofu ran: %v", tt.value, got)
+		}
+	}
+
+	// Once its secret is read, a value that uses one is checked against
+	// the values that do not, and the workspace selected in the data
+	// folder it names is checked too.
+	secretDir := `env "dev" {}
+secret_source "fake" {
+  command = ["SECRETS", "$KEY"]
+}
+secret "dir" {
+  source = secret_source.fake
+  key    = "dir"
+}
+defaults {
+  dir = "${env.id}_${stack.name}"
+}
+stack "a" {
+  envs = [envs.dev]
+  environment {
+    TF_DATA_DIR = "%s"
+  }
+}
+stack "b" {
+  envs = [envs.dev]
+  environment {
+    TF_DATA_DIR = "%s"
+  }
+}
+`
+	h = newHarness(t, fmt.Sprintf(secretDir, shared+"/${secret.dir}", shared+"/value-of-dir"))
+	err := run(h, "dev/a", "dev/b")
+	if want := "TF_DATA_DIR makes stack instances share the data folder " + shared + "/value-of-dir for dev/a, dev/b, which holds"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("a value with a secret and one without: error = %v, want it to start with %q", err, want)
+	}
+	if got := h.lines(h.tofuLog); len(got) != 0 {
+		t.Errorf("a value with a secret and one without: tofu ran: %v", got)
+	}
+
+	h = newHarness(t, fmt.Sprintf(secretDir, ".data-${secret.dir}", ".data"))
+	dataDir := filepath.Join(h.cfg.StacksDir, "dev_a", ".data-value-of-dir")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("staging"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = run(h, "dev/a", "dev/b")
+	if want := `stack instance dev/a: the workspace "staging" is selected in `; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("a workspace in a data folder with a secret: error = %v, want it to start with %q", err, want)
+	}
+	if got := h.lines(h.tofuLog); len(got) != 0 {
+		t.Errorf("a workspace in a data folder with a secret: tofu ran: %v", got)
 	}
 }

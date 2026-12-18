@@ -103,10 +103,11 @@ generated configuration reads the outputs of other stacks from their
 default workspace, so a stack run in another workspace would combine its own
 state with theirs.
 
-`init`, `plan` and `apply` therefore fail before running anything when
-`TF_WORKSPACE` names a workspace other than `default`, or when
-`tofu workspace select` chose one in a stack folder. An `environment` block
-cannot set `TF_WORKSPACE` either.
+`init`, `plan` and `apply` therefore fail before running anything, and
+before reading secrets unless `TF_DATA_DIR` uses one, when `TF_WORKSPACE`
+names a workspace other than `default`, or when `tofu workspace select`
+chose one in a stack folder. An `environment` block cannot set
+`TF_WORKSPACE` either.
 
 A workspace selected in a stack folder does not stop `init --backend=false`
 and `providers lock`, which use no backend, nor `init --reconfigure` and

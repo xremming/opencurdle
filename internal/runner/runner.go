@@ -165,11 +165,32 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	if err := checkWorkspaceVar(resolver.base); err != nil {
 		return nil, err
 	}
-	// Values of the base environment win over environment blocks, so a data
-	// folder that the base environment shares is caught before any secret is
-	// read, and one that environment blocks share once their values are
-	// known.
-	if err := checkDataDirs(instances, cfg.StacksDir, func(*config.Instance) []string { return opts.Environ }, display); err != nil {
+	// workspaces returns the instances whose selected workspace the run
+	// must check.
+	workspaces := func(instances []*config.Instance) []*config.Instance {
+		if !readsWorkspace(action, opts) {
+			return nil
+		}
+		return instances
+	}
+	// The data folder and the selected workspace of an instance depend only
+	// on TF_DATA_DIR and TF_WORKSPACE, which rarely use secrets, so a run
+	// that they refuse is refused before any secret command runs. Only an
+	// instance whose TF_DATA_DIR uses a secret waits until its secrets are
+	// read.
+	early := map[string][]string{}
+	var known, late []*config.Instance
+	for _, inst := range instances {
+		environ, unknown := resolver.environWithoutSecrets(inst)
+		if slices.Contains(unknown, dataDirVar) {
+			late = append(late, inst)
+			continue
+		}
+		early[inst.ID] = environ
+		known = append(known, inst)
+	}
+	earlyOf := func(inst *config.Instance) []string { return early[inst.ID] }
+	if err := checkStackFolders(cfg, known, workspaces(known), earlyOf, display); err != nil {
 		return nil, err
 	}
 	environs := map[string][]string{}
@@ -201,19 +222,10 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	}
 	usePluginCache(cfg, instances, environs, resolver.base, opts)
 
-	if err := checkDataDirs(instances, cfg.StacksDir, func(inst *config.Instance) []string { return environs[inst.ID] }, display); err != nil {
-		return nil, err
-	}
-	if readsWorkspace(action, opts) {
-		var workspaceErrs []error
-		for _, inst := range instances {
-			dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
-			if err := checkSelectedWorkspace(inst, tool, dir, environs[inst.ID], display); err != nil {
-				workspaceErrs = append(workspaceErrs, err)
-			}
-		}
-		if len(workspaceErrs) > 0 {
-			return nil, errors.Join(workspaceErrs...)
+	if len(late) > 0 {
+		environOf := func(inst *config.Instance) []string { return environs[inst.ID] }
+		if err := checkStackFolders(cfg, instances, workspaces(late), environOf, display); err != nil {
+			return nil, err
 		}
 	}
 
@@ -352,6 +364,24 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	default:
 		return finish(fmt.Errorf("%s failed for %s", action, strings.Join(failed, ", ")))
 	}
+}
+
+// checkStackFolders rejects a run in which instances would share a data
+// folder, or in which a workspace other than the default one is selected in
+// the stack folder of one of workspaces.
+func checkStackFolders(cfg *config.Config, instances, workspaces []*config.Instance, environOf func(*config.Instance) []string, display func(string) string) error {
+	if err := checkDataDirs(instances, cfg.StacksDir, environOf, display); err != nil {
+		return err
+	}
+	var errs []error
+	for _, inst := range workspaces {
+		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
+		if err := checkSelectedWorkspace(inst, cfg.Tool, dir, environOf(inst), display); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // initArgs returns the arguments of the init that starts every action.
@@ -828,13 +858,42 @@ func (r *secretResolver) environ(ctx context.Context, inst *config.Instance, sco
 	return environ, omitted, nil
 }
 
+// environWithoutSecrets returns the environment of an instance as far as it
+// is known before any secret is read: the base environment, and the
+// variables of the instance's environment block that use no secret. It also
+// returns the variables it left out because they use one.
+func (r *secretResolver) environWithoutSecrets(inst *config.Instance) ([]string, []string) {
+	environ := slices.Clone(r.opts.Environ)
+	var unknown []string
+	for _, envName := range sortedKeys(inst.Environment) {
+		if _, ok := r.base[envName]; ok {
+			continue
+		}
+		t, err := config.TemplateOf(inst.Environment[envName])
+		if err != nil || t.HasRefs() {
+			unknown = append(unknown, envName)
+			continue
+		}
+		v, err := t.Resolve(noRefs)
+		if err != nil {
+			unknown = append(unknown, envName)
+			continue
+		}
+		environ = append(environ, envName+"="+v)
+	}
+
+	return environ, unknown
+}
+
+// noRefs resolves the references of a template that has none.
+func noRefs(config.StringPart) (string, error) { return "", errors.New("no reference") }
+
 // noteEnvironment records that a variable of an instance's environment block
 // is taken from the base environment. A value that is the same as the
 // configured one, which reads no secret, changes nothing and is left out.
 func (r *secretResolver) noteEnvironment(envName string, inst *config.Instance, shell string) {
 	if t, err := config.TemplateOf(inst.Environment[envName]); err == nil && !t.HasRefs() {
-		noRef := func(config.StringPart) (string, error) { return "", errors.New("no reference") }
-		if configured, err := t.Resolve(noRef); err == nil && configured == shell {
+		if configured, err := t.Resolve(noRefs); err == nil && configured == shell {
 			return
 		}
 	}
