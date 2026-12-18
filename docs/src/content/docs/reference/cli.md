@@ -655,13 +655,15 @@ backend "s3"                                     stack "database" (stacks.hcl:12
 
 A path limits the output to one block or setting, with block labels as
 separate parts: `labels`, `labels.team`, `variable.region.type` or
-`backend.s3.bucket`.
+`backend.s3.bucket`. A block that a layer repeats has its index on its last
+part, as in the output: `backend.s3.assume_role[1].role_arn`.
 
 `--json` prints the same settings for scripts and agents, as described in
-[JSON output](#output-of-explain):
+[JSON output](#output-of-explain). A setting's `path`, joined with `.`, is
+a path that `explain` accepts:
 
 ```bash
-curdle explain prod/database --json | jq '.settings[] | select(.replaced) | .path'
+curdle explain prod/database --json | jq -r '.settings[] | select(.replaced) | .path | join(".")'
 ```
 
 ## console
@@ -838,8 +840,13 @@ order:
 ### Output of explain
 
 `explain --json` prints an object with the instance's `id`, as in [Shared
-fields](#shared-fields), and its `settings`. Each setting has its `path` as a
-list of parts, such as `["labels", "team"]`, its `value` when the instance
+fields](#shared-fields), and its `settings`. Each setting has its `path` in
+the parts that the [path argument](#explain) takes, with block labels as
+separate parts, such as `["labels", "team"]` or `["backend", "s3", "bucket"]`,
+so that joining them with `.` gives a path that `explain` accepts. Its
+`hcl_path` is the same path with each block's header as one part, as written
+in the configuration, such as `["backend \"s3\"", "bucket"]`, which tells
+labels apart from argument names. A setting has its `value` when the instance
 keeps one, a `definition` with the `layer`, the source `range` and the
 `expression` as written, and the `replaced` definitions from the highest
 layer down. A whole block has `"block": true`, and a block's definitions have

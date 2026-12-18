@@ -104,6 +104,12 @@ func pathKeys(path []string) []string {
 			keys = append(keys, label)
 			rest = strings.TrimPrefix(rest[len(quoted):], " ")
 		}
+		// A repeated block with labels, such as foo "x"[1], keeps its index
+		// on the last label as a block without labels keeps it on its type,
+		// or the repeated blocks would share one path.
+		if ok && strings.HasPrefix(rest, "[") {
+			keys[len(keys)-1] += rest
+		}
 	}
 
 	return keys
@@ -279,7 +285,13 @@ type explainJSON struct {
 }
 
 type settingJSON struct {
+	// Path has the parts that explain's path argument takes, with block
+	// labels as parts of their own, so that a script can join it with dots
+	// and pass it back.
 	Path []string `json:"path"`
+	// HCLPath has a part per block header, as written in the configuration,
+	// which tells block labels apart from argument names.
+	HCLPath []string `json:"hcl_path"`
 	// Value is raw JSON, so that false and 0 are kept while a missing value
 	// is left out.
 	Value      json.RawMessage  `json:"value,omitempty"`
@@ -299,7 +311,7 @@ type definitionJSON struct {
 func writeExplainJSON(w io.Writer, inst *config.Instance, settings []*config.Setting, files map[string]*hcl.File) error {
 	out := explainJSON{ID: inst.ID, Settings: []settingJSON{}}
 	for _, s := range settings {
-		entry := settingJSON{Path: s.Path, Block: s.Block, Definition: definitionJSONOf(s.Definition, files)}
+		entry := settingJSON{Path: pathKeys(s.Path), HCLPath: s.Path, Block: s.Block, Definition: definitionJSONOf(s.Definition, files)}
 		if plain, ok := settingValue(inst, s); ok {
 			value, err := marshalJSON(plain)
 			if err != nil {

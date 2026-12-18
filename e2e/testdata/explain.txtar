@@ -15,6 +15,8 @@ cmp stdout want/prod-database-labels.txt
 curdle explain prod/database variable.replicas.value
 cmp stdout want/prod-database-replicas.txt
 
+# The JSON path has the same parts as the path argument, and the header form
+# is a field of its own.
 curdle explain dev/web backend.s3.bucket --json
 cmp stdout want/dev-web-bucket.json
 
@@ -173,6 +175,11 @@ variable "replicas"
   "settings": [
     {
       "path": [
+        "backend",
+        "s3",
+        "bucket"
+      ],
+      "hcl_path": [
         "backend \"s3\"",
         "bucket"
       ],

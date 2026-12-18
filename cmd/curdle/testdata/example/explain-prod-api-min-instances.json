@@ -6,6 +6,10 @@
         "app",
         "min_instances"
       ],
+      "hcl_path": [
+        "app",
+        "min_instances"
+      ],
       "value": 2,
       "definition": {
         "layer": "override \"prod\"",
