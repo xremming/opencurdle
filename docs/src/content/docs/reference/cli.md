@@ -814,6 +814,9 @@ shown as it is.
   release notes.
 - Empty lists are `[]`, not `null`.
 - Secrets appear only as references, never resolved.
+- Numbers in values are exact, with every digit the generated files have,
+  as in `0.1234567890123456789` or `1.5e-400`. A JSON reader that reads
+  them as 64-bit floats may round them.
 - Errors still go to stderr as diagnostics, and the exit status is the same
   as without `--json`, so nothing but the JSON reaches stdout.
 

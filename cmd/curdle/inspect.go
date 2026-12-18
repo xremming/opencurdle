@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"math/big"
 	"strconv"
 	"strings"
@@ -199,8 +200,7 @@ func plainValue(val cty.Value) any {
 			i, _ := bf.Int(new(big.Int))
 			return i
 		}
-		f, _ := bf.Float64()
-		return f
+		return exactNumber(bf)
 	case ty.IsListType() || ty.IsSetType() || ty.IsTupleType():
 		out := []any{}
 		for _, elem := range val.AsValueSlice() {
@@ -216,6 +216,22 @@ func plainValue(val cty.Value) any {
 	default:
 		return val.GoString()
 	}
+}
+
+// exactNumber writes a number with a fraction as JSON without rounding it
+// to a float64, which would show another value than the generated files,
+// and 0 for one below the float64 range. Like encoding/json, it uses an
+// exponent only for very small and very large numbers.
+func exactNumber(bf *big.Float) json.Number {
+	abs := new(big.Float).Abs(bf)
+	if abs.Cmp(big.NewFloat(1e-6)) < 0 || abs.Cmp(big.NewFloat(1e21)) >= 0 {
+		// big.Float pads the exponent to two digits, as in "1e-07", which
+		// encoding/json writes as "1e-7".
+		mantissa, exponent, _ := strings.Cut(bf.Text('e', -1), "e")
+		return json.Number(mantissa + "e" + exponent[:1] + strings.TrimLeft(exponent[1:], "0"))
+	}
+
+	return json.Number(bf.Text('f', -1))
 }
 
 // plainString shows a string with references to secrets and outputs as the

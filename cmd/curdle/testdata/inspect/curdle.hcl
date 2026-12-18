@@ -55,6 +55,8 @@ stack "api" {
   params {
     count    = 3
     ratio    = 0.25
+    precise  = 0.1234567890123456789
+    tiny     = 1.5e-400
     enabled  = true
     nothing  = null
     names    = ["a", "b"]

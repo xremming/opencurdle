@@ -101,12 +101,14 @@
           }
         },
         "nothing": null,
+        "precise": 0.1234567890123456789,
         "ratio": 0.25,
         "sizes": {
           "large": 10,
           "small": 1
         },
         "template": "${literal} and %{also}",
+        "tiny": 1.5e-400,
         "tuple": [
           1,
           "two",
