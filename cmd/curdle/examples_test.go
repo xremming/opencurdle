@@ -44,12 +44,15 @@ func TestExample(t *testing.T) {
 		t.Errorf("%s; run \"go test ./cmd/curdle -run TestExample -update\" to accept intended changes", problem)
 	}
 
-	orphans, err := render.Orphans(cfg.StacksDir, files)
+	orphans, misnamed, err := render.Orphans(cfg.StacksDir, files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, orphan := range orphans {
 		t.Errorf("examples/multi-env/stacks/%s matches no stack instance; remove it", orphan.Dir)
+	}
+	for _, m := range misnamed {
+		t.Errorf("examples/multi-env/stacks/%s should be named %s; rename it", m.Dir, m.Want)
 	}
 }
 

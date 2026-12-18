@@ -899,9 +899,12 @@ func TestOrphans(t *testing.T) {
 		{Path: "dev/app/config.tf.json", Content: generated},
 		{Path: "dev/db/config.tf.json", Content: generated},
 	}
-	orphans, err := Orphans(dir, files)
+	orphans, misnamed, err := Orphans(dir, files)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(misnamed) > 0 {
+		t.Errorf("misnamed folders: %v", misnamed)
 	}
 	want := []Orphan{
 		{Dir: "dev", Stacks: []string{"dev/app", "dev/db"}},
@@ -912,8 +915,73 @@ func TestOrphans(t *testing.T) {
 		t.Errorf("Orphans (-want +got):\n%s", diff)
 	}
 
-	if orphans, err := Orphans(filepath.Join(dir, "does-not-exist"), files); err != nil || len(orphans) != 0 {
+	if orphans, _, err := Orphans(filepath.Join(dir, "does-not-exist"), files); err != nil || len(orphans) != 0 {
 		t.Errorf("Orphans of a missing folder = %v, %v", orphans, err)
+	}
+}
+
+// caseInsensitive reports whether the file system of dir ignores case in
+// names, as the default ones of macOS and Windows do.
+func caseInsensitive(t *testing.T, dir string) bool {
+	t.Helper()
+
+	if err := os.Mkdir(filepath.Join(dir, "CaseProbe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(filepath.Join(dir, "CaseProbe"))
+	_, err := os.Stat(filepath.Join(dir, "caseprobe"))
+
+	return err == nil
+}
+
+// After an env is renamed from Prod to prod, a file system that ignores case
+// keeps the folder Prod, and generating writes into it. That folder is the
+// stack's own, not a leftover, but its name needs to change.
+func TestOrphansCaseOnlyRename(t *testing.T) {
+	dir := t.TempDir()
+	generated, err := encode(map[string]any{"//": generatedComment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Prod itself is a leftover of a stack whose folder it was.
+	for _, rel := range []string{"Prod", "Prod/a", "Prod/b", "dev/App"} {
+		target := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(target, ConfigFile), generated, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	files := []File{
+		{Path: "prod/a/config.tf.json", Content: generated},
+		{Path: "prod/b/config.tf.json", Content: generated},
+		{Path: "dev/app/config.tf.json", Content: generated},
+	}
+	orphans, misnamed, err := Orphans(dir, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wantOrphans []Orphan
+	var wantMisnamed []Misnamed
+	if caseInsensitive(t, dir) {
+		// One rename of each folder fixes all the stack folders below it.
+		// The leftover holds the stack folders under their old names, so
+		// deleting all of it would delete them.
+		wantOrphans = []Orphan{{Dir: "Prod", Stacks: []string{"prod/a", "prod/b"}}}
+		wantMisnamed = []Misnamed{{Dir: "Prod", Want: "prod"}, {Dir: "dev/App", Want: "dev/app"}}
+	} else {
+		// Where case matters, the folders are different ones, and the
+		// stacks' own folders have not been generated yet.
+		wantOrphans = []Orphan{{Dir: "Prod"}, {Dir: "Prod/a"}, {Dir: "Prod/b"}, {Dir: "dev/App"}}
+	}
+	if diff := cmp.Diff(wantOrphans, orphans); diff != "" {
+		t.Errorf("orphans (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wantMisnamed, misnamed); diff != "" {
+		t.Errorf("misnamed (-want +got):\n%s", diff)
 	}
 }
 

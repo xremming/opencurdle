@@ -161,6 +161,19 @@ the same way.
 stack instance matches any more. It never deletes them, because they may
 still describe real infrastructure.
 
+On file systems that ignore case, such as the default ones of macOS and
+Windows, a folder whose name differs from the configured one only in case is
+that folder, as after renaming an env from `Prod` to `prod`. `generate`
+writes into it and warns that its name needs to change, since where case
+matters, such as in a checkout on Linux, the configured folder is missing and
+the old one is a leftover. The warning suggests renaming it in two steps
+through another name, because a rename that changes only case does nothing
+on such file systems:
+
+```text
+Warning: stacks/Prod is the folder stacks/prod under a name that differs only in case. OpenCurdle writes into it, but where case matters, such as in a checkout on Linux, stacks/prod is missing and stacks/Prod is a leftover. Rename it in two steps, since file systems that ignore case cannot rename it in one: git mv stacks/Prod stacks/Prod.rename && git mv stacks/Prod.rename stacks/prod
+```
+
 ## check
 
 ```text
@@ -170,7 +183,9 @@ curdle check
 Compares what `generate` would write with the stacks folder, without writing
 anything. Prints a unified diff for every missing or different file, and lists
 the files that `generate` would refuse to replace and leftover folders. Exits
-with status 1 if anything differs. See [Continuous
+with status 1 if anything differs. A folder whose name differs only in case
+gets the same warning as from `generate`, but does not make `check` fail,
+since the files in it are up to date. See [Continuous
 integration](/guides/continuous-integration/).
 
 ## validate

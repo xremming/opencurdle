@@ -313,7 +313,9 @@ The rules are the same on every platform, so that a configuration generates
 the same layout on any machine and every platform can check it out:
 
 - Folders that differ only in case count as the same folder, because they
-  are one folder on the default file systems of macOS and Windows.
+  are one folder on the default file systems of macOS and Windows. A folder
+  that keeps its old case after a rename is still the stack's folder, and
+  [`generate`](/reference/cli/#generate) warns that it needs renaming.
 - No part of the path can start with a dot. Such folders, like OpenTofu's
   `.terraform`, belong to other tools, and OpenCurdle skips them when it
   [looks for leftover stack folders](/reference/cli/#check).

@@ -182,13 +182,16 @@ func generate(c *cli) int {
 
 	// Leftover folders are only reported: deleting them is not safe to do
 	// implicitly, because their state may still hold resources.
-	orphans, err := render.Orphans(cfg.StacksDir, files)
+	orphans, misnamed, err := render.Orphans(cfg.StacksDir, files)
 	if err != nil {
 		fmt.Fprintf(stderr, "Failed to look for leftover stack folders: %s.\n", err)
 		return 1
 	}
 	for _, orphan := range orphans {
 		fmt.Fprintf(stderr, "Warning: %s\n", orphanMessage(cfg, orphan))
+	}
+	for _, m := range misnamed {
+		fmt.Fprintf(stderr, "Warning: %s\n", misnamedMessage(cfg, m))
 	}
 
 	fmt.Fprintf(stdout, "Generated %s into %s; %d of %s changed.\n",
@@ -236,10 +239,15 @@ func check(c *cli) int {
 		fmt.Fprintf(stderr, "Failed to read the stacks: %s.\n", err)
 		return 1
 	}
-	orphans, err := render.Orphans(cfg.StacksDir, files)
+	orphans, misnamed, err := render.Orphans(cfg.StacksDir, files)
 	if err != nil {
 		fmt.Fprintf(stderr, "Failed to look for leftover stack folders: %s.\n", err)
 		return 1
+	}
+	// The files in a misnamed folder are compared like any others, so it
+	// fails nothing here, but a checkout where case matters will miss them.
+	for _, m := range misnamed {
+		fmt.Fprintf(stderr, "Warning: %s\n", misnamedMessage(cfg, m))
 	}
 
 	if len(changes) == 0 && len(orphans) == 0 {
@@ -318,6 +326,39 @@ func orphanMessage(cfg *config.Config, orphan render.Orphan) string {
 	}
 
 	return fmt.Sprintf("%s It holds %s, so remove only the old stack's files from it, not the whole folder.", msg, holds)
+}
+
+// misnamedMessage describes a stack folder, or a folder that holds stack
+// folders, whose name on disk differs from the configured one. A rename that
+// changes only case does nothing on file systems that ignore case, so it
+// suggests two renames through another name.
+func misnamedMessage(cfg *config.Config, m render.Misnamed) string {
+	differs := "is spelled differently"
+	if strings.EqualFold(m.Dir, m.Want) {
+		differs = "differs only in case"
+	}
+	got, want := stackPath(cfg, m.Dir), stackPath(cfg, m.Want)
+	tmp := got + ".rename"
+
+	return fmt.Sprintf("%s is the folder %s under a name that %s. OpenCurdle writes into it, "+
+		"but where case matters, such as in a checkout on Linux, %s is missing and %s is a leftover. "+
+		"Rename it in two steps, since file systems that ignore case cannot rename it in one: "+
+		"git mv %s %s && git mv %s %s",
+		got, want, differs, want, got, shellQuote(got), shellQuote(tmp), shellQuote(tmp), shellQuote(want))
+}
+
+// shellQuote quotes s for a POSIX shell when it holds characters other than
+// those that paths usually consist of, so that a suggested command can be
+// pasted as it is.
+func shellQuote(s string) string {
+	safe := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_./-+@%=,:", r)
+	}
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool { return !safe(r) }) {
+		return s
+	}
+
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // loadGraph loads the configuration, builds its graph and selects the
