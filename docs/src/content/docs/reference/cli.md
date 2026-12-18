@@ -334,7 +334,7 @@ stack instances:
    | Command | Runs in each stack folder |
    |---|---|
    | `init` | `tofu init -input=false`, plus the flags of the [init flags](#init-flags) |
-   | `plan` | `tofu init -input=false`, then `tofu plan -input=false -out=<file>` and `tofu show -json <file>` |
+   | `plan` | `tofu init -input=false`, then `tofu plan -input=false -out=<file>` and `tofu show -json <file>`, and, with `--summary markdown`, `tofu show -no-color <file>` for a plan with changes |
    | `apply` | `tofu init -input=false`, then `tofu apply` |
 
    With a `terraform` block, every command runs `terraform` instead of
