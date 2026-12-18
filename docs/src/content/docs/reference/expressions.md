@@ -41,7 +41,7 @@ known by then:
 |---|---|
 | `opentofu` and `terraform` blocks, data source `path` | nothing |
 | `locals` | `local`, `data` |
-| `stacks_dir`, env `name` and `description`, provider `source` and `version`, secret source `command` | `local`, `data` |
+| `stacks_dir`, env `name` and `description`, `required_provider` `name`, `source` and `version`, secret source `command` | `local`, `data` |
 | env `after`, stack `envs` | `local`, `data`, `envs` (without `stacks`) |
 | `params` | `local`, `data`, `envs`, `env`, `stack` (without `labels`), `stacks`, `provider`, `required_provider` |
 | `labels` | everything `params` can use, plus `params` |
@@ -55,7 +55,8 @@ Using a name in the wrong place is an error that explains why it is not
 available there.
 
 Settings that decide how files are generated, such as `dir`, `parallelism` or
-a provider's `source`, must be known values, and cannot come from a secret.
+a required provider's `source`, must be known values, and cannot come from a
+secret.
 
 ## Functions
 
