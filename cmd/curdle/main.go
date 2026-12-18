@@ -279,7 +279,7 @@ func selectingCommand(c *cli, sel *selection, use, short, long string, run func(
 	}
 	cmd.Flags().BoolVar(&sel.withDeps, "with-deps", false, "also select every dependency of the selected instances")
 	cmd.Flags().VarP(&sel.excludes, "exclude", "x", "exclude the instances that `FILTER` matches, as \"!FILTER\" does; repeat it or separate filters with commas")
-	_ = cmd.RegisterFlagCompletionFunc("exclude", completeFilters(&c.dir))
+	_ = cmd.RegisterFlagCompletionFunc("exclude", completeExclude(&c.dir))
 
 	return cmd
 }
@@ -744,6 +744,18 @@ func completeFilters(dir *string) cobra.CompletionFunc {
 		slices.Sort(candidates)
 
 		return candidates, envDirective(candidates)
+	}
+}
+
+// completeExclude completes the value of --exclude, which is a filter
+// without "!": a "!" there is an error, so nothing completes after one.
+func completeExclude(dir *string) cobra.CompletionFunc {
+	complete := completeFilters(dir)
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if strings.HasPrefix(toComplete, "!") {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return complete(cmd, args, toComplete)
 	}
 }
 

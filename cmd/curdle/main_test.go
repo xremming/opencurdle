@@ -1022,9 +1022,17 @@ func TestExcludeFlag(t *testing.T) {
 		}
 	}
 
-	code, stdout, _ := runCommand(t, "__complete", "plan", "--dir", dir, "--exclude", "prod/d")
-	if code != 0 || stdout != completion(noFile, "prod/database") {
-		t.Errorf("completing --exclude: code %d, stdout %q", code, stdout)
+	// --exclude completes filters without "!", which it rejects.
+	for _, tt := range []struct{ toComplete, want string }{
+		{"prod/d", completion(noFile, "prod/database")},
+		{"pr", completion(noSpace, "prod/")},
+		{"!pr", completion(noFile)},
+		{"!", completion(noFile)},
+	} {
+		code, stdout, _ := runCommand(t, "__complete", "plan", "--dir", dir, "--exclude", tt.toComplete)
+		if code != 0 || stdout != tt.want {
+			t.Errorf("completing --exclude %q: code %d, stdout %q, want %q", tt.toComplete, code, stdout, tt.want)
+		}
 	}
 }
 
