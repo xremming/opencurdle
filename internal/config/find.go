@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/hashicorp/hcl/v2"
 )
@@ -61,13 +62,13 @@ func (l *Loader) FindDir(start string) (string, hcl.Diagnostics) {
 		}
 		last = dir
 
-		if exists(filepath.Join(dir, MarkerFile)) {
+		if isFile(filepath.Join(dir, MarkerFile)) {
 			return dir, nil
 		}
 
 		var pointers []string
 		for _, name := range pointerFiles {
-			if exists(filepath.Join(dir, name)) {
+			if isFile(filepath.Join(dir, name)) {
 				pointers = append(pointers, filepath.Join(dir, name))
 			}
 		}
@@ -81,7 +82,7 @@ func (l *Loader) FindDir(start string) (string, hcl.Diagnostics) {
 		}
 
 		parent := filepath.Dir(dir)
-		if exists(filepath.Join(dir, ".git")) || parent == dir {
+		if hasEntry(filepath.Join(dir, ".git")) || parent == dir {
 			break
 		}
 		dir = parent
@@ -102,7 +103,7 @@ func (l *Loader) FindDir(start string) (string, hcl.Diagnostics) {
 // entry, the root of the repository that holds dir.
 func repositoryRoot(dir string) (string, bool) {
 	for {
-		if exists(filepath.Join(dir, ".git")) {
+		if hasEntry(filepath.Join(dir, ".git")) {
 			return dir, true
 		}
 		parent := filepath.Dir(dir)
@@ -152,7 +153,7 @@ func (l *Loader) followPointer(base, filename string) (string, hcl.Diagnostics) 
 	if filepath.IsAbs(filepath.FromSlash(rel)) {
 		dir = filepath.Clean(filepath.FromSlash(rel))
 	}
-	if !exists(filepath.Join(dir, MarkerFile)) {
+	if !isFile(filepath.Join(dir, MarkerFile)) {
 		return "", append(diags, &hcl.Diagnostic{
 			Severity: hcl.DiagError,
 			Summary:  "Invalid configuration pointer",
@@ -164,9 +165,31 @@ func (l *Loader) followPointer(base, filename string) (string, hcl.Diagnostics) 
 	return dir, diags
 }
 
-func exists(path string) bool {
+// isFile reports whether path is a configuration or pointer file. A folder
+// of that name is not one, and neither is a path through a regular file, such
+// as .config/curdle.hcl next to a file named .config. Any other error, such as
+// a folder that cannot be read, counts as a file, so that the search fails on
+// reading it rather than skipping it for a configuration further up that
+// someone else may have planted.
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return !missing(err)
+	}
+
+	return info.Mode().IsRegular()
+}
+
+// hasEntry reports whether path exists as anything, such as a .git folder or
+// the .git file of a worktree. An error other than a missing entry counts as
+// one, for the same reason as in isFile.
+func hasEntry(path string) bool {
 	_, err := os.Stat(path)
-	return err == nil || !errors.Is(err, fs.ErrNotExist)
+	return err == nil || !missing(err)
+}
+
+func missing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func errorDiag(summary, format string, args ...any) hcl.Diagnostics {

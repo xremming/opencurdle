@@ -49,10 +49,15 @@ func TestFindDir(t *testing.T) {
 		"src/deep/folder/":         "",
 		"other/.config/curdle.hcl": `dir = "../infra"`,
 		"other/sub/":               "",
+		// Neither a file named .config nor folders named like a marker or
+		// a pointer are one, so the search goes on past them.
+		"file/.config":        "",
+		"folders/curdle.hcl/": "",
+		"folders/.curdle/":    "",
 	})
 	infra := filepath.Join(root, "infra")
 
-	for _, start := range []string{"", "infra", "infra/apps/api", "src/deep/folder", "other/sub"} {
+	for _, start := range []string{"", "infra", "infra/apps/api", "src/deep/folder", "other/sub", "file", "folders"} {
 		got, diags := NewLoader().FindDir(filepath.Join(root, start))
 		if diags.HasErrors() {
 			t.Errorf("from %q: %s", start, diags.Error())
@@ -116,6 +121,33 @@ func TestFindDirErrors(t *testing.T) {
 				t.Errorf("got %q: %s", diags[0].Summary, diags[0].Detail)
 			}
 		})
+	}
+}
+
+// TestFindDirUnreadableCandidate checks that a marker the search cannot
+// check is not skipped for a configuration further up, which someone else
+// may have planted.
+func TestFindDirUnreadableCandidate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no permission bits for folders")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root can read every folder")
+	}
+
+	root := writeTree(t, map[string]string{
+		".git/":      "",
+		"curdle.hcl": "",
+		"locked/a/":  "",
+	})
+	locked := filepath.Join(root, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	if got, _ := NewLoader().FindDir(filepath.Join(locked, "a")); got == root {
+		t.Errorf("got %s, the configuration above a folder that cannot be read", got)
 	}
 }
 
