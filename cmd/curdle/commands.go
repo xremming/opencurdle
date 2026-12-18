@@ -328,12 +328,29 @@ func check(c *cli) int {
 	if len(orphans) > 0 {
 		problems = append(problems, fmt.Sprintf("%s without a stack instance", plural(len(orphans), "folder")))
 	}
-	advice := `Run "curdle generate" to update the files`
+	// The advice covers only the problems found, so that it never sends
+	// the user to fix something that is fine.
+	var advice []string
 	if notGenerated > 0 {
-		advice = `Rename or remove the files that OpenCurdle did not generate, run "curdle generate" to update the files`
+		advice = append(advice, "rename or remove the files that OpenCurdle did not generate")
 	}
-	fmt.Fprintf(stderr, "Found %s. %s, and remove leftover folders once their state is destroyed or moved.\n",
-		joinWords(problems), advice)
+	if len(changes) > 0 {
+		advice = append(advice, `run "curdle generate" to update the files`)
+	}
+	// A leftover folder that holds stack folders must not be removed as a
+	// whole, which its own message above says too.
+	holdsStacks := slices.ContainsFunc(orphans, func(o render.Orphan) bool { return len(o.Stacks) > 0 })
+	switch {
+	case len(orphans) == 1 && holdsStacks:
+		advice = append(advice, "remove the old stack's files from the leftover folder once its state is destroyed or moved")
+	case len(orphans) == 1:
+		advice = append(advice, "remove the leftover folder once its state is destroyed or moved")
+	case holdsStacks:
+		advice = append(advice, "remove the leftover folders, or only the old stack's files from those that hold stack folders, once their state is destroyed or moved")
+	case len(orphans) > 1:
+		advice = append(advice, "remove the leftover folders once their state is destroyed or moved")
+	}
+	fmt.Fprintf(stderr, "Found %s. %s.\n", joinWords(problems), capitalize(joinWords(advice)))
 
 	return 1
 }

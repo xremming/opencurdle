@@ -24,7 +24,7 @@ infra/stacks/prod_network/config.tf.json is out of date.
      }
    },
 
-Found 1 generated file out of date. Run "curdle generate" to update the files, and remove leftover folders once their state is destroyed or moved.
+Found 1 generated file out of date. Run "curdle generate" to update the files.
 ```
 
 `check` also fails for folders that OpenCurdle generated earlier but that no
