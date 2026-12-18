@@ -112,10 +112,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root.SetErr(stderr)
 
 	cmd, err := root.ExecuteC()
-	// Cobra shows a help topic without checking its arguments, which would
-	// let "curdle filters extra" succeed. The topic's help is not shown then.
-	if err == nil && cmd.IsAdditionalHelpTopicCommand() && cmd.Flags().NArg() > 0 {
-		err = fmt.Errorf("%q takes no arguments, but got %s", cmd.Name(), gotArgs(cmd.Flags().Args()))
+	// Cobra shows the help of a command that cannot run, a help topic or a
+	// group such as "completion", without checking its arguments, which
+	// would let "curdle filters extra" or "curdle completion zhs" succeed.
+	// The help is not shown then, so that it does not end up in a file.
+	if err == nil && !cmd.Runnable() && cmd.Flags().NArg() > 0 {
+		err = extraArgsError(cmd)
 	}
 	var exit *exitError
 	switch {
@@ -133,6 +135,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s\nRun \"%s --help\" for usage.\n", usageMessage(err), cmd.CommandPath())
 		return 1
 	}
+}
+
+// extraArgsError is the usage error of a command that cannot run but was
+// given arguments: a help topic takes none, and the first argument of a
+// group of commands is not one of them.
+func extraArgsError(cmd *cobra.Command) error {
+	args := cmd.Flags().Args()
+	if cmd.IsAdditionalHelpTopicCommand() {
+		return fmt.Errorf("%q takes no arguments, but got %s", cmd.Name(), gotArgs(args))
+	}
+
+	// As for an unknown command of curdle itself, a typo such as "curdle
+	// completion zhs" is followed by the commands that were likely meant.
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	message := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+	if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+		message += "\n\nDid you mean this?\n\t" + strings.Join(suggestions, "\n\t")
+	}
+
+	return errors.New(message)
 }
 
 // usageMessage turns a usage error into a sentence. Cobra's errors are
@@ -169,21 +193,23 @@ func newRootCommand(c *cli) *cobra.Command {
 
 	root.SetHelpCommand(newHelpCommand())
 
-	// A command without Run is a help topic: "curdle help filters" shows
-	// it, and the root help lists it apart from the commands.
-	filters := &cobra.Command{
-		Use:   "filters",
-		Short: "How filters select stack instances",
-		Long:  filtersTopic,
-	}
-	// With arguments, run reports a usage error instead of the help.
+	// Every command inherits this help, including those cobra adds, such as
+	// "completion". A command that cannot run given arguments gets a usage
+	// error from run instead.
 	showHelp := root.HelpFunc()
-	filters.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		if cmd.Flags().NArg() == 0 {
+	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
+		if cmd.Runnable() || cmd.Flags().NArg() == 0 {
 			showHelp(cmd, args)
 		}
 	})
-	root.AddCommand(filters)
+
+	// A command without Run is a help topic: "curdle help filters" shows
+	// it, and the root help lists it apart from the commands.
+	root.AddCommand(&cobra.Command{
+		Use:   "filters",
+		Short: "How filters select stack instances",
+		Long:  filtersTopic,
+	})
 
 	root.AddCommand(
 		plainCommand("generate",
@@ -476,15 +502,6 @@ func newProvidersCommand(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "providers",
 		Short: "Manage the providers of the stack instances",
-		// Cobra checks no arguments of a command that cannot run, so an
-		// unknown subcommand would print the help and succeed.
-		Args: cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 {
-				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
-			}
-			return cmd.Help()
-		},
 	}
 
 	var sel selection

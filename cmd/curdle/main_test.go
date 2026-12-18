@@ -270,6 +270,11 @@ func TestUsage(t *testing.T) {
 		{[]string{"help", "plan", "extra"}, 1},
 		{[]string{"filters"}, 0},
 		{[]string{"filters", "extra"}, 1},
+		{[]string{"completion"}, 0},
+		{[]string{"completion", "zsh"}, 0},
+		{[]string{"completion", "zhs"}, 1},
+		{[]string{"completion", "zhs", "--help"}, 1},
+		{[]string{"providers", "--help"}, 0},
 	}
 	for _, tt := range tests {
 		if code, _, _ := runCommand(t, tt.args...); code != tt.code {
@@ -294,6 +299,11 @@ func TestUsageMessages(t *testing.T) {
 		{[]string{"help", "nope"}, "Unknown help topic \"nope\".\nRun \"curdle --help\" for usage.\n"},
 		// A help topic is not shown with arguments.
 		{[]string{"filters", "extra"}, "\"filters\" takes no arguments, but got \"extra\".\nRun \"curdle filters --help\" for usage.\n"},
+		// Nor is the help of a group of commands, which would end up in a
+		// file such as that of "curdle completion zhs > _curdle".
+		{[]string{"completion", "zhs"}, "Unknown command \"zhs\" for \"curdle completion\".\n\nDid you mean this?\n\tzsh\n\nRun \"curdle completion --help\" for usage.\n"},
+		{[]string{"providers", "nope"}, "Unknown command \"nope\" for \"curdle providers\".\nRun \"curdle providers --help\" for usage.\n"},
+		{[]string{"providers", "lokc"}, "Unknown command \"lokc\" for \"curdle providers\".\n\nDid you mean this?\n\tlock\n\nRun \"curdle providers --help\" for usage.\n"},
 	}
 	for _, tt := range tests {
 		code, stdout, stderr := runCommand(t, tt.args...)
