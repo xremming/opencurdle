@@ -39,7 +39,7 @@ release cannot change the generated files unexpectedly:
 
 ```toml
 [tools]
-"github:xremming/opencurdle" = "0.0.3"
+"github:xremming/opencurdle" = "0.0.4"
 opentofu = "1.13.11"
 ```
 

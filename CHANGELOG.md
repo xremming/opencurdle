@@ -8,6 +8,8 @@ starts with its notes and also lists its commits.
 
 ## Unreleased
 
+## 0.0.4
+
 After upgrading, run `curdle generate` and commit the result. Several
 generated files change, as listed below, so `curdle check` fails in CI until
 the stack folders are regenerated with the new version.
