@@ -375,7 +375,7 @@ the committed lock files in a single run.
 | Flag | Effect |
 |---|---|
 | `--backend=false` | Passes `-backend=false`, so `init` installs providers and modules without configuring the state backend, and reads no secrets at all. Environment variables that use secrets are left out, with a note naming them. For jobs that only need providers, such as before `tflint` or `tofu validate`; see [Continuous integration](/guides/continuous-integration/#installing-providers-for-static-checks). |
-| `--upgrade` | Passes `-upgrade`, so every selected stack takes the newest providers and modules its version constraints allow, and updates its `.terraform.lock.hcl`. |
+| `--upgrade` | Passes `-upgrade`, so every selected stack takes the newest providers and modules its version constraints allow, and updates its `.terraform.lock.hcl`. It cannot be combined with `--lockfile=readonly`, which forbids that update. |
 | `--lockfile=readonly` | Passes `-lockfile=readonly`, so `init` fails when a stack's `.terraform.lock.hcl` misses a provider or a checksum, instead of changing it. For CI, where the committed lock files must be complete; see [Lock files](#lock-files). |
 | `--reconfigure` | Passes `-reconfigure`, so `init` configures the backend afresh, ignoring the saved backend configuration and any existing state. |
 | `--migrate-state` | Passes `-migrate-state`, so `init` copies the existing state into a changed backend. OpenTofu asks before copying in every stack, so `init` runs without `-input=false`. |

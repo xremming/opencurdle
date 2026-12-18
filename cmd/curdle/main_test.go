@@ -682,6 +682,7 @@ func TestInitFlags(t *testing.T) {
 		{[]string{"--backend=false", "--migrate-state"}, "--migrate-state configures the backend, which --backend=false leaves alone"},
 		{[]string{"--reconfigure", "--migrate-state"}, "--reconfigure ignores the existing state, so it cannot be combined with --migrate-state"},
 		{[]string{"--reconfigure", "--force-copy"}, "--reconfigure ignores the existing state, so it cannot be combined with --force-copy"},
+		{[]string{"--upgrade", "--lockfile=readonly"}, "--upgrade updates .terraform.lock.hcl, so it conflicts with --lockfile=readonly"},
 	}
 	for _, tt := range tests {
 		code, _, stderr := runCommand(t, append([]string{"init"}, tt.args...)...)

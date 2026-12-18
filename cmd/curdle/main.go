@@ -628,6 +628,9 @@ func checkInitFlags(ropts runner.Options) error {
 	if len(backendFlags) > 1 && backendFlags[0] == "--reconfigure" {
 		return fmt.Errorf("--reconfigure ignores the existing state, so it cannot be combined with %s", backendFlags[1])
 	}
+	if ropts.Upgrade && ropts.Lockfile == "readonly" {
+		return errors.New("--upgrade updates .terraform.lock.hcl, so it conflicts with --lockfile=readonly")
+	}
 
 	return nil
 }
