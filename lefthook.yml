@@ -1,5 +1,9 @@
 # Git hooks. Every command runs a task from mise.toml, the same task that CI
-# runs, so a commit that passes the hooks passes CI. Install them with
+# runs, but the hooks run some checks only when the files they look at
+# changed, and leave the end-to-end scripts with OpenTofu and Terraform
+# (`mise run test:e2e`) to CI, since they take minutes and download
+# providers, so a commit that passes the hooks can still fail in CI.
+# `mise run ci` runs everything the CI workflow runs. Install the hooks with
 # `lefthook install`.
 
 pre-commit:
@@ -36,3 +40,6 @@ pre-push:
     docs:
       glob: "docs/**"
       run: mise run docs:build
+    release:
+      glob: ".goreleaser.yaml"
+      run: mise run release:check

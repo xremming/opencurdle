@@ -1,6 +1,6 @@
 # Every tool used to build, lint and test OpenCurdle, pinned once. The git
 # hooks (lefthook.yml) and CI (.github/workflows/ci.yml) run the tasks below,
-# so a local run checks exactly what CI checks.
+# so a task run locally checks exactly what it checks in CI.
 
 [tools]
 go = "1.27.5"

@@ -47,12 +47,17 @@ lefthook install
 
 - **pre-commit** runs the linters that match the staged files, the typo
   check, and the example check when Go code or the example changes.
-- **pre-push** runs the tests, validates the example's apps and stacks, and
-  builds the documentation site when it changed.
+- **pre-push** runs the tests, validates the example's apps and stacks,
+  builds the documentation site when it changed, and checks the GoReleaser
+  configuration when it changed.
 
-The hooks run the mise tasks, so a check that fails in CI fails in the hooks
-too. To skip them once, for example for a work-in-progress commit, use
-`git commit --no-verify`.
+The hooks run the same mise tasks as CI, but only some of them, and some
+only when the files they look at changed, so a commit that passes the hooks
+can still fail in CI. Only CI runs `mise run test:e2e`: pre-push runs the
+end-to-end scripts without OpenTofu and Terraform, since running them with
+the tools takes minutes and downloads providers. To run everything the CI
+workflow runs, use `mise run ci`. To skip the hooks once, for example for a
+work-in-progress commit, use `git commit --no-verify`.
 
 ## The example
 

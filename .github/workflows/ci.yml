@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every check is a task in mise.toml, which also pins the tools, so CI runs
-# exactly what `mise run ci` and the git hooks run locally. Actions are
-# pinned by commit; the comment names the release.
+# exactly what `mise run ci` runs locally; the git hooks run some of the same
+# tasks. Actions are pinned by commit; the comment names the release.
 jobs:
   lint:
     runs-on: ubuntu-latest
