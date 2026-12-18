@@ -362,3 +362,23 @@ func TestScanFormat(t *testing.T) {
 		}
 	}
 }
+
+// TestDisallowedOpaqueReferenceIsReportedOnce checks that a secret or an
+// output used where it is not allowed is reported as such, without a second
+// error about how it is used.
+func TestDisallowedOpaqueReferenceIsReportedOnce(t *testing.T) {
+	tests := []struct{ old, new, detail string }{
+		{"flag  = true", "flag  = upper(secret.token)", "secret cannot be referenced in local values"},
+		{"needs = [stacks.database]", "needs = [stacks.database]\n  params {\n    x = concat(needs.database.ids, [])\n  }", "needs cannot be referenced in params"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.new, func(t *testing.T) {
+			src := strings.Replace(opaqueSource(`"a"`, `"b"`, `"c"`), tt.old, tt.new, 1)
+			_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": src})
+			if len(diags) != 1 || diags[0].Summary != "Reference not allowed here" || !strings.Contains(diags[0].Detail, tt.detail) {
+				t.Errorf("want one error %q, got:\n%s", tt.detail, formatDiags(loader, diags))
+			}
+		})
+	}
+}

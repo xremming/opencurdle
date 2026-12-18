@@ -142,7 +142,11 @@ func (s scope) check(expr hcl.Expression) hcl.Diagnostics {
 // that checkValue describes.
 func evalExpr(expr hcl.Expression, ctx *hcl.EvalContext, s scope, want cty.Type) (cty.Value, hcl.Diagnostics) {
 	diags := s.check(expr)
-	diags = append(diags, checkOpaqueUses(expr)...)
+	// A secret or an output that is not allowed here would be reported
+	// twice at the same place.
+	if !diags.HasErrors() {
+		diags = append(diags, checkOpaqueUses(expr)...)
+	}
 	if diags.HasErrors() {
 		return cty.DynamicVal, diags
 	}
