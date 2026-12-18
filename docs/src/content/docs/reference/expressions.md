@@ -105,23 +105,36 @@ Anything that would need its value is an error:
 - an object key, as in `{ (secret.token) = "x" }` or
   `{ for name in needs.db.names : name => 1 }`, because the key must be
   known when the files are generated. A bare name, as in `{ secret = 1 }`,
-  is a key of its own and not a reference.
+  is a key of its own and not a reference,
+- using it as a collection, or looking at its type or structure, as in
+  `concat(needs.db.ids, ["x"])`, `needs.db.ids[*]`,
+  `[for id in needs.db.ids : id]`, `needs.db.ids[local.index]`,
+  `flatten([needs.db.ids])` or `tolist([needs.db.id, "x"])`, because whether
+  an output is a string, a list or an object is only known when OpenTofu
+  runs. Do that in the app's module instead. A secret is always a string, so
+  it cannot be used as a collection either. An index or attribute written
+  out, as in `needs.db.ids[0]` or `needs.db.subnets["a"].id`, is part of the
+  reference and is fine, and so is a step into a list or object that the
+  expression writes out, as in `[for s in [{ id = needs.db.id }] : s.id]`.
 
-These functions only move values around, and can take secrets and outputs:
-`concat`, `merge`, `coalescelist`, `flatten`, `element`, `slice`,
-`reverse`, `chunklist`, `keys`, `values`, `tolist`, `tomap` and `tostring`;
-`lookup` as the map or the default; `zipmap` as the values; and `format`,
-`formatlist` and `join` as anything but the format or the separator, as in
-`format("Bearer %s", secret.token)`. `format` and `formatlist` must then have
-a literal format string, in which the verbs for secrets and outputs are a
-plain `%s`: padding, a precision or quoting, as in `%-30s`, `%.3s` or `%q`,
-would act on a value that is not known yet, and `%v` would write a list or an
+These functions only move values around, and can take secrets and outputs in
+the lists and objects that the expression writes out, as in
+`concat([needs.db.id], ["x"])`: `concat`, `merge`, `coalescelist`,
+`element`, `slice`, `reverse`, `chunklist`, `keys` and `values`; `lookup` as
+the map; `zipmap` as the values; and `formatlist` and `join` as anything but
+the format or the separator, as in `join(",", [needs.db.id, "x"])`. `format`
+can also take a secret or an output itself as anything but the format string,
+as in `format("Bearer %s", secret.token)`, and so can `lookup` as the default
+and `try` as its last argument. `format` and `formatlist` must then have a
+literal format string, in which the verbs for secrets and outputs are a plain
+`%s`: padding, a precision or quoting, as in `%-30s`, `%.3s` or `%q`, would
+act on a value that is not known yet, and `%v` would write a list or an
 object that holds one as JSON.
 
 Some of these functions keep track of a secret for their whole result rather
 than for its elements, so an element taken out of their result, as in
-`tomap({ a = secret.token, b = "x" })["b"]`, cannot be told apart from the
-secret and is an error too. Take the element before converting instead.
+`coalescelist([secret.token, "x"])[1]`, cannot be told apart from the secret
+and is an error too. Take the element before calling the function instead.
 
 Strings cannot contain the NUL character `\u0000`, which OpenCurdle uses to
 stand for secrets and outputs while it evaluates expressions.

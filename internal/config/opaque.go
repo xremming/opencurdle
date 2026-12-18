@@ -16,9 +16,11 @@ import (
 // back into references. An expression may move such a value around or insert
 // it into a string, but anything that looks at the value, such as a
 // function, a comparison or a fallback, would act on the placeholder and
-// give a result that is silently wrong in the generated files. Most such
-// results still look like a valid reference, so they cannot be told apart
-// after evaluation; checkOpaqueUses finds them in the syntax instead.
+// give a result that is silently wrong in the generated files. So would
+// anything that depends on whether the value is a list, such as a splat or
+// concat, because a placeholder is always a string. Most such results still
+// look like a valid reference, so they cannot be told apart after
+// evaluation; checkOpaqueUses finds them in the syntax instead.
 
 // opaqueRoots are the names whose values are placeholders, with how
 // diagnostics describe them.
@@ -29,13 +31,17 @@ var opaqueRoots = map[string]string{
 
 // opaqueArgs lists the functions that only move their arguments around, and
 // which arguments may hold secrets and outputs: the placeholders reach the
-// result intact, so the generated reference is still right.
+// result intact, so the generated reference is still right. Most of these
+// arguments are collections that the function looks into, so they may only
+// hold secrets and outputs in lists and objects that the expression writes
+// out; opaqueValues lists the arguments that may also be one themselves.
+// Functions whose result depends on the type of an element, such as flatten,
+// or that convert types, such as tolist, are not listed.
 var opaqueArgs = map[string]argPositions{
 	"chunklist":    {only: []int{0}},
 	"coalescelist": {from: 0},
 	"concat":       {from: 0},
 	"element":      {only: []int{0}},
-	"flatten":      {only: []int{0}},
 	"format":       {from: 1},
 	"formatlist":   {from: 1},
 	"join":         {from: 1},
@@ -44,12 +50,26 @@ var opaqueArgs = map[string]argPositions{
 	"merge":        {from: 0},
 	"reverse":      {only: []int{0}},
 	"slice":        {only: []int{0}},
-	"tolist":       {only: []int{0}},
-	"tomap":        {only: []int{0}},
-	"tostring":     {only: []int{0}},
 	"values":       {only: []int{0}},
 	"zipmap":       {only: []int{1}},
 }
+
+// opaqueValues lists the arguments of the functions in opaqueArgs that may
+// be a secret or an output themselves, because the function does not look
+// into them: format inserts them into a string, and lookup returns its
+// default as it is.
+var opaqueValues = map[string]argPositions{
+	"format": {from: 1},
+	"lookup": {only: []int{2}},
+}
+
+// passThrough lists the functions that may return a secret or an output they
+// take as it is.
+var passThrough = []string{"element", "lookup", "try"}
+
+// structuralFuncs lists the functions that would look at the type or the
+// structure of a secret or an output, for which the error explains that.
+var structuralFuncs = []string{"flatten", "length", "tolist", "tomap", "toset", "tostring"}
 
 // argPositions selects function arguments: those listed in only, and every
 // argument from index from onwards when from is set.
@@ -88,9 +108,9 @@ func checkOpaqueUses(expr hcl.Expression) hcl.Diagnostics {
 
 type opaqueWalker struct {
 	// iterators holds, for each enclosing for expression, the iterator
-	// variable that takes opaque values, with its description. It is empty
-	// for loops over known values.
-	iterators []map[string]string
+	// variable that takes opaque values. It is empty for loops over known
+	// values.
+	iterators []map[string]iteratorVar
 
 	// reported holds the expressions already reported, so that an error
 	// inside one, such as the comparison in `secret.x != "" ? a : b`, is not
@@ -101,9 +121,9 @@ type opaqueWalker struct {
 func (w *opaqueWalker) Enter(node hclsyntax.Node) hcl.Diagnostics {
 	if n, ok := node.(*hclsyntax.ForExpr); ok {
 		// The keys of a collection are known even when its values are not.
-		vars := map[string]string{}
+		vars := map[string]iteratorVar{}
 		if what := w.opaque(n.CollExpr); what != "" {
-			vars[n.ValVar] = what
+			vars[n.ValVar] = iteratorVar{what: what, whole: w.elementWhole(n.CollExpr) != ""}
 		}
 		w.iterators = append(w.iterators, vars)
 	}
@@ -126,6 +146,9 @@ func (w *opaqueWalker) Enter(node hclsyntax.Node) hcl.Diagnostics {
 func (w *opaqueWalker) check(node hclsyntax.Node) hcl.Diagnostics {
 	switch n := node.(type) {
 	case *hclsyntax.ForExpr:
+		if what := w.whole(n.CollExpr); what != "" {
+			return structureDiag(n.CollExpr.Range(), "A for expression cannot iterate over", what)
+		}
 		if n.KeyExpr != nil {
 			if what := w.opaque(n.KeyExpr); what != "" {
 				return keyDiag(n.KeyExpr.Range(), what)
@@ -167,6 +190,31 @@ func (w *opaqueWalker) check(node hclsyntax.Node) hcl.Diagnostics {
 		if what := w.opaque(n.Key); what != "" {
 			return opaqueDiag(n.Key.Range(), "%s cannot be used as an index, because its value is not known until OpenTofu runs.", capitalize(what))
 		}
+		// Literal steps after needs are part of the traversal, which the
+		// generated reference keeps, so only computed ones get here.
+		if what := w.whole(n.Collection); what != "" {
+			return structureDiag(n.Collection.Range(), "An element cannot be taken from", what)
+		}
+
+	case *hclsyntax.ScopeTraversalExpr:
+		// Steps after needs become part of the generated reference, but an
+		// iterator that may stand for a placeholder has no steps of its own.
+		if len(n.Traversal) > 1 {
+			if v, ok := w.iterator(n.Traversal.RootName()); ok && v.whole {
+				return structureDiag(n.Range(), "An element cannot be taken from", v.what)
+			}
+		}
+
+	case *hclsyntax.RelativeTraversalExpr:
+		if what := w.whole(n.Source); what != "" {
+			return structureDiag(n.Source.Range(), "An element cannot be taken from", what)
+		}
+
+	case *hclsyntax.SplatExpr:
+		// A splat over a value that is not a list wraps it in one.
+		if what := w.whole(n.Source); what != "" {
+			return structureDiag(n.Source.Range(), "A splat cannot be applied to", what)
+		}
 
 	case *hclsyntax.FunctionCallExpr:
 		return w.checkCall(n)
@@ -204,13 +252,42 @@ func (w *opaqueWalker) checkCall(call *hclsyntax.FunctionCallExpr) hcl.Diagnosti
 			return opaqueDiag(arg.Range(), "can cannot test %s, because whether it has a value is only known when OpenTofu runs.", what)
 		}
 
-		// An expanded argument spreads over every position from its own.
+		lead := fmt.Sprintf("The %s function cannot be applied to", call.Name)
 		positions, ok := opaqueArgs[call.Name]
-		if expanded := i == last && call.ExpandFinal; ok && (expanded && positions.allowsFrom(i) || !expanded && positions.allows(i)) {
+		expanded := i == last && call.ExpandFinal
+		if !ok || expanded && !positions.allowsFrom(i) || !expanded && !positions.allows(i) {
+			if slices.Contains(structuralFuncs, call.Name) {
+				return structureDiag(arg.Range(), lead, what)
+			}
+			return opaqueDiag(arg.Range(), "%s %s: its value is not known until OpenTofu runs, so the function would act on a placeholder. Use it as it is, or insert it into a string.", lead, what)
+		}
+
+		values, hasValues := opaqueValues[call.Name]
+		if !expanded {
+			if what := w.whole(arg); what != "" && (!hasValues || !values.allows(i)) {
+				return structureDiag(arg.Range(), lead, what)
+			}
 			continue
 		}
 
-		return opaqueDiag(arg.Range(), "The %s function cannot be applied to %s: its value is not known until OpenTofu runs, so the function would act on a placeholder. Use it as it is, or insert it into a string.", call.Name, what)
+		// An expanded argument spreads its elements over every position
+		// from its own, so it must be a list, and its elements are the
+		// arguments.
+		if what := w.whole(arg); what != "" {
+			return structureDiag(arg.Range(), `"..." cannot expand`, what)
+		}
+		if hasValues && values.allowsFrom(i) {
+			continue
+		}
+		elems, known := w.elements(arg)
+		if !known {
+			return structureDiag(arg.Range(), lead, what)
+		}
+		for _, elem := range elems {
+			if what := w.whole(elem); what != "" {
+				return structureDiag(elem.Range(), lead, what)
+			}
+		}
 	}
 
 	if call.Name == "format" || call.Name == "formatlist" {
@@ -381,14 +458,121 @@ func (w *opaqueWalker) opaque(expr hclsyntax.Expression) string {
 		if what, ok := opaqueRoots[root]; ok {
 			return what
 		}
-		for _, vars := range slices.Backward(w.iterators) {
-			if what, ok := vars[root]; ok {
-				return what
-			}
+		if v, ok := w.iterator(root); ok {
+			return v.what
 		}
 	}
 
 	return ""
+}
+
+// iteratorVar is an iterator variable whose values hold secrets or outputs.
+type iteratorVar struct {
+	// what describes the secrets or outputs, as opaque does.
+	what string
+
+	// whole reports that a value may be a secret or an output itself,
+	// rather than a list or an object that the expression writes out.
+	whole bool
+}
+
+// iterator returns the iterator variable name, when it is one whose values
+// hold secrets or outputs.
+func (w *opaqueWalker) iterator(name string) (iteratorVar, bool) {
+	for _, vars := range slices.Backward(w.iterators) {
+		if v, ok := vars[name]; ok {
+			return v, true
+		}
+	}
+
+	return iteratorVar{}, false
+}
+
+// whole describes the secret or output that the value of expr may be as a
+// whole, rather than hold in a list or an object that expr writes out, or
+// returns "" when it can be neither.
+func (w *opaqueWalker) whole(expr hclsyntax.Expression) string {
+	switch e := expr.(type) {
+	case *hclsyntax.TupleConsExpr, *hclsyntax.ObjectConsExpr, *hclsyntax.ForExpr,
+		*hclsyntax.SplatExpr, *hclsyntax.TemplateExpr, *hclsyntax.LiteralValueExpr,
+		*hclsyntax.BinaryOpExpr, *hclsyntax.UnaryOpExpr:
+		// These make a new value. A secret or an output in an operand is
+		// reported where it is used.
+		return ""
+	case *hclsyntax.ParenthesesExpr:
+		return w.whole(e.Expression)
+	case *hclsyntax.TemplateWrapExpr:
+		// A template that is a single interpolation, such as "${x}", is
+		// the interpolated value itself.
+		return w.whole(e.Wrapped)
+	case *hclsyntax.ConditionalExpr:
+		if what := w.whole(e.TrueResult); what != "" {
+			return what
+		}
+		return w.whole(e.FalseResult)
+	case *hclsyntax.ScopeTraversalExpr:
+		// An iterator over lists or objects that the expression writes out
+		// is one of them, but a step into it may reach a secret or an
+		// output.
+		if v, ok := w.iterator(e.Traversal.RootName()); ok && !v.whole && len(e.Traversal) == 1 {
+			return ""
+		}
+	case *hclsyntax.FunctionCallExpr:
+		// Other functions return a new value, or cannot be applied to a
+		// secret or an output and are reported themselves.
+		if !slices.Contains(passThrough, e.Name) {
+			return ""
+		}
+	}
+
+	return w.opaque(expr)
+}
+
+// elementWhole describes the secret or output that an element of the
+// collection expr may be as a whole, or returns "" when every element is a
+// list or an object that the expression writes out, or holds none.
+func (w *opaqueWalker) elementWhole(expr hclsyntax.Expression) string {
+	var elems []hclsyntax.Expression
+	if obj, ok := expr.(*hclsyntax.ObjectConsExpr); ok {
+		for _, item := range obj.Items {
+			elems = append(elems, item.ValueExpr)
+		}
+	} else if list, known := w.elements(expr); known {
+		elems = list
+	} else {
+		return w.opaque(expr)
+	}
+
+	for _, elem := range elems {
+		if what := w.whole(elem); what != "" {
+			return what
+		}
+	}
+
+	return ""
+}
+
+// elements returns the expressions of the elements of a list that expr
+// writes out, and false when it does not write them all out.
+func (w *opaqueWalker) elements(expr hclsyntax.Expression) ([]hclsyntax.Expression, bool) {
+	switch e := expr.(type) {
+	case *hclsyntax.TupleConsExpr:
+		return e.Exprs, true
+	case *hclsyntax.ParenthesesExpr:
+		return w.elements(e.Expression)
+	case *hclsyntax.ConditionalExpr:
+		t, tKnown := w.elements(e.TrueResult)
+		f, fKnown := w.elements(e.FalseResult)
+		return append(slices.Clip(t), f...), tKnown && fKnown
+	case *hclsyntax.ForExpr:
+		// The iterator of a loop over secrets and outputs would stand for
+		// one, which whole cannot see from outside the loop.
+		if e.KeyExpr == nil && w.opaque(e.CollExpr) == "" {
+			return []hclsyntax.Expression{e.ValExpr}, true
+		}
+	}
+
+	return nil, false
 }
 
 const opaqueSummary = "Invalid use of a secret or output"
@@ -407,6 +591,19 @@ func opaqueDiag(rng hcl.Range, format string, args ...any) hcl.Diagnostics {
 // the values afterwards.
 func keyDiag(rng hcl.Range, what string) hcl.Diagnostics {
 	return opaqueDiag(rng, "%s cannot be used as an object key, because its value is not known until OpenTofu runs.", capitalize(what))
+}
+
+// structureDiag reports a secret or an output that would be used as a
+// collection, or whose type or structure would be looked at. The lead says
+// what would do so, such as "A splat cannot be applied to".
+func structureDiag(rng hcl.Range, lead, what string) hcl.Diagnostics {
+	// A secret's type is known, since a secret source prints a string, and
+	// secrets cannot reach the app's module.
+	if what == opaqueRoots["secret"] {
+		return opaqueDiag(rng, "%s %s: a secret is a string whose value is not known until OpenTofu runs. Use it as it is, or insert it into a string.", lead, what)
+	}
+
+	return opaqueDiag(rng, "%s %s, because whether it is a string, a list or an object is only known when OpenTofu runs: it cannot be used as a collection or have its type or structure inspected when the files are generated. Do this in the app's module instead.", lead, what)
 }
 
 func capitalize(s string) string {

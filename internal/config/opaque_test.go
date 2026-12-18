@@ -54,11 +54,12 @@ func TestOpaqueUsesAreRejected(t *testing.T) {
 	)
 	lines := map[place]int{app: 24, env: 27, provider: 11}
 
-	tests := []struct {
+	type opaqueCase struct {
 		where  place
 		expr   string
 		detail string
-	}{
+	}
+	tests := []opaqueCase{
 		{app, `try(needs.database.name, "default")`, "try cannot fall back from an output of another stack"},
 		{app, `coalesce(needs.database.zone, "example.com")`, "The coalesce function cannot be applied to an output of another stack"},
 		{app, `needs.database.name != "" ? needs.database.name : "fallback"`, "A condition cannot depend on an output of another stack"},
@@ -92,6 +93,73 @@ func TestOpaqueUsesAreRejected(t *testing.T) {
 		{provider, `coalesce(secret.token, "x")`, "The coalesce function cannot be applied to a secret"},
 		{provider, `secret.token == "" ? "a" : secret.token`, "A condition cannot depend on a secret"},
 		{app, `local.flag && needs.database.enabled ? "a" : "b"`, "A condition cannot depend on an output of another stack"},
+	}
+
+	// An output may be a list, so anything that would use one as a
+	// collection, or look at its type, could mean something else once
+	// OpenTofu reads it.
+	const structure = "because whether it is a string, a list or an object is only known when OpenTofu runs"
+	for _, tt := range []struct{ expr, lead string }{
+		{`flatten([needs.database.ids, ["x"]])`, "The flatten function cannot be applied to"},
+		{`flatten([["x"], [needs.database.ids]])`, "The flatten function cannot be applied to"},
+		{`formatlist("x-%s", needs.database.ids)`, "The formatlist function cannot be applied to"},
+		{`formatlist("%s-%s", [needs.database.a, "x"]...)`, "The formatlist function cannot be applied to"},
+		{`needs.database.ids[*]`, "A splat cannot be applied to"},
+		{`needs.database.ids.*.id`, "A splat cannot be applied to"},
+		{`"${needs.database.ids}"[*]`, "A splat cannot be applied to"},
+		{`[for v in [needs.database.a] : v[*]]`, "A splat cannot be applied to"},
+		{`[for id in needs.database.ids : id]`, "A for expression cannot iterate over"},
+		{`{ for k, v in needs.database.tags : k => v }`, "A for expression cannot iterate over"},
+		{`needs.database.ids[local.flag ? 0 : 1]`, "An element cannot be taken from"},
+		{`(needs.database.ids)[0]`, "An element cannot be taken from"},
+		{`[for v in [needs.database.a] : v.id]`, "An element cannot be taken from"},
+		{`[for v in [needs.database.a] : v[0]]`, "An element cannot be taken from"},
+		{`[for v in [{ a = "x" }, needs.database.a] : v.a]`, "An element cannot be taken from"},
+		{`[for v in { a = needs.database.a } : v.id]`, "An element cannot be taken from"},
+		{`[for v in [[needs.database.a]] : [for w in v : w.id]]`, "An element cannot be taken from"},
+		{`[for v in [{ a = needs.database.ids }] : v.a[*]]`, "A splat cannot be applied to"},
+		{`try(local.m.a, needs.database.tags).name`, "An element cannot be taken from"},
+		{`concat(needs.database.ids, ["x"])`, "The concat function cannot be applied to"},
+		{`concat(local.flag ? needs.database.ids : [], ["x"])`, "The concat function cannot be applied to"},
+		{`concat(try(local.m.a, needs.database.ids), ["x"])`, "The concat function cannot be applied to"},
+		{`concat(element([needs.database.ids], 0), ["x"])`, "The concat function cannot be applied to"},
+		{`concat("${needs.database.ids}", ["x"])`, "The concat function cannot be applied to"},
+		{`[for v in [needs.database.a] : concat(v, ["x"])]`, "The concat function cannot be applied to"},
+		{`concat([needs.database.a, ["x"]]...)`, "The concat function cannot be applied to"},
+		{`concat([for v in local.names : needs.database.a]...)`, "The concat function cannot be applied to"},
+		{`concat(needs.database.lists...)`, `"..." cannot expand`},
+		{`format("%s %s", needs.database.args...)`, `"..." cannot expand`},
+		{`coalescelist(needs.database.ids, ["x"])`, "The coalescelist function cannot be applied to"},
+		{`merge(needs.database.tags, { a = "b" })`, "The merge function cannot be applied to"},
+		{`element(needs.database.ids, 0)`, "The element function cannot be applied to"},
+		{`slice(needs.database.ids, 0, 1)`, "The slice function cannot be applied to"},
+		{`reverse(needs.database.ids)`, "The reverse function cannot be applied to"},
+		{`chunklist(needs.database.ids, 1)`, "The chunklist function cannot be applied to"},
+		{`keys(needs.database.tags)`, "The keys function cannot be applied to"},
+		{`values(needs.database.tags)`, "The values function cannot be applied to"},
+		{`lookup(needs.database.tags, "a", null)`, "The lookup function cannot be applied to"},
+		{`zipmap(local.names, needs.database.ids)`, "The zipmap function cannot be applied to"},
+		{`join(",", needs.database.ids)`, "The join function cannot be applied to"},
+		{`length(needs.database.ids)`, "The length function cannot be applied to"},
+		{`tolist([needs.database.a, "x"])`, "The tolist function cannot be applied to"},
+		{`tomap({ a = needs.database.a })`, "The tomap function cannot be applied to"},
+		{`toset([needs.database.a])`, "The toset function cannot be applied to"},
+		{`tostring(needs.database.a)`, "The tostring function cannot be applied to"},
+	} {
+		tests = append(tests, opaqueCase{app, tt.expr, tt.lead + " an output of another stack, " + structure})
+	}
+
+	// A secret is always a string, so only its value is unknown.
+	const secretStructure = "a secret is a string whose value is not known until OpenTofu runs"
+	for _, tt := range []struct{ expr, lead string }{
+		{`concat(secret.token, ["x"])`, "The concat function cannot be applied to"},
+		{`secret.token[*]`, "A splat cannot be applied to"},
+		{`[for c in secret.token : c]`, "A for expression cannot iterate over"},
+		{`[for s in [secret.token] : s.id]`, "An element cannot be taken from"},
+		{`tostring(secret.token)`, "The tostring function cannot be applied to"},
+		{`length(secret.token)`, "The length function cannot be applied to"},
+	} {
+		tests = append(tests, opaqueCase{provider, tt.expr, tt.lead + " a secret: " + secretStructure})
 	}
 
 	for _, tt := range tests {
@@ -132,7 +200,31 @@ func TestOpaqueUsesThatKeepTheReference(t *testing.T) {
 		{app: `element([needs.database.a, "b"], 0)`},
 		{app: `lookup({ a = needs.database.a }, "a", null)`},
 		{app: `lookup(local.m, "a", needs.database.a)`},
-		{app: `tostring(needs.database.a)`},
+		{app: `formatlist("x-%s", [needs.database.a, "b"])`},
+		{app: `formatlist("%s-%s", [[needs.database.a], ["b"]]...)`},
+		{app: `concat(local.flag ? [needs.database.a] : [], ["b"])`},
+		{app: `concat([for v in local.names : [needs.database.a]]...)`},
+		{app: `coalescelist([needs.database.a], ["b"])`},
+		{app: `chunklist([needs.database.a, "b"], 1)`},
+		{app: `slice([needs.database.a, "b"], 0, 1)`},
+		{app: `reverse([needs.database.a, "b"])`},
+		{app: `keys({ a = needs.database.a })`},
+		{app: `values({ a = needs.database.a })`},
+		{app: `zipmap(local.names, [needs.database.a, "b"])`},
+		{app: `format("%s", "${needs.database.a}")`},
+		{app: `[needs.database.a, "b"][*]`},
+		{app: `[{ a = needs.database.a }][*].a`},
+		{app: `[for v in local.names : { a = needs.database.a }][0].a`},
+		// An iterator over lists and objects written out in the expression
+		// is one of them, so steps into it reach the outputs they hold.
+		{app: `[for v in [{ id = needs.database.a }] : v.id]`},
+		{app: `[for v in [{ name = "a", id = needs.database.a }] : "${v.name}=${v.id}"]`},
+		{app: `[for v in [[needs.database.a, "b"]] : v[0]]`},
+		{app: `[for v in [{ id = needs.database.a }] : v[local.flag ? "id" : "x"]]`},
+		{app: `[for v in [[needs.database.a]] : concat(v, ["b"])]`},
+		{app: `{ for k, v in { a = { id = needs.database.a } } : k => v.id }`},
+		{app: `[for v in [for n in local.names : { id = needs.database.a }] : v.id]`},
+		{app: `needs.database.ids[0]`},
 		{app: `try(local.m.missing, needs.database.a)`},
 		{app: `local.flag ? needs.database.a : "b"`},
 		{app: `[for v in local.names : "${v}-${needs.database.a}"]`},

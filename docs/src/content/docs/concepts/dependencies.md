@@ -192,8 +192,9 @@ name holds no state, so it may change without moving any.
 - An output can be used as it is, inserted into a string, or narrowed with
   attribute and index steps whose keys are written out, such as
   `needs.network.subnets["europe-west1"].id`. Changing it with a function,
-  comparing it or falling back from it with `try` is an error, because its
-  value is not known yet; see [Secrets and
+  comparing it, falling back from it with `try` or using it as a collection,
+  as in `concat(needs.network.subnets, ["x"])` or `needs.network.subnets[*]`,
+  is an error, because its value and type are not known yet; see [Secrets and
   outputs](/reference/expressions/#secrets-and-outputs).
 - Outputs cannot be used in other settings. Params, labels, `needs`, `dir`
   and the backend must be known when generating, and variables files and

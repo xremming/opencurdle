@@ -166,8 +166,8 @@ func TestConsoleChecksValues(t *testing.T) {
 	console, _ := cfg.Console("prod/auth-config")
 
 	for src, summary := range map[string]string{
-		`tomap({ a = secret.keycloak_password, b = "p" })["b"]`: "Invalid use of a secret or output",
-		`"\u0000curdle-secret:keycloak_password\u0000"`:         "Invalid character in string",
+		`coalescelist([secret.keycloak_password, "p"])[1]`: "Invalid use of a secret or output",
+		`"\u0000curdle-secret:keycloak_password\u0000"`:    "Invalid character in string",
 	} {
 		t.Run(src, func(t *testing.T) {
 			_, diags := consoleEval(t, console, src)

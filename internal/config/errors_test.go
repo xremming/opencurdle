@@ -1687,11 +1687,11 @@ func TestValuesAreChecked(t *testing.T) {
 			line:    27,
 		},
 		{
-			// tomap moves the secret's mark onto the whole map, so the
-			// element taken from it carries the mark without the secret.
-			// That is rejected rather than risk a wrong reference.
-			name:    "element of a map converted with a secret",
-			src:     opaqueSource(`"a"`, `"b"`, `tomap({ a = secret.token, b = "p" })["b"]`),
+			// coalescelist moves the secret's mark onto the whole list, so
+			// the element taken from it carries the mark without the
+			// secret. That is rejected rather than risk a wrong reference.
+			name:    "element of a list chosen from one with a secret",
+			src:     opaqueSource(`"a"`, `"b"`, `coalescelist([secret.token, "p"])[1]`),
 			summary: "Invalid use of a secret or output",
 			detail:  "A function changed a secret",
 			line:    11,
@@ -1732,7 +1732,6 @@ func TestValuesAreChecked(t *testing.T) {
 
 func TestValuesThatKeepTheReference(t *testing.T) {
 	for _, expr := range []string{
-		`tolist([secret.token, "p"])`,
 		`coalescelist([secret.token, 1])`,
 		`concat([secret.token], ["p"])`,
 		`{ a = [secret.token, "p"] }`,
