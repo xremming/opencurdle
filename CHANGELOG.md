@@ -41,6 +41,11 @@ the stack folders are regenerated with the new version.
 
 ### Configuration
 
+- A variable set in a `variables` block in one layer and in a `variable`
+  block in another is one setting: the higher layer overrides the value, and
+  type and description layer as for `variable` blocks. Such a configuration
+  used to be an error. Setting one name in both forms in the same layer is
+  still an error, now reported at the `variables` attribute.
 - Expressions may no longer act on secrets or on outputs of other stacks,
   since their values are not known when the files are generated. Functions
   other than those that only move values, such as `format`, `join` and
@@ -138,6 +143,10 @@ the stack folders are regenerated with the new version.
 
 ### Command line and exit status
 
+- `explain` lists a variable set in a `variables` block as the `value` of
+  its `variable` block, so the path `variables.replicas` becomes
+  `variable.replicas.value`. The old path matches nothing and its error names
+  the new one.
 - Usage errors, such as an unknown flag, exit with 1 instead of 2, so that 2
   only ever means a plan with changes under `--detailed-exitcode`. A crash
   exits with 1 too.
