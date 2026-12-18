@@ -16,7 +16,8 @@ import (
 // the optional attributes of object types and their defaults.
 // typeexpr.TypeString drops both, which would declare a different type from
 // the one the author wrote. Otherwise the output matches typeexpr.TypeString,
-// so that generated files do not change for types without them.
+// so that generated files do not change for types without them, except that
+// an attribute named for never comes first.
 func TypeString(ty cty.Type, defaults *typeexpr.Defaults) (string, error) {
 	switch ty {
 	case cty.String:
@@ -60,6 +61,12 @@ func TypeString(ty cty.Type, defaults *typeexpr.Defaults) (string, error) {
 			names = append(names, name)
 		}
 		sort.Strings(names)
+		// HCL reads "{for" as the start of a for expression, and a type
+		// constraint cannot quote the name, so the attribute for must not
+		// come first. The order of attributes does not change the type.
+		if len(names) > 1 && names[0] == forKeyword {
+			names[0], names[1] = names[1], names[0]
+		}
 
 		attrs := make([]string, 0, len(names))
 		for _, name := range names {
@@ -79,8 +86,9 @@ func TypeString(ty cty.Type, defaults *typeexpr.Defaults) (string, error) {
 				}
 			}
 			// OpenTofu reads a quoted attribute name in a type constraint
-			// as an error, so no constraint can declare such an attribute.
-			if !hclsyntax.ValidIdentifier(name) {
+			// as an error, so no constraint can declare such an attribute,
+			// nor an object type whose only attribute is for.
+			if !hclsyntax.ValidIdentifier(name) || len(names) == 1 && name == forKeyword {
 				return "", fmt.Errorf("the attribute name %q cannot be written in a type constraint", name)
 			}
 			attrs = append(attrs, name+"="+aty)
@@ -101,6 +109,11 @@ func TypeString(ty cty.Type, defaults *typeexpr.Defaults) (string, error) {
 
 	return "", fmt.Errorf("the type %s cannot be written in OpenTofu's syntax", ty.FriendlyName())
 }
+
+// forKeyword starts a for expression when it follows the opening brace of an
+// object, so a key or an attribute with that name cannot be written bare
+// there. No other name is read as anything but a name in that position.
+const forKeyword = "for"
 
 func defaultValue(defaults *typeexpr.Defaults, name string) (cty.Value, bool) {
 	if defaults == nil {
@@ -154,7 +167,9 @@ func valueLiteral(v cty.Value) (string, error) {
 				return "", err
 			}
 			name := key
-			if !hclsyntax.ValidIdentifier(key) {
+			// HCL reads "{for" as the start of a for expression, so a key
+			// named for is quoted wherever it comes.
+			if !hclsyntax.ValidIdentifier(key) || key == forKeyword {
 				name = string(hclwrite.TokensForValue(cty.StringVal(key)).Bytes())
 			}
 			attrs = append(attrs, name+" = "+literal)

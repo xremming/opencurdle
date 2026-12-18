@@ -116,6 +116,11 @@ Variables from a `variables` block get a type inferred from their value:
 
 The rules apply to every element in turn, so an object inside a tuple with
 mixed element types still becomes a map when its keys are not identifiers.
+An object whose only key is `for` counts as having other keys too, because
+OpenTofu reads `{for` as the start of a `for` expression. For the same
+reason, an attribute named `for` is written after another attribute in an
+object type, and a key named `for` in the default of an optional attribute
+is always quoted.
 A list, set or map whose elements are of one type, but whose inferred types
 differ, such as an empty and a non-empty map, becomes `list(any)`, `set(any)`
 or `map(any)`.

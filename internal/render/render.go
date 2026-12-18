@@ -681,7 +681,9 @@ func inferType(v cty.Value) cty.Type {
 			attrs[name] = inferType(attr)
 			identifiers = identifiers && hclsyntax.ValidIdentifier(name)
 		}
-		if identifiers {
+		// An object type whose only attribute is for cannot be written
+		// either, because HCL reads "{for" as the start of a for expression.
+		if _, hasFor := attrs[forKeyword]; identifiers && (!hasFor || len(attrs) > 1) {
 			return cty.Object(attrs)
 		}
 

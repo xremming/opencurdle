@@ -26,6 +26,14 @@ func TestTypeString(t *testing.T) {
 		{`object({ tags = optional(list(string), ["a", "b"]) })`, `object({tags=optional(list(string), ["a", "b"])})`},
 		{`object({ m = optional(map(string), { k = "v", "a b" = "c" }) })`, `object({m=optional(map(string), {"a b" = "c", k = "v"})})`},
 		{`object({ n = optional(string, null) })`, `object({n=optional(string, null)})`},
+		// HCL reads "{for" as a for expression, so the attribute for never
+		// comes first and a key named for is quoted.
+		{`object({ x = string, for = string })`, `object({x=string,for=string})`},
+		{`object({ m = optional(map(string), { "for" = "x" }) })`, `object({m=optional(map(string), {"for" = "x"})})`},
+		{`object({ m = optional(map(string), { a = "x", "for" = "y" }) })`, `object({m=optional(map(string), {a = "x", "for" = "y"})})`},
+		// Other keywords are names in that position.
+		{`object({ if = string, in = string })`, `object({if=string,in=string})`},
+		{`object({ m = optional(map(string), { if = "x", in = "y" }) })`, `object({m=optional(map(string), {if = "x", in = "y"})})`},
 		{
 			`map(object({ x = optional(object({ y = optional(number, 1) }), {}) }))`,
 			// typeexpr stores the default converted to the attribute's type,
@@ -79,6 +87,15 @@ func TestTypeString(t *testing.T) {
 
 func TestTypeStringRejectsAttributeNamesThatAreNotIdentifiers(t *testing.T) {
 	ty := cty.Tuple([]cty.Type{cty.String, cty.Object(map[string]cty.Type{"foo.bar": cty.Number})})
+	if got, err := TypeString(ty, nil); err == nil {
+		t.Errorf("TypeString = %s, want an error", got)
+	}
+}
+
+// HCL reads "{for" as a for expression, and a type constraint cannot quote
+// the name, so an object type whose only attribute is for cannot be written.
+func TestTypeStringRejectsAnObjectWithOnlyFor(t *testing.T) {
+	ty := cty.Object(map[string]cty.Type{"for": cty.String})
 	if got, err := TypeString(ty, nil); err == nil {
 		t.Errorf("TypeString = %s, want an error", got)
 	}

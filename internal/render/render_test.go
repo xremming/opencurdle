@@ -426,6 +426,23 @@ func TestInferType(t *testing.T) {
 			"tuple([bool,any])",
 		},
 		{
+			"object with an attribute named for",
+			cty.ObjectVal(map[string]cty.Value{
+				"o": cty.ObjectVal(map[string]cty.Value{"for": cty.StringVal("a"), "x": cty.StringVal("c")}),
+			}),
+			"object({o=object({x=string,for=string})})",
+		},
+		{
+			"object whose only attribute is named for",
+			cty.ObjectVal(map[string]cty.Value{"for": cty.StringVal("a")}),
+			"map(string)",
+		},
+		{
+			"object with attributes named after other keywords",
+			cty.ObjectVal(map[string]cty.Value{"if": cty.StringVal("a"), "in": cty.True}),
+			"object({if=string,in=bool})",
+		},
+		{
 			"tuple of mixed objects whose keys are not names",
 			cty.TupleVal([]cty.Value{
 				cty.ObjectVal(map[string]cty.Value{"a.b": cty.NumberIntVal(1), "c.d": cty.StringVal("x")}),
