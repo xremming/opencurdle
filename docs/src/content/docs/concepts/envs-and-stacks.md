@@ -108,6 +108,12 @@ state with theirs.
 `tofu workspace select` chose one in a stack folder. An `environment` block
 cannot set `TF_WORKSPACE` either.
 
+A workspace selected in a stack folder does not stop `init --backend=false`
+and `providers lock`, which use no backend, nor `init --reconfigure` and
+`init --migrate-state`. After a change to the backend,
+`tofu workspace select default` fails until `init` has run, so run one of
+those first, then select the default workspace.
+
 A stack folder with a hand-written `cloud` block is the exception. A
 `cloud` block has no default workspace, so its `init` selects the one the
 block names, and OpenCurdle never reads the outputs of a stack whose state a

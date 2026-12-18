@@ -1577,7 +1577,7 @@ func TestWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := run(h)
-		if want := `stack instance dev/slow: the workspace "staging" is selected in `; err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), `run "tofu workspace select default" there`) {
+		if want := `stack instance dev/slow: the workspace "staging" is selected in `; err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), `run "tofu workspace select default" there, after "curdle init --reconfigure" or "curdle init --migrate-state" if its backend changed`) {
 			t.Errorf("%v: error = %v", tt.env, err)
 		}
 		if got := h.lines(h.tofuLog); len(got) != 0 {
@@ -1589,6 +1589,42 @@ func TestWorkspaces(t *testing.T) {
 		}
 		if err := run(h); err != nil {
 			t.Errorf("%v: default workspace: %v", tt.env, err)
+		}
+	}
+
+	// Runs that use no backend, and the inits that recover from a changed
+	// backend, after which selecting the default workspace fails until init
+	// has run, are let through. Any other init is not.
+	for _, tt := range []struct {
+		name    string
+		action  Action
+		opts    Options
+		refused bool
+	}{
+		{"init", Init, Options{}, true},
+		{"init --upgrade", Init, Options{Upgrade: true}, true},
+		{"init --backend=false", Init, Options{NoBackend: true}, false},
+		{"init --reconfigure", Init, Options{Reconfigure: true}, false},
+		{"init --migrate-state", Init, Options{MigrateState: true}, false},
+		{"init --force-copy", Init, Options{ForceCopy: true}, false},
+		{"providers lock", ProvidersLock, Options{}, false},
+	} {
+		h := newHarness(t, twoEnvs)
+		dataDir := filepath.Join(h.cfg.StacksDir, "dev_slow", ".terraform")
+		if err := os.MkdirAll(dataDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("staging"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts := tt.opts
+		opts.Executable = filepath.Join(h.dir, "tofu")
+		opts.Environ = h.environ
+		opts.Stdout = &strings.Builder{}
+		opts.Stderr = &strings.Builder{}
+		_, err := Run(context.Background(), h.cfg, h.instances("dev/slow"), tt.action, opts)
+		if refused := err != nil && strings.Contains(err.Error(), `the workspace "staging" is selected`); refused != tt.refused {
+			t.Errorf("%s: error = %v, want refused = %t", tt.name, err, tt.refused)
 		}
 	}
 

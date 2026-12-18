@@ -26,6 +26,23 @@ func checkWorkspaceVar(env map[string]string) error {
 	return nil
 }
 
+// readsWorkspace reports whether a run uses the state of the workspace
+// selected in each stack folder, so that a workspace other than the default
+// one must be refused. Init without a backend and providers lock touch no
+// backend at all. Init with -reconfigure or -migrate-state reads no outputs
+// of other stacks either, and it is the only way out once the backend has
+// changed, since "workspace select" then fails until init has run.
+func readsWorkspace(action Action, opts Options) bool {
+	switch action {
+	case ProvidersLock:
+		return false
+	case Init:
+		return !opts.NoBackend && !opts.Reconfigure && !opts.MigrateState && !opts.ForceCopy
+	}
+
+	return true
+}
+
 // checkSelectedWorkspace rejects a stack folder in which "tofu workspace
 // select" chose a workspace other than the default one, for the same reason
 // as checkWorkspaceVar. The tools record the choice in the environment file
@@ -50,7 +67,9 @@ func checkSelectedWorkspace(inst *config.Instance, tool config.Tool, dir string,
 		return nil
 	}
 
-	return fmt.Errorf("stack instance %s: the workspace %q is selected in %s, but every stack instance uses only the default workspace, which the outputs of other stacks are read from; run \"%s workspace select default\" there", inst.ID, name, display(dir), tool.Command())
+	// Once the backend has changed, "workspace select" fails until init
+	// has run.
+	return fmt.Errorf("stack instance %s: the workspace %q is selected in %s, but every stack instance uses only the default workspace, which the outputs of other stacks are read from; run \"%s workspace select default\" there, after \"curdle init --reconfigure\" or \"curdle init --migrate-state\" if its backend changed", inst.ID, name, display(dir), tool.Command())
 }
 
 // initializedForCloud reports whether the stack of a data folder was

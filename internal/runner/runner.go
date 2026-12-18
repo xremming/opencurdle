@@ -204,15 +204,17 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 	if err := checkDataDirs(instances, cfg.StacksDir, func(inst *config.Instance) []string { return environs[inst.ID] }, display); err != nil {
 		return nil, err
 	}
-	var workspaceErrs []error
-	for _, inst := range instances {
-		dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
-		if err := checkSelectedWorkspace(inst, tool, dir, environs[inst.ID], display); err != nil {
-			workspaceErrs = append(workspaceErrs, err)
+	if readsWorkspace(action, opts) {
+		var workspaceErrs []error
+		for _, inst := range instances {
+			dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
+			if err := checkSelectedWorkspace(inst, tool, dir, environs[inst.ID], display); err != nil {
+				workspaceErrs = append(workspaceErrs, err)
+			}
 		}
-	}
-	if len(workspaceErrs) > 0 {
-		return nil, errors.Join(workspaceErrs...)
+		if len(workspaceErrs) > 0 {
+			return nil, errors.Join(workspaceErrs...)
+		}
 	}
 
 	var results []*PlanResult

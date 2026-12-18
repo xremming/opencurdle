@@ -1,6 +1,8 @@
 # Every stack instance uses only the default workspace, which other stacks
 # read its outputs from, so a run fails before it starts when another
-# workspace is selected, by TF_WORKSPACE or in a stack folder.
+# workspace is selected, by TF_WORKSPACE or in a stack folder. Init with
+# --reconfigure or --migrate-state is the exception, since after a change to
+# the backend selecting the default workspace fails until init has run.
 
 [!tool] skip 'needs OpenTofu or Terraform'
 
@@ -15,14 +17,36 @@ curdle init
 
 env TF_WORKSPACE=
 tf -chdir=stacks/dev_app workspace new staging
-! curdle plan
+! curdle plan dev/app
 status 1
-stderr 'The run failed: stack instance dev/app: the workspace "staging" is selected in stacks/dev_app, but every stack instance uses only the default workspace, which the outputs of other stacks are read from; run "tofu workspace select default" there\.'
+stderr 'The run failed: stack instance dev/app: the workspace "staging" is selected in stacks/dev_app, but every stack instance uses only the default workspace, which the outputs of other stacks are read from; run "tofu workspace select default" there, after "curdle init --reconfigure" or "curdle init --migrate-state" if its backend changed\.'
 ! stdout 'Running'
 
 tf -chdir=stacks/dev_app workspace select default
-curdle plan
+curdle plan dev/app
 stdout '^  dev/app  1 to add$'
+
+# A changed backend makes selecting the default workspace fail until init
+# has run, which only init --reconfigure or --migrate-state may do.
+tf -chdir=stacks/dev_db workspace new staging
+cp moved/db.hcl db.hcl
+! curdle init dev/db
+stderr 'the workspace "staging" is selected in stacks/dev_db'
+! tf -chdir=stacks/dev_db workspace select default
+stderr 'Backend initialization required'
+
+curdle init --reconfigure dev/db
+stdout 'init -input=false -reconfigure" for dev/db'
+! curdle plan dev/db
+stderr 'the workspace "staging" is selected in stacks/dev_db'
+
+tf -chdir=stacks/dev_db workspace select default
+curdle plan dev/db
+stdout '^  dev/db  1 to add$'
+
+# Init without a backend uses no workspace at all.
+tf -chdir=stacks/dev_db workspace select staging
+curdle init --backend=false dev/db
 
 -- curdle.hcl --
 env "dev" {}
@@ -34,5 +58,23 @@ defaults {
 stack "app" {
   envs = [envs.dev]
 }
+-- db.hcl --
+stack "db" {
+  envs = [envs.dev]
+
+  backend "local" {
+    path = "one.tfstate"
+  }
+}
+-- moved/db.hcl --
+stack "db" {
+  envs = [envs.dev]
+
+  backend "local" {
+    path = "two.tfstate"
+  }
+}
 -- stacks/dev_app/main.tf --
 resource "terraform_data" "app" {}
+-- stacks/dev_db/main.tf --
+resource "terraform_data" "db" {}
