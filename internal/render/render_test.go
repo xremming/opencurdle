@@ -1174,6 +1174,50 @@ stack "api" {
 	}
 }
 
+// A layer that sets the local backend's path to null drops a lower layer's
+// path, so the state is at the default path in the other stack's folder, and
+// the data source must not resolve that default against its own folder.
+func TestRenderStackOutputsNullLocalPath(t *testing.T) {
+	src := `env "dev" {
+  backend "local" {
+    path          = null
+    workspace_dir = null
+  }
+}
+
+defaults {
+  backend "local" {
+    path          = "state/terraform.tfstate"
+    workspace_dir = "state/workspaces"
+  }
+}
+
+stack "net" {
+  envs = [envs.dev]
+}
+
+stack "web" {
+  envs  = [envs.dev]
+  needs = [stacks.net]
+
+  app {
+    source = "./apps/web"
+    id     = needs.net.id
+  }
+}
+`
+	want := map[string]any{
+		"dev_net": map[string]any{
+			"backend": "local",
+			"config":  map[string]any{"path": "../net/terraform.tfstate"},
+		},
+	}
+	got := get(t, renderStack(t, src, "dev/web"), "data", "terraform_remote_state")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("remote states (-want +got):\n%s", diff)
+	}
+}
+
 // Instance IDs such as a/b_c and a_b/c would name their data sources alike,
 // so the second gets a suffix that is not the name of a third instance.
 func TestRenderRemoteStateNameCollision(t *testing.T) {

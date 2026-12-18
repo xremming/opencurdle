@@ -526,7 +526,7 @@ func (r *renderer) remoteStates(cfg *config.Config, inst *config.Instance) (map[
 // remoteStateConfig returns the backend type and configuration that read the
 // state of other from the folder of inst. A stack without a backend keeps
 // its state in its own folder, as does one with the local backend and no
-// path.
+// path or a null one.
 func (r *renderer) remoteStateConfig(cfg *config.Config, inst, other *config.Instance) (string, map[string]any, error) {
 	dir := filepath.Join(cfg.StacksDir, filepath.FromSlash(inst.Dir))
 	otherDir := filepath.Join(cfg.StacksDir, filepath.FromSlash(other.Dir))
@@ -555,6 +555,8 @@ func (r *renderer) remoteStateConfig(cfg *config.Config, inst, other *config.Ins
 
 	// The data source would otherwise resolve OpenTofu's default path
 	// against its own folder, and read the state of the stack that reads.
+	// object drops null arguments, so a path that a layer set to null to
+	// undo a lower layer's path is missing here too.
 	if _, ok := config["path"]; !ok {
 		config["path"] = "terraform.tfstate"
 	}
@@ -572,7 +574,10 @@ func (r *renderer) remoteStateConfig(cfg *config.Config, inst, other *config.Ins
 
 // object converts an evaluated body to the object that terraform_remote_state
 // takes as its config argument, where nested blocks are written as objects,
-// or as lists of objects when a block repeats.
+// or as lists of objects when a block repeats. Null arguments are left out:
+// a layer sets them to drop a lower layer's value, and a backend treats them
+// as unset, so leaving them out keeps their meaning and lets defaults be
+// filled in for them as for arguments nobody set.
 func (r *renderer) object(b *config.Body) (map[string]any, error) {
 	out := map[string]any{}
 	if b == nil {
@@ -580,6 +585,10 @@ func (r *renderer) object(b *config.Body) (map[string]any, error) {
 	}
 
 	for _, name := range sortedKeys(b.Attributes) {
+		attr, _ := b.Attributes[name].Unmark()
+		if attr.IsKnown() && attr.IsNull() {
+			continue
+		}
 		val, err := r.value(b.Attributes[name], true)
 		if err != nil {
 			return nil, fmt.Errorf("argument %q: %w", name, err)

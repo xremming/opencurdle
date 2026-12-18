@@ -168,7 +168,9 @@ instance's backend configuration, and refers to the output through it:
 
 The stack folder keeps working with plain OpenTofu. A stack without a
 backend, or with the local backend and no `path`, keeps its state in its own
-folder, and the data source reads it from there.
+folder, and the data source reads it from there. A `path` that a layer sets to
+`null` counts as no `path`, and so does any other backend setting that is
+`null`: the data source leaves it out.
 
 The data source can only be generated from a backend that OpenCurdle knows.
 A stack whose outputs another stack reads must therefore set its backend in
