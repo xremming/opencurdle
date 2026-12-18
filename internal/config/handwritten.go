@@ -122,6 +122,13 @@ func labelledBlock(body *Body) *Block {
 	return nil
 }
 
+// HasHandwrittenBackend reports whether a hand-written file in the stack
+// folder dir has a backend or cloud block, under the same rules as the
+// check of reads.
+func HasHandwrittenBackend(dir, tool string) bool {
+	return findHandwrittenBackend(dir, tool) != nil
+}
+
 // findHandwrittenBackend returns the first backend or cloud block in the
 // hand-written files of dir, or nil when there is none. A block in an
 // override file is preferred, because it is the one that takes effect even

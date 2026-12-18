@@ -114,10 +114,12 @@ and `providers lock`, which use no backend, nor `init --reconfigure` and
 `tofu workspace select default` fails until `init` has run, so run one of
 those first, then select the default workspace.
 
-A stack folder with a hand-written `cloud` block is the exception. A
-`cloud` block has no default workspace, so its `init` selects the one the
-block names, and OpenCurdle never reads the outputs of a stack whose state a
-hand-written block configures.
+A stack folder with a hand-written `backend` or `cloud` block, and no
+backend in the OpenCurdle configuration, is another exception. Such a block
+may need another workspace: a `cloud` block has no default workspace, so its
+`init` selects the one the block names, and neither has a `remote` backend
+with a workspace `prefix`. OpenCurdle never reads the outputs of a stack
+whose state a hand-written block configures.
 
 ## Instances refer to each other
 

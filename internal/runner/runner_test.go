@@ -1628,27 +1628,44 @@ func TestWorkspaces(t *testing.T) {
 		}
 	}
 
-	// A cloud block has no default workspace, so its init selects the one
-	// the block names. TF_WORKSPACE, which can only be default here, wins
-	// over a selection.
+	// A stack whose state a hand-written block configures may need another
+	// workspace, such as the one a cloud block names, since it has no
+	// default one, or one of a remote backend with a prefix. TF_WORKSPACE,
+	// which can only be default here, wins over a selection.
 	for _, tt := range []struct {
-		name  string
-		env   []string
-		state string
+		name string
+		env  []string
+		file string
 	}{
-		{"cloud block", nil, `{"version": 3, "backend": {"type": "cloud", "config": {}}}`},
+		{"cloud block", nil, `terraform {
+  cloud {
+    workspaces {
+      tags = ["app"]
+    }
+  }
+}
+`},
+		{"remote backend", nil, `terraform {
+  backend "remote" {
+    workspaces {
+      prefix = "app-"
+    }
+  }
+}
+`},
 		{"TF_WORKSPACE", []string{"TF_WORKSPACE=default"}, ""},
 	} {
 		h := newHarness(t, twoEnvs, tt.env...)
-		dataDir := filepath.Join(h.cfg.StacksDir, "dev_slow", ".terraform")
+		dir := filepath.Join(h.cfg.StacksDir, "dev_slow")
+		dataDir := filepath.Join(dir, ".terraform")
 		if err := os.MkdirAll(dataDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("app-dev"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if tt.state != "" {
-			if err := os.WriteFile(filepath.Join(dataDir, "terraform.tfstate"), []byte(tt.state), 0o600); err != nil {
+		if tt.file != "" {
+			if err := os.WriteFile(filepath.Join(dir, "backend.tf"), []byte(tt.file), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1657,20 +1674,47 @@ func TestWorkspaces(t *testing.T) {
 		}
 	}
 
-	// Any other backend has a default workspace.
-	h = newHarness(t, twoEnvs)
-	dataDir := filepath.Join(h.cfg.StacksDir, "dev_slow", ".terraform")
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("staging"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir, "terraform.tfstate"), []byte(`{"version": 3, "backend": {"type": "s3", "config": {}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := run(h); err == nil || !strings.Contains(err.Error(), `the workspace "staging" is selected`) {
-		t.Errorf("s3 backend: error = %v", err)
+	// Any other backend has a default workspace, including one that
+	// OpenCurdle configures, whatever the hand-written files say.
+	for _, tt := range []struct {
+		name, src, file string
+	}{
+		{"no backend", twoEnvs, ""},
+		{"configured backend", strings.Replace(twoEnvs, `defaults {
+  dir = "${env.id}_${stack.name}"
+}`, `defaults {
+  dir = "${env.id}_${stack.name}"
+
+  backend "local" {
+    path = "state.tfstate"
+  }
+}`, 1), `terraform {
+  backend "local" {
+    path = "other.tfstate"
+  }
+}
+`},
+	} {
+		h := newHarness(t, tt.src)
+		if configured := h.instances("dev/slow")[0].Backend != nil; configured != (tt.file != "") {
+			t.Fatalf("%s: the backend is configured: %t", tt.name, configured)
+		}
+		dir := filepath.Join(h.cfg.StacksDir, "dev_slow")
+		dataDir := filepath.Join(dir, ".terraform")
+		if err := os.MkdirAll(dataDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "environment"), []byte("staging"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if tt.file != "" {
+			if err := os.WriteFile(filepath.Join(dir, "backend_override.tf"), []byte(tt.file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := run(h); err == nil || !strings.Contains(err.Error(), `the workspace "staging" is selected`) {
+			t.Errorf("%s: error = %v", tt.name, err)
+		}
 	}
 }
 

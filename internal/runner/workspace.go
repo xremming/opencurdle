@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,31 +62,19 @@ func checkSelectedWorkspace(inst *config.Instance, tool config.Tool, dir string,
 		return nil
 	}
 	name := strings.TrimSpace(string(content))
-	if name == "" || name == "default" || initializedForCloud(data) {
+	if name == "" || name == "default" {
+		return nil
+	}
+	// A stack whose state a hand-written block configures may need another
+	// workspace: a cloud block has no default one, and a remote backend
+	// with a prefix supports no default one either. OpenCurdle reads no
+	// outputs of such a stack, so no other stack can combine its state with
+	// theirs.
+	if inst.Backend == nil && config.HasHandwrittenBackend(dir, tool.Name) {
 		return nil
 	}
 
 	// Once the backend has changed, "workspace select" fails until init
 	// has run.
 	return fmt.Errorf("stack instance %s: the workspace %q is selected in %s, but every stack instance uses only the default workspace, which the outputs of other stacks are read from; run \"%s workspace select default\" there, after \"curdle init --reconfigure\" or \"curdle init --migrate-state\" if its backend changed", inst.ID, name, display(dir), tool.Command())
-}
-
-// initializedForCloud reports whether the stack of a data folder was
-// initialized with a cloud block, which the tools record in the
-// terraform.tfstate file of the folder. Its init selects the workspace that
-// the block names, since a cloud block has no default workspace, and
-// OpenCurdle reads no outputs of a stack whose state a hand-written block
-// configures, so no other stack can combine its state with theirs.
-func initializedForCloud(dataDir string) bool {
-	content, err := os.ReadFile(filepath.Join(dataDir, "terraform.tfstate"))
-	if err != nil {
-		return false
-	}
-	var state struct {
-		Backend *struct {
-			Type string `json:"type"`
-		} `json:"backend"`
-	}
-
-	return json.Unmarshal(content, &state) == nil && state.Backend != nil && state.Backend.Type == "cloud"
 }
