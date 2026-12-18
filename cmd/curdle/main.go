@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,6 +107,20 @@ func main() {
 // that a CI script never mistakes a usage error for a plan with changes.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := newRootCommand(&cli{diagnostics: "text", stdin: stdin, stdout: stdout, stderr: stderr})
+	return execute(root, args, stdin, stdout, stderr)
+}
+
+// execute runs the command line in args with root, for run.
+func execute(root *cobra.Command, args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+	// Go exits with 2 after a panic, which a CI script would read as a plan
+	// with changes, so a bug fails like any other error instead.
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(stderr, "OpenCurdle crashed: %v.\n\nThis is a bug in OpenCurdle. Please report it, with the stack trace below.\n\n%s", r, debug.Stack())
+			code = 1
+		}
+	}()
+
 	root.SetArgs(args)
 	root.SetIn(stdin)
 	root.SetOut(stdout)

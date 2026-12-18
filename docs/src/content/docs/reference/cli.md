@@ -95,7 +95,7 @@ run OpenCurdle from any folder.
 | Code | Meaning |
 |---|---|
 | 0 | Success. |
-| 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date or that `fmt --check` found unformatted, or a failed OpenTofu run. Usage errors, such as an unknown command or flag, or arguments to a command that takes none, also exit with 1, as with OpenTofu. |
+| 1 | The command failed: an invalid configuration, a filter that matches nothing, files that `check` found out of date or that `fmt --check` found unformatted, or a failed OpenTofu run. Usage errors, such as an unknown command or flag, or arguments to a command that takes none, also exit with 1, as with OpenTofu, and so does a crash, which is a bug in OpenCurdle. |
 | 2 | Only with [`plan --detailed-exitcode`](#plan-summary): every plan succeeded and at least one has changes, as with `tofu plan -detailed-exitcode`. |
 
 ## Filters

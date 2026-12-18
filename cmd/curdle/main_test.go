@@ -283,6 +283,32 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+// TestPanicExitStatus checks that a bug exits with 1, since Go's own exit
+// status after a panic, 2, means changes to "plan --detailed-exitcode".
+func TestPanicExitStatus(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	root := newRootCommand(&cli{diagnostics: "text", stdout: &stdout, stderr: &stderr})
+	root.AddCommand(&cobra.Command{
+		Use: "crash",
+		Run: func(*cobra.Command, []string) {
+			panic("something went wrong")
+		},
+	})
+
+	code := execute(root, []string{"crash"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 1 || stdout.Len() != 0 {
+		t.Errorf("code %d, stdout %q", code, stdout.String())
+	}
+	for _, want := range []string{
+		"OpenCurdle crashed: something went wrong.\n\nThis is a bug in OpenCurdle.",
+		"TestPanicExitStatus",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr does not contain %q:\n%s", want, stderr.String())
+		}
+	}
+}
+
 func TestUsageMessages(t *testing.T) {
 	tests := []struct {
 		args []string
