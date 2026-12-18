@@ -114,9 +114,9 @@ selected. `curdle help filters` prints a summary of this section.
 Several filters select the union of what each selects. A filter starting
 with `!` excludes what it matches instead, whatever the order of the
 filters; with only such filters, every other instance is selected. A filter
-that matches no instance is an error, and so is a set of filters that
-excludes everything it selects. Everything after `--` is treated as a
-filter.
+that matches no instance is an error, and so are an empty filter, as from a
+shell variable that is not set, and a set of filters that excludes
+everything it selects. Everything after `--` is treated as a filter.
 
 Quote a filter starting with `!`, as in `'!prod/api'`: bash and zsh
 otherwise read it as history expansion. Or use `--exclude FILTER` (`-x`),

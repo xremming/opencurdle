@@ -1013,6 +1013,15 @@ func TestExcludeFlag(t *testing.T) {
 		t.Errorf("list -x !dev/: code %d, stderr %q", code, stderr)
 	}
 
+	// An empty filter, as from an unset shell variable or a trailing comma,
+	// is an error, as it is without --exclude.
+	for _, args := range [][]string{{"-x", ""}, {"--exclude="}, {"-x", "dev/,"}, {"-x", "", "-x", "dev/"}} {
+		code, _, stderr := runCommand(t, append([]string{"list", "--dir", dir}, args...)...)
+		if code != 1 || stderr != "--exclude takes a filter, such as \"prod/\", \"/api\" or \"prod/api\", but got an empty one.\nRun \"curdle list --help\" for usage.\n" {
+			t.Errorf("list %q: code %d, stderr %q", args, code, stderr)
+		}
+	}
+
 	code, stdout, _ := runCommand(t, "__complete", "plan", "--dir", dir, "--exclude", "prod/d")
 	if code != 0 || stdout != completion(noFile, "prod/database") {
 		t.Errorf("completing --exclude: code %d, stdout %q", code, stdout)

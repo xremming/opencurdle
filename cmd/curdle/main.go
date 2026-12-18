@@ -278,7 +278,7 @@ func selectingCommand(c *cli, sel *selection, use, short, long string, run func(
 		},
 	}
 	cmd.Flags().BoolVar(&sel.withDeps, "with-deps", false, "also select every dependency of the selected instances")
-	cmd.Flags().StringSliceVarP(&sel.excludes, "exclude", "x", nil, "exclude the instances that `FILTER` matches, as \"!FILTER\" does; repeat it or separate filters with commas")
+	cmd.Flags().VarP(&sel.excludes, "exclude", "x", "exclude the instances that `FILTER` matches, as \"!FILTER\" does; repeat it or separate filters with commas")
 	_ = cmd.RegisterFlagCompletionFunc("exclude", completeFilters(&c.dir))
 
 	return cmd

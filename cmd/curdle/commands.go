@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -41,8 +42,43 @@ type selection struct {
 	// filters are the arguments, followed by an excluding filter for every
 	// --exclude.
 	filters  []string
-	excludes []string
+	excludes excludeFlag
 	withDeps bool
+}
+
+// excludeFlag is the value of --exclude: filters separated by commas, which
+// accumulate when the flag is repeated. Unlike pflag's string slice, it keeps
+// empty filters, as from a quoted shell variable that is not set or from a
+// trailing comma, so that they are reported rather than silently dropped.
+type excludeFlag []string
+
+func (f *excludeFlag) Set(value string) error {
+	if value == "" {
+		*f = append(*f, "")
+		return nil
+	}
+	filters, err := csv.NewReader(strings.NewReader(value)).Read()
+	if err != nil {
+		return err
+	}
+	*f = append(*f, filters...)
+
+	return nil
+}
+
+// Type contains "Slice" so that completion offers the flag again after it
+// was given, as for pflag's slices.
+func (f *excludeFlag) Type() string {
+	return "stringSlice"
+}
+
+// String is empty without filters, so that the help shows no default.
+func (f *excludeFlag) String() string {
+	if len(*f) == 0 {
+		return ""
+	}
+
+	return "[" + strings.Join(*f, ",") + "]"
 }
 
 // set sets the filters from the arguments and --exclude.
@@ -51,6 +87,9 @@ func (s *selection) set(args []string) error {
 	// An --exclude value is the same filter as one starting with "!", for
 	// shells where "!" needs quoting.
 	for _, e := range s.excludes {
+		if e == "" {
+			return errors.New(`--exclude takes a filter, such as "prod/", "/api" or "prod/api", but got an empty one`)
+		}
 		if strings.HasPrefix(e, "!") {
 			return fmt.Errorf("--exclude takes a filter without \"!\", such as %q, but got %q", strings.TrimLeft(e, "!"), e)
 		}
