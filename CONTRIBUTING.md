@@ -231,7 +231,8 @@ that fails, and broken internal invariants, which start with
 `internal error:`.
 
 A configuration that loads without errors guarantees, for every value that
-an expression evaluates to:
+an expression evaluates to, every default of an `optional()` attribute in a
+type and every value such a default fills in:
 
 - Every string parses with `config.ParseTemplate`.
 - Every secret or output placeholder in a string is backed by a `SecretRef`
@@ -240,6 +241,9 @@ an expression evaluates to:
 - A value marked as a secret or an output on itself still contains a
   reference to it.
 - The values written to the generated files are known and finite.
+
+No backend type, and no label of a block in a provider or backend body,
+contains a NUL character either.
 
 Code outside `internal/config` reads placeholders only through
 `config.Template`, and does not check them again.

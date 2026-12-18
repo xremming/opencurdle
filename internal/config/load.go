@@ -1151,6 +1151,8 @@ func (st *state) validateLayers() {
 				st.diags = append(st.diags, diags...)
 			case "variable":
 				st.validateVariableBlock(block)
+			case "backend":
+				st.diags = append(st.diags, checkLabels(block.Labels, block.LabelRanges[0])...)
 			case "app":
 				appContent, _, diags := block.Body.PartialContent(relaxSchema(appSchema))
 				st.diags = append(st.diags, diags...)
@@ -1183,8 +1185,9 @@ func (st *state) validateVariableBlock(block *hcl.Block) {
 	content, diags := block.Body.Content(relaxSchema(variableSchema))
 	st.diags = append(st.diags, diags...)
 	if attr := content.Attributes["type"]; attr != nil {
-		_, _, diags := typeexpr.TypeConstraintWithDefaults(attr.Expr)
+		_, defaults, diags := typeexpr.TypeConstraintWithDefaults(attr.Expr)
 		st.diags = append(st.diags, diags...)
+		st.diags = append(st.diags, checkDefaults(defaults, attr.Expr)...)
 	}
 }
 

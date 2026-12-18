@@ -7,15 +7,17 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/zclconf/go-cty/cty"
 )
 
 // The static check in opaque.go rejects the expressions that would act on a
 // secret or an output, but values can carry placeholders in other ways: as
 // text that a user wrote with \u0000 escapes, or through functions that move
-// marks around. checkValue checks every evaluated value once, so that the
-// renderer, the runner and the console can rely on what the placeholders in
-// a loaded configuration say:
+// marks around. checkValue checks every evaluated value once, and
+// checkDefaults the defaults in type constraints, so that the renderer, the
+// runner and the console can rely on what the placeholders in a loaded
+// configuration say:
 //
 //   - Every string parses with ParseTemplate.
 //   - Every placeholder is backed by a SecretRef or OutputRef mark on the
@@ -44,6 +46,61 @@ func checkValue(val cty.Value, expr hcl.Expression) hcl.Diagnostics {
 		Detail:   inElement(p.path, p.detail),
 		Subject:  expr.Range().Ptr(),
 	}}
+}
+
+// checkDefaults reports the first problem with the defaults of optional
+// object attributes in the type constraint expr. They fill in the values of
+// variables and are written into the generated declarations, so they are held
+// to the same rules as every evaluated value.
+func checkDefaults(defaults *typeexpr.Defaults, expr hcl.Expression) hcl.Diagnostics {
+	if defaults == nil {
+		return nil
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(defaults.DefaultValues)) {
+		p := checkNode(defaults.DefaultValues[name], nil, nil)
+		if p == nil {
+			p = writableProblem(defaults.DefaultValues[name], name)
+		}
+		if p == nil {
+			continue
+		}
+		detail := fmt.Sprintf("In the default of the optional attribute %q: %s", name, p.detail)
+		if len(p.path) > 0 {
+			detail = fmt.Sprintf("In the element %s of the default of the optional attribute %q: %s", formatPath(p.path), name, p.detail)
+		}
+		return hcl.Diagnostics{{
+			Severity: hcl.DiagError,
+			Summary:  p.summary,
+			Detail:   detail,
+			Subject:  expr.Range().Ptr(),
+		}}
+	}
+	for _, key := range slices.Sorted(maps.Keys(defaults.Children)) {
+		if diags := checkDefaults(defaults.Children[key], expr); diags.HasErrors() {
+			return diags
+		}
+	}
+
+	return nil
+}
+
+// checkLabels reports a NUL character in the labels of a block whose
+// definition is at rng. Labels become object keys in the generated files,
+// where a NUL would look like a placeholder for a secret or an output.
+func checkLabels(labels []string, rng hcl.Range) hcl.Diagnostics {
+	for _, label := range labels {
+		if strings.Contains(label, "\x00") {
+			return hcl.Diagnostics{{
+				Severity: hcl.DiagError,
+				Summary:  nulSummary,
+				Detail:   fmt.Sprintf("The block label %q contains a NUL character. Block labels cannot contain NUL characters, which OpenCurdle uses to stand for secrets and outputs of other stacks.", label),
+				Subject:  rng.Ptr(),
+			}}
+		}
+	}
+
+	return nil
 }
 
 // valueProblem is a problem with an element of a value.
@@ -205,6 +262,22 @@ func inElement(path cty.Path, detail string) string {
 // those of locals, may be infinite while they are only used to compute
 // others.
 func checkWritable(val cty.Value, expr hcl.Expression, name string) hcl.Diagnostics {
+	problem := writableProblem(val, name)
+	if problem == nil {
+		return nil
+	}
+
+	return hcl.Diagnostics{{
+		Severity: hcl.DiagError,
+		Summary:  problem.summary,
+		Detail:   inElement(problem.path, problem.detail),
+		Subject:  expr.Range().Ptr(),
+	}}
+}
+
+// writableProblem returns the first unknown or infinite element of val, the
+// value of name, or nil when there is none.
+func writableProblem(val cty.Value, name string) *valueProblem {
 	var problem *valueProblem
 	_ = cty.Walk(val, func(path cty.Path, v cty.Value) (bool, error) {
 		if problem != nil {
@@ -213,23 +286,15 @@ func checkWritable(val cty.Value, expr hcl.Expression, name string) hcl.Diagnost
 		v, _ = v.Unmark()
 		switch {
 		case !v.IsKnown():
-			problem = &valueProblem{path: path.Copy(), detail: fmt.Sprintf("The value of %q must be known when generating stacks.", name)}
+			problem = &valueProblem{path: path.Copy(), summary: "Invalid value", detail: fmt.Sprintf("The value of %q must be known when generating stacks.", name)}
 		case v.IsNull():
 		case v.Type() == cty.Number && v.AsBigFloat().IsInf():
-			problem = &valueProblem{path: path.Copy(), detail: fmt.Sprintf("The value of %q is infinite, which cannot be written to the generated files or to JSON.", name)}
+			problem = &valueProblem{path: path.Copy(), summary: "Invalid value", detail: fmt.Sprintf("The value of %q is infinite, which cannot be written to the generated files or to JSON.", name)}
 		}
 		return problem == nil, nil
 	})
-	if problem == nil {
-		return nil
-	}
 
-	return hcl.Diagnostics{{
-		Severity: hcl.DiagError,
-		Summary:  "Invalid value",
-		Detail:   inElement(problem.path, problem.detail),
-		Subject:  expr.Range().Ptr(),
-	}}
+	return problem
 }
 
 // checkLiteral reports a template sequence in a string or an object key of

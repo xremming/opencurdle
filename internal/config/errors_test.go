@@ -1697,6 +1697,79 @@ func TestValuesAreChecked(t *testing.T) {
 			line:    11,
 		},
 		{
+			// The default is checked where the type is declared, whether or
+			// not a value leaves the attribute out.
+			name:    "NUL in an optional default",
+			src:     stack("variable \"v\" {\n    type  = object({ a = optional(string, \"x\\u0000y\") })\n    value = { a = \"z\" }\n  }"),
+			summary: "Invalid character in string",
+			detail:  `In the default of the optional attribute "a": Strings cannot contain NUL characters`,
+			line:    5,
+		},
+		{
+			name:    "forged secret in a nested optional default",
+			src:     stack("variable \"v\" {\n    type  = list(object({ a = optional(map(string), { k = " + forgedSecret + " }) }))\n    value = [{}]\n  }"),
+			summary: "Invalid character in string",
+			detail:  `In the element ["k"] of the default of the optional attribute "a": Strings cannot contain NUL characters`,
+			line:    5,
+		},
+		{
+			name:    "NUL in a key of an optional default",
+			src:     stack("variable \"v\" {\n    type  = object({ a = optional(map(number), { \"k\\u0000\" = 1 }) })\n    value = {}\n  }"),
+			summary: "Invalid character in string",
+			detail:  `In the default of the optional attribute "a": Strings cannot contain NUL characters`,
+			line:    5,
+		},
+		{
+			name: "forged secret in the label of a provider block",
+			src: `env "dev" {}
+required_provider "p" {
+  source  = "acme/p"
+  version = "1.0"
+}
+provider "p" {
+  rule ` + forgedSecret + ` {
+    a = 1
+  }
+}
+stack "app" {
+  envs      = [envs.dev]
+  providers = [provider.p]
+}`,
+			summary: "Invalid character in string",
+			detail:  `The block label "\x00curdle-secret:token\x00" contains a NUL character.`,
+			line:    7,
+		},
+		{
+			// The default is written into the generated declaration even
+			// when the value sets the attribute.
+			name:    "infinite optional default",
+			src:     stack("variable \"v\" {\n    type  = object({ a = optional(number, 1 / 0) })\n    value = { a = 1 }\n  }"),
+			summary: "Invalid value",
+			detail:  `In the default of the optional attribute "a": The value of "a" is infinite`,
+			line:    5,
+		},
+		{
+			name: "NUL in the type of a backend",
+			src: stack(`backend "\u0000curdle-secret:token\u0000" {
+    path = "state"
+  }`),
+			summary: "Invalid character in string",
+			detail:  "Block labels cannot contain NUL characters",
+			line:    4,
+		},
+		{
+			name: "NUL in the label of a nested backend block",
+			src: stack(`backend "s3" {
+    bucket = "state"
+    assume_role "a\u0000b" {
+      role_arn = "x"
+    }
+  }`),
+			summary: "Invalid character in string",
+			detail:  "Block labels cannot contain NUL characters",
+			line:    6,
+		},
+		{
 			name:    "infinite number in a provider",
 			src:     opaqueSource(`"a"`, `"b"`, `1 / 0`),
 			summary: "Invalid value",

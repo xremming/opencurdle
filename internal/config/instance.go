@@ -1166,6 +1166,10 @@ func evalBody(body hcl.Body, ctx *hcl.EvalContext, s scope) (*Body, hcl.Diagnost
 			continue
 		}
 		labelCounts[block.typ] = len(block.labels)
+		if labelDiags := checkLabels(block.labels, rng); labelDiags.HasErrors() {
+			diags = append(diags, labelDiags...)
+			continue
+		}
 
 		nested, nestedDiags := evalBody(block.body, ctx, s)
 		diags = append(diags, nestedDiags...)

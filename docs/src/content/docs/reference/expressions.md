@@ -138,12 +138,15 @@ than for its elements, so an element taken out of their result, as in
 and is an error too. Take the element before calling the function instead.
 
 Strings cannot contain the NUL character `\u0000`, which OpenCurdle uses to
-stand for secrets and outputs while it evaluates expressions.
+stand for secrets and outputs while it evaluates expressions. Neither can the
+defaults of `optional()` attributes in a variable's type, the type of a
+backend, nor the labels of blocks in provider and backend configuration.
 
 ## Values in the generated files
 
 Values that are written to the generated files, such as variables, provider
 and backend arguments and app arguments, cannot be infinite numbers, such as
 the result of `1 / 0`. Neither can params, which `curdle inspect` writes as
-JSON. Local values can, as long as only the values computed from them are
-written.
+JSON, nor the defaults of `optional()` attributes in a variable's type, which
+are written into the generated declaration. Local values can, as long as only
+the values computed from them are written.
