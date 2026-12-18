@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -186,6 +187,9 @@ func writePlanText(w io.Writer, results []*runner.PlanResult, tool config.Tool) 
 			status = describeChanges(r.Changes, false)
 		case runner.PlanFailed:
 			status = "failed: see the output above"
+			if cause := failureCause(r); cause != "" {
+				status = "failed: " + cause
+			}
 		case runner.NotPlanned:
 			status = "not planned"
 		}
@@ -202,6 +206,21 @@ func writePlanText(w io.Writer, results []*runner.PlanResult, tool config.Tool) 
 	}
 
 	_, _ = io.WriteString(w, b.String())
+}
+
+// failureCause says why planning an instance failed, or returns "" when
+// the output of the run says it: OpenTofu explains its own failures, but an
+// error of OpenCurdle's, such as a plan whose JSON it cannot read, appears
+// nowhere else.
+func failureCause(r *runner.PlanResult) string {
+	if r.Err == nil {
+		return ""
+	}
+	if _, ok := errors.AsType[*runner.ToolError](r.Err); ok {
+		return ""
+	}
+
+	return strings.TrimPrefix(r.Err.Error(), "stack instance "+r.Instance.ID+": ")
 }
 
 func isAre(n int) string {
@@ -342,7 +361,20 @@ func writePlanMarkdown(w io.Writer, results []*runner.PlanResult, tool config.To
 		b.WriteString("\n> " + waitingSentence(t, tool) + "\n")
 	}
 	if t.Failed > 0 {
-		fmt.Fprintf(&b, "\nPlanning failed for %s; the job's log has the errors.\n", plural(t.Failed, "stack instance"))
+		explained := 0
+		for _, r := range results {
+			if r.Status == runner.PlanFailed && failureCause(r) != "" {
+				explained++
+			}
+		}
+		switch explained {
+		case 0:
+			fmt.Fprintf(&b, "\nPlanning failed for %s; the job's log has the errors.\n", plural(t.Failed, "stack instance"))
+		case t.Failed:
+			fmt.Fprintf(&b, "\nPlanning failed for %s; the table says why.\n", plural(t.Failed, "stack instance"))
+		default:
+			fmt.Fprintf(&b, "\nPlanning failed for %s; the table says why for %d, and the job's log has the other errors.\n", plural(t.Failed, "stack instance"), explained)
+		}
 	}
 
 	// The full plans of the instances with changes follow, collapsed, as
@@ -377,6 +409,10 @@ func markdownRow(r *runner.PlanResult) string {
 		}
 	case runner.PlanFailed:
 		status = "failed"
+		if cause := failureCause(r); cause != "" {
+			// A table cell holds one line.
+			status += ": " + codeSpan(strings.Join(strings.Fields(cause), " "))
+		}
 	case runner.NotPlanned:
 		status = "not planned"
 	}

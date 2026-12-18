@@ -142,7 +142,7 @@
       "destroyed": [],
       "forgotten": [],
       "waits_for": [],
-      "error": "Exit status 1."
+      "error": "Stack instance dev/api: tofu plan: exit status 1."
     },
     {
       "id": "prod/api",

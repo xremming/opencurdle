@@ -450,7 +450,9 @@ Found 1 destroy and 1 replacement in 2 stack instances.
   newer version of a tool, counts as a change, so that it is not hidden.
 - A stack that failed is listed as failed, and one the run did not reach,
   or whose plan it did not read, because it was interrupted, as not
-  planned.
+  planned. When OpenTofu failed, its output above the summary says why.
+  Other failures, such as a plan whose JSON OpenCurdle cannot read, give
+  their cause in the summary, in the Markdown summary too.
 
 #### Plans that may still change
 

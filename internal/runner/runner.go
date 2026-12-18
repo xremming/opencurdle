@@ -440,9 +440,32 @@ func stepError(id string, tool config.Tool, args []string, err error) error {
 	if subcommand == "providers" {
 		subcommand = strings.Join(args[:2], " ")
 	}
+	command := tool.Command() + " " + subcommand
 
-	return fmt.Errorf("stack instance %s: %s %s: %w", id, tool.Command(), subcommand, err)
+	// Only a command that ran has told the user why it failed.
+	if _, ok := errors.AsType[*exec.ExitError](err); ok {
+		return &ToolError{Instance: id, Command: command, Err: err}
+	}
+
+	return fmt.Errorf("stack instance %s: %s: %w", id, command, err)
 }
+
+// ToolError is the error of an OpenTofu or Terraform command that ran and
+// failed. The tool has said why in its own output, which the error does not
+// repeat, so a summary of the run can point there instead.
+type ToolError struct {
+	// Instance is the ID of the stack instance, and Command the command
+	// that failed, such as "tofu plan".
+	Instance, Command string
+
+	Err error
+}
+
+func (e *ToolError) Error() string {
+	return fmt.Sprintf("stack instance %s: %s: %s", e.Instance, e.Command, e.Err)
+}
+
+func (e *ToolError) Unwrap() error { return e.Err }
 
 // readPlan reads a saved plan with "show -json", and with "show" for people
 // when the options ask for it, into a result. A signal that arrived since

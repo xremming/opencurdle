@@ -247,7 +247,7 @@ func TestDocsPlanSummary(t *testing.T) {
 		return &runner.PlanResult{Instance: &config.Instance{ID: id}, Status: status, Changes: c}
 	}
 	broken := result("dev/broken", runner.PlanFailed, runner.PlanChanges{})
-	broken.Err = errors.New("exit status 1")
+	broken.Err = &runner.ToolError{Instance: "dev/broken", Command: "tofu plan", Err: errors.New("exit status 1")}
 	database := result("dev/database", runner.Planned, runner.PlanChanges{Add: 1})
 	database.WaitsFor = []string{"dev/network"}
 	results := []*runner.PlanResult{

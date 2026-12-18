@@ -763,6 +763,31 @@ func TestPlanDetailedExitcode(t *testing.T) {
 	}
 }
 
+// A plan whose JSON cannot be read failed without the tool saying why, so
+// the summaries give the cause instead of pointing at the output.
+func TestPlanSummaryUnreadablePlan(t *testing.T) {
+	const cause = "reading the plan as JSON: invalid character 'o' in literal null (expecting 'u')"
+	for _, tt := range []struct {
+		format, want string
+	}{
+		{"text", "  global/projects  failed: " + cause + "\n"},
+		{"markdown", "| `global/projects` | failed: `" + cause + "` |\n"},
+		{"markdown", "\nPlanning failed for 1 stack instance; the table says why.\n"},
+	} {
+		fakeTool(t, "not json")
+		code, stdout, stderr := runCommand(t, "plan", "--dir", fixture(t), "global/projects", "--summary", tt.format)
+		if code != 1 {
+			t.Errorf("%s: code %d, want 1, stderr %q", tt.format, code, stderr)
+		}
+		if !strings.Contains(stdout, tt.want) {
+			t.Errorf("%s: stdout lacks %q:\n%s", tt.format, tt.want, stdout)
+		}
+		if strings.Contains(stdout, "see the output above") || strings.Contains(stdout, "the job's log has the errors") {
+			t.Errorf("%s: stdout points at the output:\n%s", tt.format, stdout)
+		}
+	}
+}
+
 func TestProvidersLockPlatforms(t *testing.T) {
 	dir := t.TempDir()
 	src := "opentofu {\n  lock_platforms = [\"linux_amd64\", \"darwin_arm64\"]\n}\nenv \"dev\" {}\nstack \"app\" {\n  envs = [envs.dev]\n}\n"

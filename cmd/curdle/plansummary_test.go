@@ -191,7 +191,7 @@ func summaryResults() []*runner.PlanResult {
 	web := result("dev", "web", runner.Planned, runner.PlanChanges{})
 	web.WaitsFor = []string{"dev/cache", "dev/database"}
 	api := result("dev", "api", runner.PlanFailed, runner.PlanChanges{})
-	api.Err = errors.New("exit status 1")
+	api.Err = &runner.ToolError{Instance: "dev/api", Command: "tofu plan", Err: errors.New("exit status 1")}
 	prodAPI := result("prod", "api", runner.NotPlanned, runner.PlanChanges{})
 	prodAPI.WaitsFor = []string{"dev/api"}
 
@@ -262,5 +262,39 @@ func TestWaitingSentenceForOnePlan(t *testing.T) {
 	want := "1 plan may change once the stack instances it needs are applied: Terraform plans each stack"
 	if !strings.HasPrefix(got, want) {
 		t.Errorf("waitingSentence = %q, want it to start with %q", got, want)
+	}
+}
+
+// Only the failures the tool explained in its own output are left to the
+// job's log.
+func TestPlanSummaryFailureCauses(t *testing.T) {
+	failed := func(id string, err error) *runner.PlanResult {
+		return &runner.PlanResult{Instance: &config.Instance{ID: id}, Status: runner.PlanFailed, Err: err}
+	}
+	results := []*runner.PlanResult{
+		failed("dev/tool", &runner.ToolError{Instance: "dev/tool", Command: "tofu plan", Err: errors.New("exit status 1")}),
+		failed("dev/json", errors.New("stack instance dev/json: reading the plan as JSON: unexpected end of JSON input")),
+	}
+
+	var text strings.Builder
+	writePlanText(&text, results, config.Tool{Name: config.ToolOpenTofu})
+	for _, want := range []string{
+		"  dev/tool  failed: see the output above\n",
+		"  dev/json  failed: reading the plan as JSON: unexpected end of JSON input\n",
+	} {
+		if !strings.Contains(text.String(), want) {
+			t.Errorf("text summary lacks %q:\n%s", want, text.String())
+		}
+	}
+
+	md := markdown(results)
+	for _, want := range []string{
+		"| `dev/tool` | failed |\n",
+		"| `dev/json` | failed: `reading the plan as JSON: unexpected end of JSON input` |\n",
+		"\nPlanning failed for 2 stack instances; the table says why for 1, and the job's log has the other errors.\n",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("Markdown summary lacks %q:\n%s", want, md)
+		}
 	}
 }
