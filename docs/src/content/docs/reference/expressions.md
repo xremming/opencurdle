@@ -27,6 +27,14 @@ configuration.
 | `secret.<name>` | A [secret](/concepts/providers-and-secrets/#secrets). |
 | `secret_source.<name>` | A secret source, for a secret's `source`. |
 
+The objects of `envs`, `env`, `stack`, `stacks`, `provider`,
+`required_provider` and `secret_source` are references wherever a setting
+takes one, such as `needs`, `providers` or a secret's `source`. They can be
+picked from lists and maps and passed through conditionals and functions,
+but an object written by hand to look like one, such as
+`{ id = "prod/db", env = "prod" }`, is an error there unless it equals the
+reference in every attribute.
+
 OpenTofu's own names, such as `var`, `path`, `terraform`, `each`, `count`,
 `self` and `module`, only exist when OpenTofu runs, so OpenCurdle
 expressions cannot use them. Using one is an error that names the

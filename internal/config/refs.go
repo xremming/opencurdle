@@ -1,14 +1,17 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
 )
 
 // namespaces lists every top-level name that exists somewhere in the
@@ -346,10 +349,104 @@ func (k refKind) String() string {
 	}
 }
 
-// Reference objects are recognised by their attributes. Each kind has an
-// attribute that the others lack, which keeps the objects readable for users
-// who inspect them in expressions.
-func classifyRef(val cty.Value) (refKind, string) {
+// classifyRef returns the kind of reference that val is and the ID of the
+// object it references. genuine reports whether val equals the object that
+// OpenCurdle built for that ID, as found in ctx, rather than being an object
+// built by hand with the attributes of one. Reference objects are plain
+// objects, which keeps them readable for users who inspect them in
+// expressions, so a copy cannot be told apart by its type, only by comparing
+// it with the original. A copy that equals the original in every attribute
+// is the same value and passes.
+func classifyRef(val cty.Value, ctx *hcl.EvalContext) (kind refKind, id string, genuine bool) {
+	kind, id = refShape(val)
+	if kind == 0 || id == "" {
+		return kind, id, false
+	}
+	genuine = slices.ContainsFunc(builtRefs(ctx, kind, id), func(built cty.Value) bool {
+		return sameRef(val, built)
+	})
+
+	return kind, id, genuine
+}
+
+// builtRefs returns the reference objects that OpenCurdle built for the
+// object of the given kind and ID, from the namespaces in ctx.
+func builtRefs(ctx *hcl.EvalContext, kind refKind, id string) []cty.Value {
+	var path []string
+	switch kind {
+	case refEnv:
+		path = []string{"envs", id}
+	case refStack:
+		// Stack references are the same object wherever they come from, and
+		// whether the instance exists is checked where they are used. The
+		// stack namespace also has the instance's labels.
+		env, name, ok := strings.Cut(id, "/")
+		if !ok {
+			return nil
+		}
+		refs := []cty.Value{stackRefValue(env, name)}
+		if self, ok := lookupRef(ctx, "stack"); ok {
+			refs = append(refs, self)
+		}
+		return refs
+	case refProvider:
+		path = append([]string{"provider"}, strings.SplitN(id, ".", 2)...)
+	case refRequiredProvider:
+		path = []string{"required_provider", id}
+	case refSecretSource:
+		path = []string{"secret_source", id}
+	default:
+		return nil
+	}
+	if ref, ok := lookupRef(ctx, path...); ok {
+		return []cty.Value{ref}
+	}
+
+	return nil
+}
+
+// lookupRef follows path from the variables of ctx, the first step naming a
+// variable and the others attributes.
+func lookupRef(ctx *hcl.EvalContext, path ...string) (cty.Value, bool) {
+	if ctx == nil {
+		return cty.NilVal, false
+	}
+	val, ok := ctx.Variables[path[0]]
+	if !ok {
+		return cty.NilVal, false
+	}
+	for _, name := range path[1:] {
+		if val.IsMarked() || !val.IsKnown() || val.IsNull() || !val.Type().IsObjectType() || !val.Type().HasAttribute(name) {
+			return cty.NilVal, false
+		}
+		val = val.GetAttr(name)
+	}
+
+	return val, true
+}
+
+// sameRef reports whether val is the reference object built, possibly
+// converted to another type. Conditionals and functions such as concat unify
+// the types of the objects they combine, which turns the command tuple of a
+// secret source into a list, for example. JSON does not tell a list from a
+// tuple or a map from an object, but keeps every attribute, so a copy with
+// fewer or more attributes does not pass.
+func sameRef(val, built cty.Value) bool {
+	if val.Type().Equals(built.Type()) {
+		return val.RawEquals(built)
+	}
+	got, err := ctyjson.Marshal(val, val.Type())
+	if err != nil {
+		return false
+	}
+	want, err := ctyjson.Marshal(built, built.Type())
+
+	return err == nil && bytes.Equal(got, want)
+}
+
+// refShape recognises a reference object by its attributes. Each kind has an
+// attribute that the others lack.
+func refShape(val cty.Value) (refKind, string) {
 	if val.IsMarked() || !val.IsKnown() || val.IsNull() || !val.Type().IsObjectType() {
 		return 0, ""
 	}
@@ -394,9 +491,9 @@ func evalRef(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope, want refKind) (
 		return "", diags
 	}
 
-	kind, id := classifyRef(val)
-	if kind != want || id == "" {
-		return "", append(diags, invalidRefDiag(attr.Expr.Range(), want, kind))
+	kind, id, genuine := classifyRef(val, ctx)
+	if kind != want || id == "" || !genuine {
+		return "", append(diags, invalidRefDiag(attr.Expr.Range(), want, kind, id, genuine))
 	}
 
 	return id, diags
@@ -423,9 +520,9 @@ func evalRefs(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope, want refKind) 
 	var ids []string
 	seen := map[string]bool{}
 	for _, elem := range val.AsValueSlice() {
-		kind, id := classifyRef(elem)
-		if kind != want || id == "" {
-			return nil, append(diags, invalidRefDiag(attr.Expr.Range(), want, kind))
+		kind, id, genuine := classifyRef(elem, ctx)
+		if kind != want || id == "" || !genuine {
+			return nil, append(diags, invalidRefDiag(attr.Expr.Range(), want, kind, id, genuine))
 		}
 		if seen[id] {
 			return nil, append(diags, &hcl.Diagnostic{
@@ -442,9 +539,15 @@ func evalRefs(attr *hcl.Attribute, ctx *hcl.EvalContext, s scope, want refKind) 
 	return ids, diags
 }
 
-func invalidRefDiag(rng hcl.Range, want, got refKind) *hcl.Diagnostic {
+// invalidRefDiag reports a value that is not a reference of the wanted kind:
+// one of the kind got and with the ID id, which is genuine when it is a
+// reference that OpenCurdle built rather than an object built by hand.
+func invalidRefDiag(rng hcl.Range, want, got refKind, id string, genuine bool) *hcl.Diagnostic {
 	detail := fmt.Sprintf("Expected a reference to %s.", want)
-	if got != 0 {
+	switch {
+	case got == want && id != "" && !genuine:
+		detail = fmt.Sprintf("Expected a reference to %s, but got an object that only has the attributes of one, for %q. Only the objects that OpenCurdle provides are references; use one of them instead of an object built by hand.", want, id)
+	case got != 0 && got != want:
 		detail = fmt.Sprintf("Expected a reference to %s, but got a reference to %s.", want, got)
 	}
 

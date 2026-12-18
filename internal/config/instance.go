@@ -853,9 +853,10 @@ func (ev *instanceEval) evalAppProviders(attr *hcl.Attribute, inst *Instance) ma
 	}
 
 	val := cty.NullVal(cty.DynamicPseudoType)
+	ctx := ev.ctx(nil)
 	if attr != nil {
 		var diags hcl.Diagnostics
-		val, diags = evalExpr(attr.Expr, ev.ctx(nil), layerScope, cty.DynamicPseudoType)
+		val, diags = evalExpr(attr.Expr, ctx, layerScope, cty.DynamicPseudoType)
 		if !ev.append(diags) {
 			return nil
 		}
@@ -893,8 +894,8 @@ func (ev *instanceEval) evalAppProviders(attr *hcl.Attribute, inst *Instance) ma
 				"%q is not a provider address. Write the provider's name, such as \"aws\", or its name and alias, such as \"aws.src\".", key)
 			continue
 		}
-		kind, address := classifyRef(elem)
-		if kind != refProvider || address == "" {
+		kind, address, genuine := classifyRef(elem, ctx)
+		if kind != refProvider || address == "" || !genuine {
 			ev.errorf(attr.Expr.Range().Ptr(), "Invalid reference",
 				"The provider passed as %q must be a reference to %s.", key, refProvider)
 			continue

@@ -768,8 +768,9 @@ func (st *state) loadEnvOrder(blocks []*hcl.Block) {
 }
 
 // checkDeclaredEnvs verifies that every env ID a reference produced belongs to
-// a declared env. References are recognised by their shape, so an object
-// literal written to look like an env would otherwise slip through.
+// a declared env. classifyRef only accepts the env objects of the envs
+// namespace, so this guards against that namespace and the declarations
+// disagreeing.
 func (st *state) checkDeclaredEnvs(attr *hcl.Attribute, ids []string) bool {
 	for _, id := range ids {
 		if st.envs[id] == nil {

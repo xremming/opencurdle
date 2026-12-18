@@ -911,8 +911,8 @@ stack "app" {
 			src: `stack "app" {
   envs = [{ id = "ghost", description = "" }]
 }`,
-			summary: "Reference to undeclared env",
-			detail:  "ghost",
+			summary: "Invalid reference",
+			detail:  `but got an object that only has the attributes of one, for "ghost".`,
 			line:    2,
 		},
 		{
@@ -920,8 +920,8 @@ stack "app" {
 			src: `env "dev" {
   after = [{ id = "ghost", description = "" }]
 }`,
-			summary: "Reference to undeclared env",
-			detail:  "ghost",
+			summary: "Invalid reference",
+			detail:  `but got an object that only has the attributes of one, for "ghost".`,
 			line:    2,
 		},
 		{
@@ -930,8 +930,8 @@ stack "app" {
   source = { name = "ghost", command = [] }
   key    = "TOKEN"
 }`,
-			summary: "Reference to undeclared secret source",
-			detail:  `No secret source named "ghost" has been declared.`,
+			summary: "Invalid reference",
+			detail:  `but got an object that only has the attributes of one, for "ghost".`,
 			line:    2,
 		},
 		{
