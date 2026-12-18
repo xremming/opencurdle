@@ -120,5 +120,13 @@ A list, set or map whose elements are of one type, but whose inferred types
 differ, such as an empty and a non-empty map, becomes `list(any)`, `set(any)`
 or `map(any)`.
 
+Elements count as sharing a type only when OpenTofu can find one type for
+all of them. When the shared type contains `any`, OpenTofu must also be able
+to find one type that fills in `any` for every element. Two objects that each
+become `any`, because their keys are not identifiers and their values are
+mixed, often have no such type, such as `{ "a.b" = 1, "c.d" = "x" }` and
+`{ "e.f" = true, "g" = [1] }`. A list of them then becomes
+`tuple([any,any])`, and an object with them as values becomes `any`.
+
 Use a [`variable` block](/reference/configuration/#variable) to declare a
 type yourself.

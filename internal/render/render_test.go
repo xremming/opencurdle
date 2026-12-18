@@ -17,6 +17,8 @@ import (
 	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
 
 	"github.com/xremming/opencurdle/internal/config"
 )
@@ -424,6 +426,59 @@ func TestInferType(t *testing.T) {
 			"tuple([bool,any])",
 		},
 		{
+			"tuple of mixed objects whose keys are not names",
+			cty.TupleVal([]cty.Value{
+				cty.ObjectVal(map[string]cty.Value{"a.b": cty.NumberIntVal(1), "c.d": cty.StringVal("x")}),
+				cty.ObjectVal(map[string]cty.Value{"e.f": cty.True, "g": cty.TupleVal([]cty.Value{cty.NumberIntVal(1)})}),
+			}),
+			"tuple([any,any])",
+		},
+		{
+			"tuple of mixed objects whose keys are not names, of one type",
+			cty.TupleVal([]cty.Value{
+				cty.ObjectVal(map[string]cty.Value{"a.b": cty.NumberIntVal(1), "c.d": cty.StringVal("x")}),
+				cty.ObjectVal(map[string]cty.Value{"a.b": cty.NumberIntVal(2), "c.d": cty.StringVal("y")}),
+			}),
+			"list(any)",
+		},
+		{
+			"tuple of mixed objects whose keys are not names, of types that unify",
+			cty.TupleVal([]cty.Value{
+				cty.ObjectVal(map[string]cty.Value{"a.b": cty.NumberIntVal(1), "c.d": cty.StringVal("x")}),
+				cty.ObjectVal(map[string]cty.Value{"e.f": cty.NumberIntVal(2), "g": cty.StringVal("y")}),
+			}),
+			"list(any)",
+		},
+		{
+			"tuple of objects whose keys are not names and differ, with empty values",
+			cty.TupleVal([]cty.Value{
+				cty.ObjectVal(map[string]cty.Value{"a.b": cty.EmptyTupleVal}),
+				cty.ObjectVal(map[string]cty.Value{"c.d": cty.EmptyTupleVal}),
+			}),
+			"list(map(list(any)))",
+		},
+		{
+			"tuple of objects whose keys are not names and differ, with null values",
+			cty.TupleVal([]cty.Value{
+				cty.ObjectVal(map[string]cty.Value{"a.b": cty.NullVal(cty.DynamicPseudoType)}),
+				cty.ObjectVal(map[string]cty.Value{"c.d": cty.NullVal(cty.DynamicPseudoType)}),
+			}),
+			"list(map(any))",
+		},
+		{
+			"object with keys that are not names and mixed objects as values",
+			cty.ObjectVal(map[string]cty.Value{
+				"x.y": cty.ObjectVal(map[string]cty.Value{"a.b": cty.NumberIntVal(1), "c.d": cty.StringVal("x")}),
+				"z.w": cty.ObjectVal(map[string]cty.Value{"e.f": cty.True, "g": cty.TupleVal([]cty.Value{cty.NumberIntVal(1)})}),
+			}),
+			"any",
+		},
+		{
+			"tuple of empty tuples",
+			cty.TupleVal([]cty.Value{cty.EmptyTupleVal, cty.EmptyTupleVal}),
+			"list(list(any))",
+		},
+		{
 			"list of maps without a common inferred type",
 			cty.ListVal([]cty.Value{
 				cty.MapValEmpty(cty.String),
@@ -465,8 +520,30 @@ func TestInferType(t *testing.T) {
 			if diags.HasErrors() {
 				t.Fatalf("type does not parse: %s", diags)
 			}
-			if _, _, diags := typeexpr.TypeConstraintWithDefaults(expr); diags.HasErrors() {
+			ty, _, diags := typeexpr.TypeConstraintWithDefaults(expr)
+			if diags.HasErrors() {
 				t.Fatalf("type is not a type constraint: %s", diags)
+			}
+
+			// OpenTofu must also accept the value as one of that type, both
+			// as it is and as read back from the variables file.
+			if _, err := convert.Convert(tt.val, ty); err != nil {
+				t.Errorf("value does not convert to %s: %s", got, err)
+			}
+			js, err := ctyjson.Marshal(tt.val, tt.val.Type())
+			if err != nil {
+				t.Fatal(err)
+			}
+			implied, err := ctyjson.ImpliedType(js)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read, err := ctyjson.Unmarshal(js, implied)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := convert.Convert(read, ty); err != nil {
+				t.Errorf("value from JSON does not convert to %s: %s", got, err)
 			}
 		})
 	}

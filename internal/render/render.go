@@ -16,6 +16,8 @@ import (
 
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
+	ctyjson "github.com/zclconf/go-cty/cty/json"
 
 	"github.com/xremming/opencurdle/internal/config"
 )
@@ -714,7 +716,46 @@ func commonType(vals []cty.Value) (cty.Type, bool) {
 		}
 	}
 
+	// OpenTofu fills in any in the element type of a list, set or map with
+	// the one type that all elements convert to, and rejects the value when
+	// there is none. Values may have none even when their inferred types
+	// agree, such as two objects with mixed values that each became any.
+	// OpenTofu converts the values as it reads them back from the variables
+	// file, where their types may differ from the ones here, so both forms
+	// must convert.
+	if first.HasDynamicTypes() {
+		own := make([]cty.Value, len(vals))
+		read := make([]cty.Value, len(vals))
+		for i, v := range vals {
+			own[i], _ = v.UnmarkDeep()
+			var err error
+			if read[i], err = readBack(own[i]); err != nil {
+				return cty.NilType, false
+			}
+		}
+		for _, form := range [][]cty.Value{own, read} {
+			if _, err := convert.Convert(cty.TupleVal(form), cty.List(first)); err != nil {
+				return cty.NilType, false
+			}
+		}
+	}
+
 	return first, true
+}
+
+// readBack returns a value as OpenTofu reads it from a JSON variables file:
+// lists and sets become tuples, maps become objects, and nulls lose their
+// type.
+func readBack(v cty.Value) (cty.Value, error) {
+	js, err := ctyjson.Marshal(v, v.Type())
+	if err != nil {
+		return cty.NilVal, err
+	}
+	ty, err := ctyjson.ImpliedType(js)
+	if err != nil {
+		return cty.NilVal, err
+	}
+	return ctyjson.Unmarshal(js, ty)
 }
 
 func sortedKeys[V any](m map[string]V) []string {
