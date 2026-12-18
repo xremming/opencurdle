@@ -627,6 +627,10 @@ stack "app" {
 }
 
 func TestSecretSourceCommandPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	src := `secret_source "script" {
   command = ["./scripts/get-secret.sh", "./not-a-command", "$KEY"]
 }
@@ -641,6 +645,9 @@ secret_source "path" {
 }
 secret_source "absolute" {
   command = ["/usr/bin/pass"]
+}
+secret_source "home" {
+  command = ["~/bin/get-secret", "~/not-expanded"]
 }
 env "dev" {}
 `
@@ -662,9 +669,25 @@ env "dev" {}
 		"parent":   {filepath.Join(filepath.Dir(dir), "get-secret.sh")},
 		"path":     {"pass", "show", "$KEY"},
 		"absolute": {"/usr/bin/pass"},
+		"home":     {filepath.Join(home, "bin", "get-secret"), "~/not-expanded"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("commands (-want +got):\n%s", diff)
+	}
+}
+
+func TestSecretSourceCommandErrors(t *testing.T) {
+	tests := map[string]string{
+		`["", "$KEY"]`:          "The first element of the command, the program to run, must not be empty.",
+		`["~someone/bin/pass"]`: `The command "~someone/bin/pass" starts with ~, which stands for your home folder only when it is followed by a slash or nothing else.`,
+	}
+	for command, detail := range tests {
+		src := "secret_source \"vault\" {\n  command = " + command + "\n}\n"
+		_, diags, loader := loadSource(t, map[string]string{"curdle.hcl": src})
+		if len(diags) != 1 || diags[0].Summary != "Invalid value" || !strings.Contains(diags[0].Detail, detail) ||
+			diags[0].Subject == nil || diags[0].Subject.Start.Line != 2 {
+			t.Errorf("%s: want one error on line 2 with detail %q, got:\n%s", command, detail, formatDiags(loader, diags))
+		}
 	}
 }
 

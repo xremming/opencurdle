@@ -438,21 +438,10 @@ func (st *state) cacheDir(dir string, attr *hcl.Attribute) (string, bool) {
 		return "", true
 	}
 
-	if rest, ok := strings.CutPrefix(dir, "~"); ok {
-		// ~user would be another user's home folder in a shell, which a
-		// path relative to the file must not silently stand in for.
-		if rest != "" && !strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, string(filepath.Separator)) {
-			st.errorf(attr.Expr.Range().Ptr(), "Invalid plugin cache folder",
-				"%q starts with ~, which stands for your home folder only when it is followed by a slash or nothing else.", dir)
-			return "", false
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			st.errorf(attr.Expr.Range().Ptr(), "Invalid plugin cache folder",
-				"%q starts with ~, but the home folder is not known: %s.", dir, err)
-			return "", false
-		}
-		dir = filepath.Join(home, filepath.FromSlash(rest))
+	dir, err := expandHome(dir)
+	if err != nil {
+		st.errorf(attr.Expr.Range().Ptr(), "Invalid plugin cache folder", "%s.", err)
+		return "", false
 	}
 
 	if !filepath.IsAbs(dir) {
@@ -463,6 +452,26 @@ func (st *state) cacheDir(dir string, attr *hcl.Attribute) (string, bool) {
 	}
 
 	return dir, true
+}
+
+// expandHome replaces a leading ~ in path with the home folder, as a shell
+// and OpenTofu's CLI configuration do, and returns other paths as they are.
+// ~user would be another user's home folder in a shell, which a path relative
+// to the file must not silently stand in for, so it is an error.
+func expandHome(path string) (string, error) {
+	rest, ok := strings.CutPrefix(path, "~")
+	if !ok {
+		return path, nil
+	}
+	if rest != "" && !strings.HasPrefix(rest, "/") && !strings.HasPrefix(rest, string(filepath.Separator)) {
+		return "", fmt.Errorf("%q starts with ~, which stands for your home folder only when it is followed by a slash or nothing else", path)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("%q starts with ~, but the home folder is not known: %w", path, err)
+	}
+
+	return filepath.Join(home, filepath.FromSlash(rest)), nil
 }
 
 // platformPattern matches the platforms that OpenTofu and Terraform accept
@@ -955,7 +964,19 @@ func (st *state) loadSecretSources(blocks []*hcl.Block) {
 			st.errorf(attr.Expr.Range().Ptr(), "Invalid value", "The command must not be empty.")
 			continue
 		}
-		command[0] = commandPath(command[0], attr.Range.Filename)
+		// Without this, an empty program would only fail when a run reads
+		// the secret, after validate said the configuration is fine.
+		if command[0] == "" {
+			st.errorf(attr.Expr.Range().Ptr(), "Invalid value",
+				"The first element of the command, the program to run, must not be empty. Name a program on the PATH, such as \"pass\", or a path to one.")
+			continue
+		}
+		program, err := commandPath(command[0], attr.Range.Filename)
+		if err != nil {
+			st.errorf(attr.Expr.Range().Ptr(), "Invalid value", "The command %s.", err)
+			continue
+		}
+		command[0] = program
 
 		source := &SecretSource{Name: block.Labels[0], Command: command, DeclRange: block.DefRange}
 		st.secretSourceOrder = append(st.secretSourceOrder, source.Name)
@@ -966,18 +987,24 @@ func (st *state) loadSecretSources(blocks []*hcl.Block) {
 // commandPath resolves a command with a path, such as ./get-secret.sh,
 // against the folder of the file that declares it, like local app sources.
 // Run as written, it would be relative to the working directory, which
-// changes with --dir and with running from a subfolder. A bare name is
-// left for a PATH lookup.
-func commandPath(command, filename string) string {
+// changes with --dir and with running from a subfolder. A leading ~ stands
+// for the home folder, as in plugin_cache_dir: the command runs without a
+// shell, so it would otherwise become a folder named ~ next to the file. A
+// bare name is left for a PATH lookup.
+func commandPath(command, filename string) (string, error) {
+	command, err := expandHome(command)
+	if err != nil {
+		return "", err
+	}
 	if filepath.IsAbs(command) || !strings.ContainsAny(command, "/"+string(filepath.Separator)) {
-		return command
+		return command, nil
 	}
 	path := filepath.Join(filepath.Dir(filename), filepath.FromSlash(command))
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
 
-	return path
+	return path, nil
 }
 
 func (st *state) loadSecrets(blocks []*hcl.Block) {

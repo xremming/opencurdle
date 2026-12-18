@@ -267,8 +267,10 @@ secret "identity_admin_password" {
 
 `$KEY` in the command is replaced with the secret's key. The command runs
 directly, without a shell, and its standard output, without the trailing
-newline, is the value. It can prompt on the terminal, for example to unlock a
-password store.
+newline, is the value. A path to the program is relative to the file that
+declares the secret source, and a leading `~/` stands for your home folder;
+see [`secret_source`](/reference/configuration/#secret_source). It can prompt
+on the terminal, for example to unlock a password store.
 
 The key is evaluated per instance, so one secret can have a different value in
 every env.
