@@ -13,12 +13,14 @@ one command, and `curdle help filters` describes filters. A usage error, such
 as an unknown command, flag or help topic, names the help of the command
 that failed.
 
+`curdle --version`, or `curdle -v`, prints the version of OpenCurdle. It
+takes no command.
+
 ## Global flags
 
 | Flag | Default | Description |
 |---|---|---|
 | `-d`, `--dir <path>` | found by searching | The folder with the configuration. Every `.hcl` file directly in it is read, except those whose name starts with a dot; subfolders are not. |
-| `-v`, `--version` | | Print the version of OpenCurdle and exit. |
 
 ## Finding the configuration
 
