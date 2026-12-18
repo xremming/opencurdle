@@ -18,7 +18,9 @@ exec chmod 1777 $WORK/shared
 ! curdle list
 status 1
 stderr 'No configuration found'
-stderr 'has curdle.hcl, but the search does not look in it, because other users'
+# The diagnostic wraps its lines at a width, and where depends on the length
+# of the work folder, so the patterns take any space between words.
+stderr 'has\s+curdle.hcl,\s+but\s+the\s+search\s+does\s+not\s+look\s+in\s+it,\s+because\s+other\s+users'
 ! stdout planted
 
 # --dir still reads a configuration there, and so does curdle run in it.
@@ -31,7 +33,7 @@ stdout '^dev/planted$'
 env HOME=$WORK/home
 cd $WORK/home/scratch
 ! curdle list
-stderr 'has .config/curdle.hcl, but the search does not look in it, because it is your home'
+stderr 'has\s+.config/curdle.hcl,\s+but\s+the\s+search\s+does\s+not\s+look\s+in\s+it,\s+because\s+it\s+is\s+your\s+home'
 
 # A container whose home folder is the checkout finds the configuration from
 # anywhere in the repository.
