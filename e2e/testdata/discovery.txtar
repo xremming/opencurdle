@@ -1,6 +1,7 @@
-# Outside a repository, the search for the configuration does not look in a
-# folder that other users can add files to, where anyone could plant one, or
-# in the home folder, whose .config/curdle.hcl is not a pointer.
+# Above the folder curdle runs in, the search for the configuration does not
+# look in a folder that other users can add files to, where anyone could
+# plant one. Outside a repository, it does not look in the home folder,
+# whose .config/curdle.hcl is not a pointer, or in the folders above it.
 
 [windows] skip 'Windows has no permission bit for every user'
 
@@ -17,17 +18,37 @@ exec chmod 1777 $WORK/shared
 ! curdle list
 status 1
 stderr 'No configuration found'
-stderr 'because other users can add files to it'
+stderr 'has curdle.hcl, but the search does not look in it, because other users'
 ! stdout planted
 
-# --dir still reads a configuration there.
+# --dir still reads a configuration there, and so does curdle run in it.
 curdle list --dir $WORK/shared
+stdout '^dev/planted$'
+cd $WORK/shared
+curdle list
 stdout '^dev/planted$'
 
 env HOME=$WORK/home
 cd $WORK/home/scratch
 ! curdle list
-stderr 'does not look in your home folder'
+stderr 'has .config/curdle.hcl, but the search does not look in it, because it is your home'
+
+# A container whose home folder is the checkout finds the configuration from
+# anywhere in the repository.
+mkdir $WORK/checkout/.git
+env HOME=$WORK/checkout
+cd $WORK/checkout
+curdle list
+stdout '^dev/app$'
+cd $WORK/checkout/app
+curdle list
+stdout '^dev/app$'
+
+# So does one whose home folder is inside the checkout.
+env HOME=$WORK/checkout/ci/home
+cd $WORK/checkout/ci/work
+curdle list
+stdout '^dev/app$'
 
 -- shared/curdle.hcl --
 env "dev" {}
@@ -41,3 +62,12 @@ dir = "infra"
 -- home/infra/curdle.hcl --
 env "dev" {}
 -- home/scratch/.keep --
+-- checkout/curdle.hcl --
+env "dev" {}
+
+stack "app" {
+  envs = [envs.dev]
+}
+-- checkout/app/.keep --
+-- checkout/ci/home/.keep --
+-- checkout/ci/work/.keep --

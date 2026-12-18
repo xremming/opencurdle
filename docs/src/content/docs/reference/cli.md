@@ -51,15 +51,19 @@ The search stops at the root of the repository, the first folder with a
 repository root, OpenCurdle works from every folder of the repository,
 including the generated stack folders. Shell completion uses the same search.
 
-Outside a repository, the search could reach folders that other people
-control, and a configuration's secret sources run commands. So it never
-looks in your home folder or the folders above it, where
-`.config/curdle.hcl` would be your own settings rather than a pointer, nor
-in a folder that other users can add files to, such as `/tmp`: one that
-every user can write to, unless it is your own and has no sticky bit. Your
-own folders stay searchable even when every user can write to them, as on
-Windows drives under WSL. Use `--dir` for a configuration in a folder that
-the search skips.
+The current folder is always searched, since you chose to run OpenCurdle
+there. Above it, the search could reach folders that other people control,
+and a configuration's secret sources run commands. So it never looks in a
+folder that other users can add files to, such as `/tmp`: one that every
+user can write to, unless it is your own and has no sticky bit. Your own
+folders stay searchable even when every user can write to them, as on
+Windows drives under WSL. Outside a repository, it also never looks in your
+home folder, where `.config/curdle.hcl` would be your own settings rather
+than a pointer, or in the folders above it. Inside a repository it does, so
+a container whose home folder is the checkout or a folder inside it, as with
+`-w /work -e HOME=/work`, finds the configuration. When the search skips a
+folder that has `curdle.hcl` or a pointer, the error names the folder and
+says why. Use `--dir` for a configuration in a folder that the search skips.
 
 Paths in the output, such as file names in errors, are relative to the
 current folder when they are inside it or inside the same repository.
