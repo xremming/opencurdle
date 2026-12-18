@@ -34,8 +34,12 @@ var (
 	noTool string
 
 	// coverDir is the absolute path of CURDLE_E2E_COVERDIR, or empty. When
-	// set, the binary is built with coverage, and writes its counters there.
+	// set, the binary is built with coverage, and its counters are merged
+	// there once every script has run.
 	coverDir string
+
+	// scriptCoverRoot holds a folder for each script run, its GOCOVERDIR.
+	scriptCoverRoot string
 
 	// toolMu is held while OpenTofu or Terraform runs, and while any curdle
 	// command of a variant runs. Scripts run in parallel and share one
@@ -89,7 +93,55 @@ func setup(m *testing.M) (int, error) {
 		return 0, err
 	}
 
-	return m.Run(), nil
+	scriptCoverRoot = filepath.Join(bin, "cover")
+	if err := os.Mkdir(scriptCoverRoot, 0o755); err != nil {
+		return 0, err
+	}
+
+	code := m.Run()
+	if coverDir != "" {
+		if err := mergeCoverage(scriptCoverRoot, coverDir); err != nil {
+			return 0, err
+		}
+	}
+	return code, nil
+}
+
+// mergeCoverage merges the coverage data in the folders in root into dir.
+//
+// Every script writes to a folder of its own because each process of a
+// binary built with coverage rewrites its meta-data file, through a temporary
+// file named only after the time, without the process ID. On macOS the time
+// has microsecond resolution, so two scripts sharing a folder could pick the
+// same name, and one of them then warned on stderr, failing the script.
+func mergeCoverage(root, dir string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var inputs []string
+	for _, e := range entries {
+		in := filepath.Join(root, e.Name())
+		files, err := os.ReadDir(in)
+		if err != nil {
+			return err
+		}
+		// A script that never ran curdle leaves its folder empty. covdata
+		// warns when none of its inputs holds data, as when -run picks no
+		// script that runs curdle, so such folders are left out.
+		if len(files) > 0 {
+			inputs = append(inputs, in)
+		}
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	merge := exec.Command("go", "tool", "covdata", "merge", "-i="+strings.Join(inputs, ","), "-o="+dir)
+	merge.Stdout, merge.Stderr = os.Stdout, os.Stderr
+	if err := merge.Run(); err != nil {
+		return fmt.Errorf("merging coverage: %w", err)
+	}
+	return nil
 }
 
 // pluginCache returns the provider plugin cache shared by every script:
@@ -203,8 +255,13 @@ func params(v *variant, files []string, cache string, update bool) testscript.Pa
 			}
 
 			// A binary built with coverage warns on stderr when GOCOVERDIR is
-			// not set, which scripts would see.
-			env.Setenv("GOCOVERDIR", coverDir)
+			// not set, which scripts would see. Scripts run in parallel, so
+			// each gets a folder of its own; see mergeCoverage.
+			cover, err := os.MkdirTemp(scriptCoverRoot, "")
+			if err != nil {
+				return err
+			}
+			env.Setenv("GOCOVERDIR", cover)
 
 			// curdle picks OpenTofu or Terraform from the configuration, and
 			// these point it at the variant's binary, or at a stub that
