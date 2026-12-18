@@ -7,17 +7,29 @@ import (
 	"testing"
 )
 
-// writeRepo writes a changelog into a temporary repository and returns the
-// repository's root.
-func writeRepo(t *testing.T, changelog string) string {
+// writeRepo writes a changelog and a CI guide into a temporary repository
+// and returns the repository's root.
+func writeRepo(t *testing.T, changelog, guide string) string {
 	t.Helper()
 
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, changelogFile), []byte(changelog), 0o644); err != nil {
-		t.Fatal(err)
+	files := map[string]string{changelogFile: changelog, ciGuide: guide}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	return root
+}
+
+// guidePinning returns a CI guide that pins the given version.
+func guidePinning(version string) string {
+	return "Pin it:\n\n```toml\n[tools]\n\"github:xremming/opencurdle\" = \"" + version + "\"\n```\n"
 }
 
 const released = `# Changelog
@@ -45,6 +57,7 @@ func TestReleaseNotes(t *testing.T) {
 	tests := []struct {
 		name      string
 		changelog string
+		guide     string
 		tag       string
 		want      string
 		wantErr   string
@@ -99,6 +112,34 @@ func TestReleaseNotes(t *testing.T) {
 			want:      "",
 		},
 		{
+			name:      "pin not bumped",
+			changelog: released,
+			guide:     guidePinning("0.1.0"),
+			tag:       "v0.2.0",
+			wantErr:   ciGuide + " pins OpenCurdle 0.1.0; bump the pin to 0.2.0",
+		},
+		{
+			name:      "one of two pins not bumped",
+			changelog: released,
+			guide:     guidePinning("0.2.0") + guidePinning("0.1.0"),
+			tag:       "v0.2.0",
+			wantErr:   ciGuide + " pins OpenCurdle 0.1.0; bump the pin to 0.2.0",
+		},
+		{
+			name:      "no pin",
+			changelog: released,
+			guide:     "No pin here.\n",
+			tag:       "v0.2.0",
+			wantErr:   ciGuide + " pins no version of OpenCurdle",
+		},
+		{
+			name:      "prerelease keeps the pin of the latest release",
+			changelog: released,
+			guide:     guidePinning("0.2.0"),
+			tag:       "v0.3.0-rc.1",
+			want:      "",
+		},
+		{
 			name:      "tag without v",
 			changelog: released,
 			tag:       "0.2.0",
@@ -114,7 +155,10 @@ func TestReleaseNotes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := releaseNotes(writeRepo(t, tt.changelog), tt.tag)
+			if tt.guide == "" {
+				tt.guide = guidePinning(strings.TrimPrefix(tt.tag, "v"))
+			}
+			got, err := releaseNotes(writeRepo(t, tt.changelog, tt.guide), tt.tag)
 			if tt.wantErr != "" {
 				if err == nil || err.Error() != tt.wantErr {
 					t.Fatalf("got error %v, want %q", err, tt.wantErr)
@@ -148,5 +192,24 @@ func TestChangelog(t *testing.T) {
 		if !versionPattern.MatchString(s.title) || strings.Contains(s.title, "-") {
 			t.Errorf("section %q of %s is not a released version such as 0.1.0", "## "+s.title, changelogFile)
 		}
+	}
+}
+
+// TestCIGuidePinsLatestRelease keeps the CI guide's pin in step with the
+// changelog between releases, so that moving the notes under a new version
+// without bumping the pin fails before the tag is pushed.
+func TestCIGuidePinsLatestRelease(t *testing.T) {
+	root := filepath.Join("..", "..")
+	data, err := os.ReadFile(filepath.Join(root, changelogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	latest := latestRelease(parseChangelog(string(data)))
+	if latest == nil {
+		t.Fatalf("%s has no release", changelogFile)
+	}
+	if err := checkPin(root, latest.title); err != nil {
+		t.Error(err)
 	}
 }

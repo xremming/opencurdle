@@ -1,8 +1,9 @@
 // Command releasenotes prints the upgrade notes of a release from
 // CHANGELOG.md, which the release workflow passes to GoReleaser as the
 // header of the GitHub release, above the list of commits. It fails when the
-// repository is not ready to release the tag, so that a forgotten step stops
-// the release before anything is published.
+// repository is not ready to release the tag, such as when the CI guide
+// still pins the previous release, so that a forgotten step stops the
+// release before anything is published.
 //
 // Run it from the root of the repository with the tag to release:
 //
@@ -20,6 +21,11 @@ import (
 const (
 	changelogFile = "CHANGELOG.md"
 
+	// ciGuide tells users to pin a version of OpenCurdle, which has to be
+	// the latest release: an older one may lack the flags the guide uses,
+	// and a newer one does not exist.
+	ciGuide = "docs/src/content/docs/guides/continuous-integration.md"
+
 	// unreleased is the title of the changelog section that collects the
 	// notes of the changes since the latest release.
 	unreleased = "Unreleased"
@@ -28,6 +34,9 @@ const (
 // versionPattern matches a semantic version without build metadata, as in
 // the tags of releases without their "v".
 var versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
+
+// pinPattern matches the version of OpenCurdle in a mise.toml.
+var pinPattern = regexp.MustCompile(`"github:xremming/opencurdle" = "([^"]*)"`)
 
 func main() {
 	if len(os.Args) != 2 {
@@ -69,7 +78,8 @@ func releaseNotes(root, tag string) (string, error) {
 
 	// A prerelease, such as v0.2.0-rc.1, previews the notes collected so
 	// far. They move under a version only for the release itself, so that
-	// later prereleases and the release find them where they were.
+	// later prereleases and the release find them where they were. The
+	// guide keeps pinning the latest release, which people should use.
 	if strings.Contains(version, "-") {
 		return formatNotes(findSection(sections, unreleased)), nil
 	}
@@ -86,7 +96,32 @@ func releaseNotes(root, tag string) (string, error) {
 		return "", fmt.Errorf("the section %q of %s is empty; say there that upgrading needs no steps, if it does not", "## "+version, changelogFile)
 	}
 
+	if err := checkPin(root, version); err != nil {
+		return "", err
+	}
+
 	return formatNotes(latest.body), nil
+}
+
+// checkPin checks that every version of OpenCurdle that the CI guide pins
+// is version.
+func checkPin(root, version string) error {
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ciGuide)))
+	if err != nil {
+		return err
+	}
+
+	pins := pinPattern.FindAllStringSubmatch(string(data), -1)
+	if len(pins) == 0 {
+		return fmt.Errorf("%s pins no version of OpenCurdle", ciGuide)
+	}
+	for _, pin := range pins {
+		if pin[1] != version {
+			return fmt.Errorf("%s pins OpenCurdle %s; bump the pin to %s", ciGuide, pin[1], version)
+		}
+	}
+
+	return nil
 }
 
 // parseChangelog splits a changelog into its level-2 sections, in order. A

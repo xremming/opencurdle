@@ -177,9 +177,14 @@ Before tagging a release, such as 0.1.0:
 
 1. Move the notes under `## Unreleased` into a new section `## 0.1.0` below
    it, and leave `## Unreleased` empty.
-2. Run `mise run release:notes v0.1.0`, which fails if a step above was
+2. Bump the pin in the
+   [CI guide](docs/src/content/docs/guides/continuous-integration.md) to
+   `"github:xremming/opencurdle" = "0.1.0"`, since the guide uses flags that
+   older releases lack. Between releases, `go test ./...` checks that it pins
+   the latest release in the changelog.
+3. Run `mise run release:notes v0.1.0`, which fails if a step above was
    missed and otherwise prints the notes as the release will show them.
-3. Commit the changes.
+4. Commit the changes.
 
 The release workflow runs the same check on the tag and publishes nothing if
 it fails. The notes head the GitHub release, above the list of commits since

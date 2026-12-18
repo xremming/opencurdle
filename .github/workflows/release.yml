@@ -43,8 +43,9 @@ jobs:
           cache: false
 
       # Stops the release before anything is published when CHANGELOG.md
-      # has no notes for this version, and otherwise puts them at the top of
-      # the release, above GoReleaser's list of commits.
+      # has no notes for this version or the CI guide pins another one, and
+      # otherwise puts the notes at the top of the release, above
+      # GoReleaser's list of commits.
       - name: Write the upgrade notes
         run: go run ./scripts/releasenotes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/upgrade-notes.md"
 
