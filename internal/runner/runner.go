@@ -190,7 +190,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 		known = append(known, inst)
 	}
 	earlyOf := func(inst *config.Instance) []string { return early[inst.ID] }
-	if err := checkStackFolders(cfg, known, workspaces(known), earlyOf, display); err != nil {
+	if err := checkStackFolders(cfg, known, workspaces(known), earlyOf, resolver.base, display); err != nil {
 		return nil, err
 	}
 	environs := map[string][]string{}
@@ -224,7 +224,7 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 
 	if len(late) > 0 {
 		environOf := func(inst *config.Instance) []string { return environs[inst.ID] }
-		if err := checkStackFolders(cfg, instances, workspaces(late), environOf, display); err != nil {
+		if err := checkStackFolders(cfg, instances, workspaces(late), environOf, resolver.base, display); err != nil {
 			return nil, err
 		}
 	}
@@ -369,8 +369,8 @@ func Run(ctx context.Context, cfg *config.Config, instances []*config.Instance, 
 // checkStackFolders rejects a run in which instances would share a data
 // folder, or in which a workspace other than the default one is selected in
 // the stack folder of one of workspaces.
-func checkStackFolders(cfg *config.Config, instances, workspaces []*config.Instance, environOf func(*config.Instance) []string, display func(string) string) error {
-	if err := checkDataDirs(instances, cfg.StacksDir, environOf, display); err != nil {
+func checkStackFolders(cfg *config.Config, instances, workspaces []*config.Instance, environOf func(*config.Instance) []string, base map[string]string, display func(string) string) error {
+	if err := checkDataDirs(instances, cfg.StacksDir, environOf, base, display); err != nil {
 		return err
 	}
 	var errs []error

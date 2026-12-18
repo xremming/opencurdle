@@ -1,14 +1,14 @@
 # Stack instances that would share a data folder through TF_DATA_DIR fail
 # before anything runs, since each init would replace the backend
-# configuration and modules of the last one. A relative TF_DATA_DIR is a
-# folder per stack.
+# configuration and modules of the last one, and so would separate runs. A
+# path inside each stack folder is a folder per stack.
 
 [!tool] skip 'needs OpenTofu or Terraform'
 
 env TF_DATA_DIR=$WORK/shared
 ! curdle plan
 status 1
-stderr 'The run failed: TF_DATA_DIR makes stack instances share the data folder .*shared for dev/a, dev/b, which holds the backend configuration and modules of one stack; set it to a relative path, such as \.terraform-ci, or run the instances one at a time\.'
+stderr 'The run failed: TF_DATA_DIR makes stack instances share the data folder .*shared for dev/a, dev/b, which holds the backend configuration and modules of one stack; set it to a path inside each stack folder, such as \.terraform-ci, or run the instances in separate jobs, each with its own TF_DATA_DIR\.'
 ! stdout 'Running'
 
 # One stack alone shares nothing.

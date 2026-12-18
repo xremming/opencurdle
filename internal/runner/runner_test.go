@@ -1761,17 +1761,27 @@ func TestSharedDataDirs(t *testing.T) {
 		if !filepath.IsAbs(data) {
 			data = filepath.Join(h.dir, data)
 		}
-		want := "TF_DATA_DIR makes stack instances share the data folder " + data + " for dev/app, dev/slow, prod/app, which holds"
-		if err == nil || !strings.HasPrefix(err.Error(), want) {
-			t.Errorf("%s: error = %v, want it to start with %q", tt.env, err, want)
+		want := "TF_DATA_DIR makes stack instances share the data folder " + data + " for dev/app, dev/slow, prod/app, which holds the backend configuration and modules of one stack; set it to a path inside each stack folder, such as .terraform-ci, or run the instances in separate jobs, each with its own TF_DATA_DIR"
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: error = %v, want %q", tt.env, err, want)
 		}
 		if got := h.lines(h.secretLog); len(got) != 0 {
 			t.Errorf("%s: secrets were read: %v", tt.env, got)
 		}
 	}
 
-	// So does one that environment blocks share.
-	h := newHarness(t, `env "dev" {}
+	// So does one that environment blocks share, and the error names the
+	// blocks.
+	for _, tt := range []struct {
+		stackB, blocks string
+	}{
+		{"", "the environment block of defaults"},
+		{`
+  environment {
+    TF_DATA_DIR = "` + shared + `"
+  }`, `the environment blocks of defaults and stack "b"`},
+	} {
+		h := newHarness(t, `env "dev" {}
 defaults {
   dir = "${env.id}_${stack.name}"
   environment {
@@ -1782,14 +1792,36 @@ stack "a" {
   envs = [envs.dev]
 }
 stack "b" {
-  envs = [envs.dev]
+  envs = [envs.dev]`+tt.stackB+`
 }
 `)
-	if err := run(h, "dev/a", "dev/b"); err == nil || !strings.HasPrefix(err.Error(), "TF_DATA_DIR makes stack instances share the data folder "+shared+" for dev/a, dev/b") {
-		t.Errorf("environment blocks: error = %v", err)
+		want := "TF_DATA_DIR, set in " + tt.blocks + ", makes stack instances share the data folder " + shared + " for dev/a, dev/b, which holds"
+		if err := run(h, "dev/a", "dev/b"); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("environment blocks: error = %v, want it to start with %q", err, want)
+		}
+		if got := h.lines(h.tofuLog); len(got) != 0 {
+			t.Errorf("environment blocks: tofu ran: %v", got)
+		}
 	}
-	if got := h.lines(h.tofuLog); len(got) != 0 {
-		t.Errorf("environment blocks: tofu ran: %v", got)
+
+	// A value from the base environment wins over environment blocks, so
+	// the error does not name them.
+	h := newHarness(t, `env "dev" {}
+defaults {
+  dir = "${env.id}_${stack.name}"
+  environment {
+    TF_DATA_DIR = ".data"
+  }
+}
+stack "a" {
+  envs = [envs.dev]
+}
+stack "b" {
+  envs = [envs.dev]
+}
+`, "TF_DATA_DIR="+shared)
+	if err := run(h, "dev/a", "dev/b"); err == nil || !strings.HasPrefix(err.Error(), "TF_DATA_DIR makes stack instances share") {
+		t.Errorf("base environment: error = %v", err)
 	}
 
 	// A value that does not use a secret is known before any secret is
@@ -1836,7 +1868,7 @@ stack "b" {
 }
 `)
 		err := run(h, "dev/a", "dev/b")
-		if want := "TF_DATA_DIR makes stack instances share the data folder "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		if want := "TF_DATA_DIR, set in the environment block of defaults, makes stack instances share the data folder "; err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: error = %v, want it to start with %q", tt.value, err, want)
 		}
 		if diff := cmp.Diff(tt.secrets, h.lines(h.secretLog), cmpopts.EquateEmpty()); diff != "" {
@@ -1876,7 +1908,7 @@ stack "b" {
 `
 	h = newHarness(t, fmt.Sprintf(secretDir, shared+"/${secret.dir}", shared+"/value-of-dir"))
 	err := run(h, "dev/a", "dev/b")
-	if want := "TF_DATA_DIR makes stack instances share the data folder " + shared + "/value-of-dir for dev/a, dev/b, which holds"; err == nil || !strings.HasPrefix(err.Error(), want) {
+	if want := `TF_DATA_DIR, set in the environment blocks of stack "a" and stack "b", makes stack instances share the data folder ` + shared + "/value-of-dir for dev/a, dev/b, which holds"; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("a value with a secret and one without: error = %v, want it to start with %q", err, want)
 	}
 	if got := h.lines(h.tofuLog); len(got) != 0 {

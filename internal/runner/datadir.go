@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/xremming/opencurdle/internal/config"
@@ -33,9 +34,11 @@ func dataDir(dir string, environ []string) string {
 // folder, as an absolute TF_DATA_DIR makes every instance do. Each init
 // would replace the backend configuration and modules of the last one, so
 // the second instance fails with a changed backend, or, after
-// --reconfigure, works on the state of another stack.
-func checkDataDirs(instances []*config.Instance, stacksDir string, environOf func(*config.Instance) []string, display func(string) string) error {
-	users := map[string][]string{}
+// --reconfigure, works on the state of another stack. Separate runs share
+// the folder just the same, so the error asks for a folder per stack, or a
+// value per job.
+func checkDataDirs(instances []*config.Instance, stacksDir string, environOf func(*config.Instance) []string, base map[string]string, display func(string) string) error {
+	users := map[string][]*config.Instance{}
 	var shared []string
 	for _, inst := range instances {
 		dir := filepath.Join(stacksDir, filepath.FromSlash(inst.Dir))
@@ -43,16 +46,52 @@ func checkDataDirs(instances []*config.Instance, stacksDir string, environOf fun
 		if len(users[data]) == 1 {
 			shared = append(shared, data)
 		}
-		users[data] = append(users[data], inst.ID)
+		users[data] = append(users[data], inst)
 	}
 	if len(shared) == 0 {
 		return nil
 	}
 
-	var lines []string
+	var lines, layers []string
 	for _, data := range shared {
-		lines = append(lines, fmt.Sprintf("%s for %s", display(data), strings.Join(users[data], ", ")))
+		var ids []string
+		for _, inst := range users[data] {
+			ids = append(ids, inst.ID)
+			// The base environment wins over environment blocks.
+			if _, ok := base[dataDirVar]; ok {
+				continue
+			}
+			if layer := environmentLayer(inst, dataDirVar); layer != "" && !slices.Contains(layers, layer) {
+				layers = append(layers, layer)
+			}
+		}
+		lines = append(lines, fmt.Sprintf("%s for %s", display(data), strings.Join(ids, ", ")))
 	}
 
-	return fmt.Errorf("TF_DATA_DIR makes stack instances share the data folder %s, which holds the backend configuration and modules of one stack; set it to a relative path, such as .terraform-ci, or run the instances one at a time", strings.Join(lines, "; "))
+	subject := dataDirVar
+	switch len(layers) {
+	case 0:
+	case 1:
+		subject += ", set in the environment block of " + layers[0] + ","
+	default:
+		subject += ", set in the environment blocks of " + strings.Join(layers[:len(layers)-1], ", ") + " and " + layers[len(layers)-1] + ","
+	}
+
+	return fmt.Errorf("%s makes stack instances share the data folder %s, which holds the backend configuration and modules of one stack; set it to a path inside each stack folder, such as .terraform-ci, or run the instances in separate jobs, each with its own %s", subject, strings.Join(lines, "; "), dataDirVar)
+}
+
+// environmentLayer returns the layer whose environment block sets an
+// environment variable of an instance, such as defaults or stack "app", or
+// "" when none does.
+func environmentLayer(inst *config.Instance, name string) string {
+	if _, ok := inst.Environment[name]; !ok {
+		return ""
+	}
+	for _, s := range inst.Settings {
+		if len(s.Path) == 2 && s.Path[0] == "environment" && s.Path[1] == name {
+			return s.Definition.Layer
+		}
+	}
+
+	return ""
 }
