@@ -24,6 +24,11 @@ type handwrittenBackend struct {
 	// file is the file's name, and line the block's line in it.
 	file string
 	line int
+
+	// override is whether file is an override file, which OpenTofu merges
+	// into the generated configuration instead of rejecting a second
+	// backend.
+	override bool
 }
 
 // checkReads reports instances that read the outputs of an instance whose
@@ -69,7 +74,6 @@ func (st *state) checkReads(cfg *Config) {
 						Subject: &rng,
 					}})
 				}
-				continue
 			}
 
 			hw, ok := found[other.ID]
@@ -77,11 +81,21 @@ func (st *state) checkReads(cfg *Config) {
 				hw = findHandwrittenBackend(filepath.Join(cfg.StacksDir, filepath.FromSlash(other.Dir)), cfg.Tool.Name)
 				found[other.ID] = hw
 			}
-			if hw == nil {
+			// A second backend in an ordinary file is an error that OpenTofu
+			// reports itself, but one in an override file replaces the
+			// backend set in OpenCurdle without a word, so only that one is
+			// a mistake to catch here.
+			if hw == nil || (other.Backend != nil && !hw.override) {
 				continue
 			}
 
 			rng := read.Range
+			if other.Backend != nil {
+				st.errorf(&rng, "Backend not set in OpenCurdle",
+					"The stack instance %s reads outputs of %s, whose backend set in OpenCurdle is replaced by a hand-written %s block in the override file %s, line %d, of the folder %s. OpenTofu merges override files into the generated configuration, so the state moves while terraform_remote_state still reads it from the backend set in OpenCurdle. Change the backend in the OpenCurdle configuration instead, and remove the block from the override file.",
+					inst.ID, other.ID, hw.block, hw.file, hw.line, other.Dir)
+				continue
+			}
 			st.errorf(&rng, "Backend not set in OpenCurdle",
 				"The stack instance %s reads outputs of %s, whose state is configured by a hand-written %s block in %s, line %d, of the folder %s. OpenCurdle reads outputs through a terraform_remote_state that it can only configure for a backend it knows. Set the backend in the OpenCurdle configuration instead, with a backend block in a layer of %s, and remove the hand-written block.",
 				inst.ID, other.ID, hw.block, hw.file, hw.line, other.Dir, other.ID)
@@ -109,16 +123,18 @@ func labelledBlock(body *Body) *Block {
 }
 
 // findHandwrittenBackend returns the first backend or cloud block in the
-// hand-written files of dir, or nil when there is none. A folder that does
-// not exist yet, and files that cannot be read or parsed, have none: the
-// check only guards against a known mistake, and OpenTofu reports broken
-// files itself.
+// hand-written files of dir, or nil when there is none. A block in an
+// override file is preferred, because it is the one that takes effect even
+// when OpenCurdle sets a backend. A folder that does not exist yet, and files
+// that cannot be read or parsed, have none: the check only guards against a
+// known mistake, and OpenTofu reports broken files itself.
 func findHandwrittenBackend(dir, tool string) *handwrittenBackend {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 
+	var first *handwrittenBackend
 	parser := hclparse.NewParser()
 	for _, entry := range entries {
 		name := entry.Name()
@@ -126,12 +142,13 @@ func findHandwrittenBackend(dir, tool string) *handwrittenBackend {
 			continue
 		}
 
+		ext := configFileExt(name, tool)
 		var file *hcl.File
 		var diags hcl.Diagnostics
-		switch {
-		case strings.HasSuffix(name, ".tf"), tool == ToolOpenTofu && strings.HasSuffix(name, ".tofu"):
+		switch ext {
+		case ".tf", ".tofu":
 			file, diags = parser.ParseHCLFile(filepath.Join(dir, name))
-		case strings.HasSuffix(name, ".tf.json"), tool == ToolOpenTofu && strings.HasSuffix(name, ".tofu.json"):
+		case ".tf.json", ".tofu.json":
 			file, diags = parser.ParseJSONFile(filepath.Join(dir, name))
 		default:
 			continue
@@ -140,13 +157,46 @@ func findHandwrittenBackend(dir, tool string) *handwrittenBackend {
 			continue
 		}
 
-		if hw := backendBlock(file.Body); hw != nil {
-			hw.file = name
+		hw := backendBlock(file.Body)
+		if hw == nil {
+			continue
+		}
+		hw.file = name
+		hw.override = isOverrideFile(name, ext)
+		if hw.override {
 			return hw
+		}
+		if first == nil {
+			first = hw
 		}
 	}
 
-	return nil
+	return first
+}
+
+// configFileExt returns the extension that makes name a configuration file
+// of tool, or "" when the tool does not read it. Only OpenTofu reads the
+// .tofu variants.
+func configFileExt(name, tool string) string {
+	exts := []string{".tf", ".tf.json"}
+	if tool == ToolOpenTofu {
+		exts = append(exts, ".tofu", ".tofu.json")
+	}
+	for _, ext := range exts {
+		if strings.HasSuffix(name, ext) {
+			return ext
+		}
+	}
+
+	return ""
+}
+
+// isOverrideFile reports whether OpenTofu and Terraform treat a configuration
+// file with the extension ext as an override file: one named override, or
+// whose name ends in _override, before the extension.
+func isOverrideFile(name, ext string) bool {
+	base := strings.TrimSuffix(name, ext)
+	return base == "override" || strings.HasSuffix(base, "_override")
 }
 
 // ignoredByTool reports whether OpenTofu and Terraform skip a file in a

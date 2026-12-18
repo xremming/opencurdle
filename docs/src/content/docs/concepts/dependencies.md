@@ -176,7 +176,11 @@ the OpenCurdle configuration, not in a hand-written `backend` or `cloud` block
 in its folder. OpenCurdle looks for such blocks in the files of the folder
 and reports an error at the reference that reads the output; [Adopting
 OpenCurdle](/guides/adopting-and-removing/) describes how to move the backend
-over.
+over. This includes OpenTofu
+[override files](https://opentofu.org/docs/language/files/override/), such as
+`backend_override.tf`, even when the OpenCurdle configuration sets a backend:
+OpenTofu merges them into the generated configuration, so a `backend` or
+`cloud` block in one moves the state away from where the readers look for it.
 
 The data source takes the backend's settings as an object, so a backend
 with labelled nested blocks cannot be read either. The data sources are named

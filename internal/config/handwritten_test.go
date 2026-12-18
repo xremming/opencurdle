@@ -8,7 +8,8 @@ import (
 )
 
 // handwrittenSource returns a configuration whose db stack reads an output
-// of the net stack, on line 12 when tool and net are a single line each.
+// of the net stack, on line 12 when tool and net are a single line each, and
+// one line further down for every further line of net.
 func handwrittenSource(tool, net string) string {
 	return tool + `
 env "dev" {}
@@ -72,6 +73,56 @@ func TestHandwrittenBackendOfReadStack(t *testing.T) {
 			files: map[string]string{"backend.tf": s3},
 		},
 		{
+			name: "override file with backend set in OpenCurdle",
+			net: `  backend "s3" {
+    bucket = "state"
+  }`,
+			files:  map[string]string{"backend_override.tf": s3},
+			detail: "The stack instance dev/db reads outputs of dev/net, whose backend set in OpenCurdle is replaced by a hand-written backend block in the override file backend_override.tf, line 2, of the folder dev/net.",
+		},
+		{
+			name: "override.tf.json with backend set in OpenCurdle",
+			net: `  backend "s3" {
+    bucket = "state"
+  }`,
+			files:  map[string]string{"override.tf.json": `{"terraform": {"cloud": {"organization": "acme"}}}`},
+			detail: "hand-written cloud block in the override file override.tf.json, line 1,",
+		},
+		{
+			name: "OpenTofu override file with backend set in OpenCurdle",
+			net: `  backend "s3" {
+    bucket = "state"
+  }`,
+			files:  map[string]string{"state_override.tofu": s3},
+			detail: "in the override file state_override.tofu,",
+		},
+		{
+			name: "OpenTofu override file with Terraform",
+			tool: `terraform {}`,
+			net: `  backend "s3" {
+    bucket = "state"
+  }`,
+			files: map[string]string{"state_override.tofu": s3},
+		},
+		{
+			name: "override file preferred over an ordinary one",
+			files: map[string]string{
+				"a.tf":          s3,
+				"b_override.tf": s3,
+			},
+			detail: "hand-written backend block in b_override.tf,",
+		},
+		{
+			name: "name that only looks like an override file",
+			net: `  backend "s3" {
+    bucket = "state"
+  }`,
+			files: map[string]string{
+				"myoverride.tf":   s3,
+				"override.tf.bak": s3,
+			},
+		},
+		{
 			name:  "no backend",
 			files: map[string]string{"main.tf": `resource "terraform_data" "x" {}`},
 		},
@@ -132,8 +183,9 @@ func TestHandwrittenBackendOfReadStack(t *testing.T) {
 				t.Errorf("diagnostic = %s: %s", diag.Summary, diag.Detail)
 			}
 			// The error points at the reference that reads the output.
-			if diag.Subject == nil || diag.Subject.Start.Line != 12 {
-				t.Errorf("subject = %v, want line 12", diag.Subject)
+			wantLine := 12 + strings.Count(tt.net, "\n")
+			if diag.Subject == nil || diag.Subject.Start.Line != wantLine {
+				t.Errorf("subject = %v, want line %d", diag.Subject, wantLine)
 			}
 		})
 	}
