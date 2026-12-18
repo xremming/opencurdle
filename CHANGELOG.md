@@ -164,6 +164,16 @@ the stack folders are regenerated with the new version.
 
 ### JSON output
 
+- inspect names an instance's stack `stack` instead of `name`, and
+  `explain --json` names the instance ID `id` instead of `instance`.
+- `tool` in `plan --summary json` is an object, as in inspect, instead of the
+  tool's name. Read `.tool.name`.
+- `dir` in every JSON output is the instance's folder relative to the stacks
+  folder, with forward slashes. Join it to inspect's `stacks_dir` before
+  passing it to `cd` or `tofu -chdir`.
+- `path` in `explain --json` has the parts the path argument of `explain`
+  takes, as in `["backend", "s3", "bucket"]`. The block header form moved to
+  `hcl_path`.
 - inspect writes each app output as an object with its `description`, and
   `sensitive` when set, instead of the description alone.
 - inspect and explain show a string that references a secret or an output
