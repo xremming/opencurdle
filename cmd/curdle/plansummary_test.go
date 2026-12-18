@@ -70,7 +70,30 @@ func markdown(results []*runner.PlanResult) string {
 	return b.String()
 }
 
+// githubCommentLimit is the most characters that GitHub takes in the body of
+// a comment. It is kept apart from markdownBudget, so that raising the budget
+// past it fails the tests.
+const githubCommentLimit = 65536
+
+// checkMarkdownSize checks that a Markdown summary keeps to its budget and
+// fits in a GitHub comment. Every byte counts as a character, which is the
+// most a character can be.
+func checkMarkdownSize(t *testing.T, summary string) {
+	t.Helper()
+
+	if len(summary) > markdownBudget {
+		t.Errorf("summary is %d bytes, over the budget of %d", len(summary), markdownBudget)
+	}
+	if len(summary) > githubCommentLimit {
+		t.Errorf("summary is %d bytes, too long for a GitHub comment of at most %d characters", len(summary), githubCommentLimit)
+	}
+}
+
 func TestPlanMarkdownBudget(t *testing.T) {
+	if markdownBudget >= githubCommentLimit {
+		t.Fatalf("the budget of %d is not below GitHub's limit of %d", markdownBudget, githubCommentLimit)
+	}
+
 	addresses := func(n int) []string {
 		list := make([]string, n)
 		for i := range list {
@@ -87,9 +110,7 @@ func TestPlanMarkdownBudget(t *testing.T) {
 			results = append(results, r)
 		}
 		got := markdown(results)
-		if len(got) > markdownBudget {
-			t.Errorf("summary is %d bytes, over the budget of %d", len(got), markdownBudget)
-		}
+		checkMarkdownSize(t, got)
 		// Every row fits; only plans are left out.
 		if !strings.Contains(got, "| `dev/app699` | 1 to add |") || strings.Contains(got, "left out of the table") {
 			t.Error("rows of the table are missing")
@@ -103,9 +124,7 @@ func TestPlanMarkdownBudget(t *testing.T) {
 		big := planned("dev/big", runner.PlanChanges{Replace: 2000, Replaced: addresses(2000)})
 		small := planned("dev/small", runner.PlanChanges{Destroy: 1, Destroyed: []string{"terraform_data.old"}})
 		got := markdown([]*runner.PlanResult{big, small})
-		if len(got) > markdownBudget {
-			t.Errorf("summary is %d bytes, over the budget of %d", len(got), markdownBudget)
-		}
+		checkMarkdownSize(t, got)
 		lines := strings.Count(got, "- `dev/big` replaces `")
 		if lines != maxRiskAddresses {
 			t.Errorf("%d replaced resources are listed, want %d", lines, maxRiskAddresses)
@@ -129,9 +148,7 @@ func TestPlanMarkdownBudget(t *testing.T) {
 			results = append(results, r)
 		}
 		got := markdown(results)
-		if len(got) > markdownBudget {
-			t.Errorf("summary is %d bytes, over the budget of %d", len(got), markdownBudget)
-		}
+		checkMarkdownSize(t, got)
 		for _, want := range []*regexp.Regexp{
 			regexp.MustCompile("\n\\| `dev/stack-with-a-long-name-0` \\| \\*\\*4 to replace"),
 			regexp.MustCompile(`\n\d+ more stack instances are left out of the table`),
